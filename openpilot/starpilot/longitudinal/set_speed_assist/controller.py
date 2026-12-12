@@ -89,15 +89,21 @@ HORIZON = 10.0  # s
 LEAD_TTC_BP = [15., 25.]  # s
 
 # The lift rises at upstream's cruise jerk, as the cruise candidate it stands in for. This is the
-# slowest it eases off, e.g. on a lane change or a bend.
+# slowest it eases off, e.g. on a bend.
 LIFT_FALL = 2.4  # m/s^3
+
+# Lane change (CR-V owner, 2026-12-11; road + replay of 0000001b--4ca2d7548e, 5 lane changes at 69-78 mph
+# with no lead): dropping the lift to zero at laneChangeStarting left the car on the model's own pace,
+# about -0.4 m/s^2 at highway speed, and it shed 2-4 mph on every lane change. Through a lane change
+# the lift now holds where it was: it never rises, and it still lets go as the gain, fade, lead gate or
+# floor (a lead MPC candidate) drop, so a model slowing for the target lane is not delayed.
 
 # With k = gain * fade, e2e = a_model + k * gap = (1 - k) * a_model + k * floor (gap = floor - a_model):
 # a blend of two smooth signals, plus k' * gap. That term is all the jerk the lift adds, and k is read
 # each frame from flickering inputs (the path's bends over 10 s, the model's wander), so k moves on a
 # jerk budget: it re-engages at most REENGAGE_JERK / gap a second, and the fade, a comfort gate (curve
 # speed is SCC's, through the floor), moves at most FADE_JERK / gap either way. Letting go for the
-# model (the gain, a lane change) is still at once. docs/zoompilot/e2e-set-speed.md, "Authority".
+# model (the gain) is still at once; a lane change holds the authority (see LIFT_FALL). docs/zoompilot/e2e-set-speed.md, "Authority".
 REENGAGE_JERK = 0.3  # m/s^3
 FADE_JERK = 0.3  # m/s^3
 MIN_GAP = 0.05  # m/s^2, only to bound the step at a closed gap
@@ -233,9 +239,17 @@ class SetSpeedAssistController:
         self.lead_scale = min(1., self.lead_scale + self.dt / LEAD_GATE_FADE_IN_S)
     else:
       self.lead_scale = 1.
-    authority = self.gain * self.fade * self.lead_scale if self.inhibit == Inhibit.none else 0.
+    live = self.gain * self.fade * self.lead_scale
+    if self.inhibit == Inhibit.none:
+      authority = live
+    elif self.inhibit == Inhibit.laneChange:
+      authority = min(live, self.authority)  # hold through the lane change: may ease off, never rise
+    else:
+      authority = 0.
     self.authority = min(authority, self.authority + self.reengage_jerk * self.dt / max(gap, MIN_GAP))
     target = self.authority * gap
+    if self.inhibit == Inhibit.laneChange:
+      target = min(target, self.lift)  # nor may a widening gap raise the lift mid lane change
     # Normally the lift eases off at LIFT_FALL. When the model starts to brake the gain drops, and
     # the lift may drop with it in one frame, so at gain 0 the model's braking is not delayed.
     fall = max(LIFT_FALL * self.dt, (1. - self.gain) * self.lift)

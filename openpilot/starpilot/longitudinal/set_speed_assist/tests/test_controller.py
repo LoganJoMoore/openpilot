@@ -242,11 +242,43 @@ class TestController(unittest.TestCase):
     self.assertAlmostEqual(lifts[0], 1.5 - c.FADE_JERK * DT, places=6)
     self.assertEqual(lifts[-1], 0.)
 
-  def test_lane_change_drops_the_lift(self):
+  def test_lane_change_holds_the_lift(self):
+    # the car keeps its pace through a lane change instead of coasting on the model's
     ctl = self.settled()
-    run(ctl, 1, build_sm(V_EGO, lane_change=True))
+    held = ctl.lift
+    run(ctl, 100, build_sm(V_EGO, lane_change=True))
     self.assertEqual(ctl.inhibit, Inhibit.laneChange)
-    self.assertAlmostEqual(ctl.lift, ctl.floor - c.LIFT_FALL * DT, places=6)
+    self.assertAlmostEqual(ctl.lift, held, places=9)
+
+  def test_lane_change_never_raises_the_lift(self):
+    # part-way up when the lane change starts, and a wider gap during it: the lift stays put
+    ctl = new_controller()
+    run(ctl, 20, build_sm(V_EGO), a_cruise=1.5)
+    held = ctl.lift
+    self.assertGreater(held, 0.)
+    lifts = [run(ctl, 1, build_sm(V_EGO, lane_change=True), a_cruise=2.0) for _ in range(100)]
+    self.assertLessEqual(max(lifts), held + 1e-9)
+    self.assertAlmostEqual(lifts[-1], held, places=9)
+
+  def test_lane_change_still_lets_go_for_the_model(self):
+    # the model slowing (e.g. for the target lane) drops the gain, and the lift with it, mid lane change
+    ctl = self.settled()
+    run(ctl, 1, build_sm(V_EGO, lane_change=True), a_model=c.GAIN_BP[0])
+    self.assertEqual(ctl.lift, 0.)
+    # and the floor dropping (a lead MPC candidate under the model) takes the lift down too
+    ctl = self.settled()
+    run(ctl, SETTLE_FRAMES, build_sm(V_EGO, lane_change=True), a_cruise=0.)
+    self.assertEqual(ctl.lift, 0.)
+
+  def test_lift_resumes_after_the_lane_change(self):
+    ctl = new_controller()
+    run(ctl, 20, build_sm(V_EGO), a_cruise=1.5)
+    run(ctl, 50, build_sm(V_EGO, lane_change=True), a_cruise=1.5)
+    held = ctl.lift
+    run(ctl, SETTLE_FRAMES, build_sm(V_EGO), a_cruise=1.5)
+    self.assertEqual(ctl.inhibit, Inhibit.none)
+    self.assertGreater(ctl.lift, held)
+    self.assertAlmostEqual(ctl.lift, 1.5, places=6)
 
   def test_invalid_model_passes_through(self):
     ctl = self.settled()
