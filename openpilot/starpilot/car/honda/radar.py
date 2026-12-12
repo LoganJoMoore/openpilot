@@ -230,6 +230,59 @@ LEAD_STAB_STOP_MARGIN_M = 1.0
 STOP_BOUND_CAMERA_OFFSET_M = 1.52  # camstop median published-minus-vision-x offset on vision-sourced low-speed frames (== RADAR_TO_CAMERA)
 XCP_BRIDGE_VISION_ABS_M = 6.0
 XCP_BRIDGE_VISION_FRAC = 0.15
+#   XCP_VISION_CORROBORATE (CR-V road evidence: route 1d0dbbb037cf4572/0000001b--4ca2d7548e t=3984-4008, 66-75 mph behind one lead). The camera
+#     list point read the lead 12-17 m short (56 m, then 52-61 m) while XCP and the vision lead agreed (XCP 68.5 / vision 68.7). The lock held only
+#     on the exit band (dd 9.0 of max 10.1); when the firmware moved op_track_id from slot 7 to slot 12 (t=3986.46, 3990.76) the lock dropped and
+#     the entry band (0.08-0.12 * pd) refused every re-lock, so the published dRel flipped 68 -> 57.6 -> 68 -> 53 -> 79 m and the planner surged
+#     59 <-> 66 mph. With this flag an XCP target farther than the camera point still qualifies past the dd band when the vision lead (leadsV3[0],
+#     prob >= CAMERA_PROB_MIN) is within XCP_VC_AGREE_M of XCP and nearer XCP than the camera point by XCP_VC_MARGIN_M: two independent sensors
+#     against one, in the direction the camera list is known to err (see XCP range authority above). Only from XCP_VC_MIN_D_M out, only an
+#     in-lane point (|yRel| <= 1 m), within XCP_VC_MAX_DD_FRAC of XCP's range, and every other gate (dy, dv, age, ghost, EB1 refusal) unchanged.
+#     XCP_VC_AGREE_M equals the near-release threshold, so a corroborated target is never one the vision near-release would let go. Never creates
+#     a lead (a camera point is still required) and never deletes or coasts one (D-041/D-042). False = prior behavior.
+#     The agreement must hold for XCP_VC_PERSIST_S first (per track, any in-lane XCP target): at 70-80 m the vision range wanders about the
+#     5 m line (same route t=3997-4001: XCP 72-76, vision 66-71, camera point 53-60), and without the wait the near-release and the
+#     corroboration traded the lead between camera and XCP every second.
+XCP_VISION_CORROBORATE: bool = True
+XCP_VC_MIN_D_M = 30.0
+XCP_VC_AGREE_M = LEAD_STAB_XCP_HYST_NEAR_RELEASE_M
+XCP_VC_MARGIN_M = 3.0
+XCP_VC_MAX_DD_FRAC = 0.35
+XCP_VC_PERSIST_S = 1.0
+
+
+def _xcp_vision_corroborates(xd: float, pd: float, py: float, vision_d: float | None) -> bool:
+  """XCP_VISION_CORROBORATE: the vision lead backs a farther XCP range over the camera point's (see the flag)."""
+  if not XCP_VISION_CORROBORATE or vision_d is None or not math.isfinite(vision_d):
+    return False
+  if xd < XCP_VC_MIN_D_M or xd < pd or abs(py) > 1.0 or (xd - pd) > XCP_VC_MAX_DD_FRAC * xd:
+    return False
+  agree = abs(xd - vision_d)
+  return agree <= XCP_VC_AGREE_M and abs(pd - vision_d) >= agree + XCP_VC_MARGIN_M
+
+
+def _xcp_vc_holds(targets, point, vision_d: float) -> bool:
+  """Any measured in-lane XCP target the vision lead corroborates against this camera point (the XCP_VC_PERSIST_S condition)."""
+  pd, py = float(point.dRel), float(point.yRel)
+  for t in targets:
+    try:
+      if t.get("stage") != "measured" or abs(float(t["yRel_m"]) - py) > XCP_ASSIST_MAX_DY_M:
+        continue
+      if _xcp_vision_corroborates(float(t["dRel_m"]), pd, py, vision_d):
+        return True
+    except (KeyError, TypeError, ValueError):
+      continue
+  return False
+
+
+def _xcp_vc_persist(tr, cond: bool, now_ns: int) -> bool:
+  """True once `cond` has held continuously for XCP_VC_PERSIST_S; any false frame restarts the timer."""
+  if not cond:
+    tr.xcp_vc_since_ns = 0
+    return False
+  if tr.xcp_vc_since_ns == 0:
+    tr.xcp_vc_since_ns = now_ns
+  return now_ns - tr.xcp_vc_since_ns >= XCP_VC_PERSIST_S * 1e9
 
 
 def _xcp_target_qualifies(
@@ -240,8 +293,10 @@ def _xcp_target_qualifies(
   locked_slot_key: tuple[Any, Any] | None = None,
   hyst_release: bool | None = None,
   refuse_key: tuple[Any, Any] | None = None,
+  vision_d: float | None = None,
 ) -> tuple[bool, float]:
-  """Check XCP Array B assist gates, lateral validity, track ID, and range/velocity consistency."""
+  """Check XCP Array B assist gates, lateral validity, track ID, and range/velocity consistency.
+  vision_d: the confident vision lead's range (x - RADAR_TO_CAMERA), for XCP_VISION_CORROBORATE; None = no vision lead."""
   if t.get("stage") != "measured":
     return False, math.inf
   if "lat_valid" in t and not bool(t.get("lat_valid")):
@@ -324,7 +379,7 @@ def _xcp_target_qualifies(
     max_dd = max(2.5, 0.08 * pd)
     if stab_exit:
       max_dd = max(max_dd, LEAD_STAB_XCP_DD_EXIT_ABS_M, LEAD_STAB_XCP_DD_EXIT_FRAC * pd)
-  if dd > max_dd:
+  if dd > max_dd and not _xcp_vision_corroborates(xd, pd, py, vision_d):
     return False, math.inf
   dv = abs(xv - pv)
   if pv <= -11.5 and xv <= pv + 1.0:
@@ -429,6 +484,7 @@ class Track:
     self.xcp_slot_key: tuple[Any, Any] | None = None
     self.xcp_released_key: tuple[Any, Any] | None = None  # EB1: slot key of the XCP target released by the near-release logic (None = no mark)
     self.xcp_rel_since_ns = 0  # when the near-release condition began holding continuously (0 = not holding)
+    self.xcp_vc_since_ns = 0   # when XCP_VISION_CORROBORATE's agreement began holding continuously (0 = not holding)
     self.xcp_kin_sig: Any = None
     self.xcp_v_lead: float = float(v_lead)
 
@@ -1188,6 +1244,7 @@ class BoschALeadPolicy:
     locked_slot_keys: dict[int, tuple[Any, Any]] | None = None,
     release_ids: set[int] | None = None,
     refuse_keys: dict[int, tuple[Any, Any]] | None = None,
+    vision_d_by_id: dict[int, float] | None = None,
   ) -> dict[int, dict[str, Any]]:
     if xcp_snapshot is None or not points:
       return {}
@@ -1224,6 +1281,7 @@ class BoschALeadPolicy:
           t, point, v_ego, locked_slot_key=locked_sk,
           hyst_release=None if release_ids is None else identifier in release_ids,
           refuse_key=refuse_keys.get(identifier) if refuse_keys else None,
+          vision_d=vision_d_by_id.get(identifier) if vision_d_by_id else None,
         )
         if not ok:
           continue
@@ -1297,6 +1355,23 @@ class BoschALeadPolicy:
     vision_ds: list[float] = []
     if LEAD_STAB_XCP_HYST and xcp_snapshot is not None:
       vision_ds = [float(ld.x[0]) - RADAR_TO_CAMERA for ld in sm['modelV2'].leadsV3 if float(ld.prob) >= CAMERA_PROB_MIN]
+    # XCP_VISION_CORROBORATE: the current-time vision lead only (not the 2 s / 4 s hypotheses), handed to a track's match once its
+    # agreement with an XCP target against the camera point has held XCP_VC_PERSIST_S
+    vision_d_by_id: dict[int, float] = {}
+    vision_d0: float | None = None
+    vc_targets: list[dict[str, Any]] = []
+    if XCP_VISION_CORROBORATE and xcp_snapshot is not None:
+      leads_v3 = sm['modelV2'].leadsV3
+      if len(leads_v3) and float(leads_v3[0].prob) >= CAMERA_PROB_MIN:
+        vision_d0 = float(leads_v3[0].x[0]) - RADAR_TO_CAMERA
+      vc_targets = [t for t in (xcp_snapshot.get("targets") or ()) if isinstance(t, dict)]
+      by_op = xcp_snapshot.get("tracks_by_op_id")
+      if isinstance(by_op, dict):
+        vc_targets += [t for t in by_op.values() if isinstance(t, dict)]
+    for ident, tr in self.tracks.items():
+      cond = vision_d0 is not None and ident in points and _xcp_vc_holds(vc_targets, points[ident], vision_d0)
+      if _xcp_vc_persist(tr, cond, now_ns):
+        vision_d_by_id[ident] = vision_d0
     if LEAD_STAB_XCP_HYST and xcp_snapshot is not None:
       release_ids = set()
       if LEAD_STAB_XCP_RELEASED_NO_REENTRY:
@@ -1328,7 +1403,8 @@ class BoschALeadPolicy:
             refuse_keys[ident] = tr.xcp_slot_key
     matches = (
       self._match_xcp_targets_one_to_one(
-        points, xcp_snapshot, self.v_ego, locked_slot_keys=locked_slot_keys, release_ids=release_ids, refuse_keys=refuse_keys
+        points, xcp_snapshot, self.v_ego, locked_slot_keys=locked_slot_keys, release_ids=release_ids, refuse_keys=refuse_keys,
+        vision_d_by_id=vision_d_by_id,
       )
       if xcp_snapshot is not None
       else {}
