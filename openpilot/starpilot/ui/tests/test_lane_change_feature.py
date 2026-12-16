@@ -10,8 +10,9 @@ from unittest.mock import Mock, patch
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.hyundai.values import CAR as HYUNDAI
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
-from openpilot.starpilot.lateral.lane_change_preferences import KEY, LaneChangePolicy, decode, effective, read_saved, to_value
+from openpilot.starpilot.lateral.lane_change_preferences import DOCUMENT_VERSION, KEY, LaneChangePolicy, decode, effective, read_saved, to_value
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureSettingsRequest, row_change, row_default
 from openpilot.starpilot.ui.lane_change_feature import ABORT, AUTO, CLOSE, DELAY, ENABLED, GAP, ONE, PACE, REQUIRE_CRUISE, RESET, SPEED, WIDTH
@@ -104,7 +105,7 @@ class LaneChangeFeatureTests(unittest.TestCase):
 
   def request(self, row, direction=1):
     request = row_change(row, direction)
-    self.assertIsNotNone(request)
+    assert request is not None
     return FeatureSettingsRequest(request.key, request.expected, request.value, confirmation=True,
                                   vehicle_fingerprint=request.vehicle_fingerprint, capability=request.capability,
                                   dependencies=request.dependencies, display_unit=request.display_unit)
@@ -138,7 +139,7 @@ class LaneChangeFeatureTests(unittest.TestCase):
     self.assertEqual(speed.unit, "mph")
     self.assertEqual(speed.value, "5.0")
     unconfirmed = row_change(speed)
-    self.assertIsNotNone(unconfirmed)
+    assert unconfirmed is not None
     assert unconfirmed is not None
     self.assertFalse(self.owner.apply(unconfirmed))
     self.assertTrue(self.owner.apply(self.request(speed)))
@@ -176,7 +177,7 @@ class LaneChangeFeatureTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(self.request(turn)))
     saved = read_saved(self.params)
     self.assertTrue(saved.policy.turn_desires)
-    self.assertEqual(json.loads(saved.raw)["version"], 6)  # ty: ignore[invalid-argument-type]
+    self.assertEqual(json.loads(saved.raw)["version"], DOCUMENT_VERSION)  # ty: ignore[invalid-argument-type]
     self.assertTrue(self.owner.apply(self.request(self.row(TURN_SPEED), -1)))
     self.assertAlmostEqual(read_saved(self.params).policy.turn_desire_speed_mps, 14 * 0.44704)
     self.assertEqual(self.row(TURN).value, "On")
@@ -232,12 +233,16 @@ class LaneChangeFeatureTests(unittest.TestCase):
     self.parked = True
     self.assertTrue(self.owner.apply(auto))
     self.assertTrue(read_saved(self.params).policy.auto_lane_change)
-    self.assertEqual(to_value(read_saved(self.params).policy)["version"], 6)
+    self.assertEqual(to_value(read_saved(self.params).policy)["version"], 7)
     self.assertTrue(self.owner.apply(self.request(self.row(DELAY))))
     self.assertEqual(read_saved(self.params).policy.auto_delay_s, 1.1)
+    self.assertEqual(self.row(WIDTH).value, "9.0")
     self.assertTrue(self.owner.apply(self.request(self.row(WIDTH))))
-    self.assertAlmostEqual(read_saved(self.params).policy.minimum_lane_width_m,
-                           0.1 * 0.3048)
+    self.assertAlmostEqual(read_saved(self.params).policy.minimum_lane_width_m, 9.1 * 0.3048)
+    reset = row_default(self.row(WIDTH))
+    assert reset is not None
+    self.assertTrue(self.owner.apply(reset))
+    self.assertEqual(read_saved(self.params).policy.minimum_lane_width_m, 9.0 * 0.3048)
 
   def test_staged_save_rejects_concurrent_source_change(self):
     request = self.request(self.row(ONE))
@@ -358,8 +363,8 @@ class LaneChangeFeatureTests(unittest.TestCase):
         self.assertIsNone(decode(raw))
         if len(raw) > 512:
           self.assertFalse(self.row(RESET).available)
-    self.assertEqual(to_value(LaneChangePolicy())["version"], 6)
-    self.assertFalse(decode(b'{"version":1,"enabled":true,"minimumSpeedMps":8.9408,"onePerSignal":false}').auto_lane_change)
+    self.assertEqual(to_value(LaneChangePolicy())["version"], 7)
+    self.assertFalse(require_value(decode(b'{"version":1,"enabled":true,"minimumSpeedMps":8.9408,"onePerSignal":false}')).auto_lane_change)
     with self.assertRaises(ValueError):
       to_value(LaneChangePolicy(minimum_speed_mps=int("9" * 350)))
 

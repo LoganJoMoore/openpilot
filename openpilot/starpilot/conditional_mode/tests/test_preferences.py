@@ -22,9 +22,9 @@ from openpilot.starpilot.conditional_mode.preferences import (
 
 
 class ConditionalModePreferencesTest(unittest.TestCase):
-  def test_factory_default_is_cem_and_explicit_stock_round_trip_is_canonical(self):
+  def test_factory_default_is_stock_and_explicit_stock_round_trip_is_canonical(self):
     default = SavedPreferences()
-    self.assertIs(default.mode, ModeChoice.CEM)
+    self.assertIs(default.mode, ModeChoice.STOCK)
     self.assertEqual(default.cem, CEMOptions())
     self.assertEqual(default.ccm, CCMOptions())
     raw = encode_preferences(default)
@@ -63,7 +63,7 @@ class ConditionalModePreferencesTest(unittest.TestCase):
   def test_drive_binding_preserves_existing_typed_api_and_does_not_grant_authority(self):
     preferences = SavedPreferences(mode=ModeChoice.CCM)
     selection = saved_selection_for_drive(preferences, 42)
-    self.assertEqual(selection, selection_for_drive(ModeChoice.CCM, preferences.mode_settings(), 42))
+    self.assertEqual(selection, selection_for_drive(ModeChoice.CEM, preferences.mode_settings(), 42))
     self.assertIsNone(saved_selection_for_drive(preferences, 0))
     self.assertIsNone(saved_selection_for_drive(preferences, True))
     self.assertIsNone(manual_for_drive('force_chill', 42, 100))

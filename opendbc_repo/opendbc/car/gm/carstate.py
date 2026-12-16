@@ -19,6 +19,7 @@ from opendbc.car.gm.values import (DBC, AccState, CruiseButtons, STEER_THRESHOLD
                                    ASCM_INTERCEPT_CAR, ORDINARY_ASCM_CAR, ORDINARY_SDGM_CAR, GMFlags, GMSafetyFlags, NO_ACC_BOLT_CAR,
                                    CC_GATEWAY_STOCK_CAR, requires_camera_state_sources, is_conventional_cc_pedal_profile, is_silverado_cc_pedal_profile,
                                    is_volt_cc_profile, is_volt_cc_f1_profile, is_silverado_cc_stock_profile, is_ordinary_cc_profile,
+                                   is_ordinary_cc_stock_profile,
                                    is_malibu_cc_f1_profile, VOLT_BSM_CAR, CAR,
                                    is_volt_gateway_profile, is_volt_gateway_alternate_brake, is_bolt_cc_profile, BOLT_CC_WORDS,
                                    is_bolt_pedal_profile, is_bolt_pedal_removed_profile, is_bolt_present_no_acc_pedal_profile, is_volt_camera_removed,
@@ -76,6 +77,7 @@ class CarState(CarStateBase):
     self.pedal_sensor_healthy = False
     self.pedal_sensor_ts_nanos = 0
     self.bolt_pedal_gear_ts_nanos = 0
+    self.bolt_acc_dashboard_paddle = (0, False)
     self.bolt_pedal_main_ts_nanos = 0
     self.pedal_sensor_counter = None
     self.pedal_packer = CANPacker(DBC[CP.carFingerprint][Bus.pt]) if CP.flags & GMFlags.PEDAL_LONG.value else None
@@ -163,6 +165,12 @@ class CarState(CarStateBase):
       self.bolt_pedal_gear_ts_nanos = (self.conventional_cancel_credit.gear_ns if present_no_acc_pedal else
                                      pt_cp.ts_nanos["ECMPRDNL2"]["PRNDL2"])
       self.bolt_pedal_main_ts_nanos = pt_cp.ts_nanos["ECMEngineStatus"]["CruiseMainOn"]
+      gear = pt_cp.vl["ECMPRDNL2"]
+      self.bolt_acc_dashboard_paddle = (
+        pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"],
+        gear["PRNDL2"] == 5 and gear["ManualMode"] == 1 and
+        pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"] == 2,
+      )
 
     if self.camera_pedal_profile is not None:
       analog = (("ECMAcceleratorPos", "BrakePedalPos") if self.camera_pedal_profile.brake_source == BrakeSource.BE else
@@ -216,10 +224,10 @@ class CarState(CarStateBase):
     self.cruise_buttons = pt_cp.vl["ASCMSteeringButton"]["ACCButtons"]
     self.distance_button = pt_cp.vl["ASCMSteeringButton"]["DistanceButton"]
     self.buttons_counter = pt_cp.vl["ASCMSteeringButton"]["RollingCounter"]
-    if (self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CC):
+    if self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.CP.carFingerprint in (CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_CAMERA_CC):
       self.cc_gateway_buttons_ts_nanos = pt_cp.ts_nanos["ASCMSteeringButton"]["RollingCounter"]
       self.cc_gateway_cruise_ts_nanos = pt_cp.ts_nanos["ECMCruiseControl"]["CruiseActive"]
-    if is_silverado_cc_stock_profile(self.CP):
+    if (is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)):
       fields = (("PSCMStatus", "LKATorqueDelivered", 300_000_000),
                 ("EBCMWheelSpdRear", "RLWheelSpd", 100_000_000),
                 ("ASCMSteeringButton", "RollingCounter", 300_000_000),
@@ -307,13 +315,14 @@ class CarState(CarStateBase):
         pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"],
         pt_cp.ts_nanos["ECMEngineStatus"]["CruiseMainOn"],
         pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"])
+    control_word = gm_control_word(self.CP)
     if is_volt_longitudinal(self.CP):
       # Observe only actual resume/driver sources, using the finalized brake owner.
       alternate = is_volt_gateway_alternate_brake(self.CP) or (
         volt_camera_removed and bool(self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG))
       c9 = self.CP.networkLocation == NetworkLocation.fwdCamera and not (
-        gm_control_word(self.CP) & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM) and
-        not gm_control_word(self.CP) & GMSafetyFlags.BRAKE_C9)
+        control_word & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM) and
+        not control_word & GMSafetyFlags.BRAKE_C9)
       brake = (("EBCMBrakePedalPosition", "BrakePedalPosition") if alternate else
                ("ECMEngineStatus", "BrakePressed") if c9 else ("ECMAcceleratorPos", "BrakePedalPos"))
       names = (("AcceleratorPedal2", "CruiseState", 100_000_000),
@@ -334,8 +343,8 @@ class CarState(CarStateBase):
         self.camera_pedal_profile is not None and self.camera_pedal_profile.volt and
         self.camera_pedal_profile.brake_source == BrakeSource.F1)
       c9 = self.CP.networkLocation == NetworkLocation.fwdCamera and (
-        not gm_control_word(self.CP) & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM) or
-        bool(gm_control_word(self.CP) & GMSafetyFlags.BRAKE_C9))
+        not control_word & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM) or
+        bool(control_word & GMSafetyFlags.BRAKE_C9))
       brake_name, brake_signal = (("EBCMBrakePedalPosition", "BrakePedalPosition") if alternate else
                                   ("ECMEngineStatus", "BrakePressed") if c9 else ("ECMAcceleratorPos", "BrakePedalPos"))
       names = (("ECMEngineStatus", "CruiseMainOn"), ("ECMPRDNL2", "PRNDL2"), (brake_name, brake_signal),
@@ -349,7 +358,7 @@ class CarState(CarStateBase):
       if self.camera_pedal_profile is not None and self.camera_pedal_profile.volt:
         self.gm_auto_hold_sources += ((pt_cp.ts_nanos["GAS_SENSOR"]["COUNTER_PEDAL"], 100_000_000),)
       # C9 is pressed authority, never analog force; missing-BE profiles retain minimum hold.
-      absent_be = c9 and bool(gm_control_word(self.CP) & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM))
+      absent_be = c9 and bool(control_word & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM))
       if alternate_force:
         self.gm_auto_hold_brake = pt_cp.vl["EBCMBrakePedalPosition"]["BrakePedalPosition"] / 208.
         if c9:
@@ -411,15 +420,17 @@ class CarState(CarStateBase):
     ret.standstill = abs(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"]) <= STANDSTILL_THRESHOLD and \
                      abs(pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"]) <= STANDSTILL_THRESHOLD
 
-    if pt_cp.vl["ECMPRDNL2"]["ManualMode"] == 1:
+    gear = pt_cp.vl["ECMPRDNL2"]
+    self.gm_regen_gear = self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["PRNDL2"] in (5, 7)
+    if gear["ManualMode"] == 1:
       ret.gearShifter = self.parse_gear_shifter("T")
     else:
-      ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(pt_cp.vl["ECMPRDNL2"]["PRNDL2"], None))
+      ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(gear["PRNDL2"], None))
 
-    source_be_brake = (gm_control_word(self.CP) &
+    source_be_brake = (control_word &
                        (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM).value and
-                       not gm_control_word(self.CP) & GMSafetyFlags.BRAKE_C9.value)
-    if is_volt_cc_f1_profile(self.CP):
+                       not control_word & GMSafetyFlags.BRAKE_C9.value)
+    if is_volt_cc_f1_profile(self.CP) or self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC:
       ret.brakePressed = (pt_cp.vl["EBCMBrakePedalPosition"]["BrakePedalPosition"] >= 6 or
                           pt_cp.vl["ECMEngineStatus"]["BrakePressed"] != 0)
     elif is_malibu_cc_f1_profile(self.CP):
@@ -485,7 +496,10 @@ class CarState(CarStateBase):
       if new_sample:
         self.pedal_sensor_ts_nanos = sensor_ts
         self.pedal_sensor_counter = counter
-        self.pedal_sensor_healthy = bool(counter_changed and sensor["STATE"] == 0 and tracks_valid and checksum_valid)
+        state = sensor["STATE"]
+        state_ok = state == 0 or (state == 8 and bolt_pedal_profile and not removed_pedal and
+                                  self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023)
+        self.pedal_sensor_healthy = bool(counter_changed and state_ok and tracks_valid and checksum_valid)
       elif sensor_ts < self.pedal_sensor_ts_nanos:
         self.pedal_sensor_healthy = False
         self.pedal_sensor_ts_nanos = 0
@@ -496,7 +510,10 @@ class CarState(CarStateBase):
         elif self.camera_pedal_profile is not None and self.camera_pedal_profile.longitudinal:
           ret.gasPressed = ret.gasPressed or first + second > 1190
         else:
-          ret.gasPressed = (125677 * first + 251976 * second > 198510000 if self.volt_cc_pedal_profile is not None else sum(tracks) / 2. > 23.0)
+          if self.volt_cc_pedal_profile is not None or self.hybrid_profile is not None:
+            ret.gasPressed = 125677 * first + 251976 * second > 198510000
+          else:
+            ret.gasPressed = sum(tracks) / 2. > 23.0
 
     ret.steeringAngleDeg = pt_cp.vl["PSCMSteeringAngle"]["SteeringWheelAngle"]
     ret.steeringRateDeg = pt_cp.vl["PSCMSteeringAngle"]["SteeringWheelRate"]
@@ -548,16 +565,20 @@ class CarState(CarStateBase):
       ret.brakePressed |= bool(pt_cp.vl["ECMEngineStatus"]["BrakePressed"])
       ret.cruiseState.enabled = False
       ret.cruiseState.standstill = False
-    if (self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CC):
+    if self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.CP.carFingerprint in (CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_CAMERA_CC):
       # AcceleratorPedal2 CruiseState is an ACC state, not a conventional-cruise fault source.
       ret.accFaulted = False
       ret.cruiseState.enabled = pt_cp.vl["ECMCruiseControl"]["CruiseActive"] != 0
       if not is_conventional_cc_pedal_profile(self.CP):
         ret.cruiseState.standstill = False
       ret.cruiseState.speed = pt_cp.vl["ECMCruiseControl"]["CruiseSetSpeed"] * CV.KPH_TO_MS
-      ret.cruiseState.nonAdaptive = not (is_silverado_cc_stock_profile(self.CP) or
+      ret.cruiseState.nonAdaptive = not ((is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)) or
                                          is_ordinary_cc_profile(self.CP) or is_conventional_cc_pedal_profile(self.CP) or
                                          is_volt_cc_profile(self.CP))
+      if self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC:
+        ret.cruiseState.enabled &= ret.cruiseState.available
+        ret.cruiseState.nonAdaptive = False
+        ret.stockAeb = cam_cp.vl["AEBCmd"]["AEBCmdActive"] != 0
     if self.hybrid_profile is not None:
       ret.accFaulted = False
       ret.cruiseState.enabled = bool(pt_cp.vl["ECMCruiseControl"]["CruiseActive"])
@@ -582,6 +603,7 @@ class CarState(CarStateBase):
       else:
         ret.cruiseState.standstill = False
     if (self.hybrid_profile is None and not removed_pedal and self.volt_cc_pedal_profile is None and self.CP.networkLocation == NetworkLocation.fwdCamera
+        and self.CP.carFingerprint != CAR.CHEVROLET_VOLT_CAMERA_CC
         and not volt_camera_removed
         and not is_conventional_cc_pedal_profile(self.CP) and not is_ordinary_camera_removed(self.CP)
         and not (self.camera_pedal_profile is not None and self.camera_pedal_profile.removed)):
@@ -682,16 +704,22 @@ class CarState(CarStateBase):
       if self.hybrid_profile.pedal and self.hybrid_profile.longitudinal:
         healthy = (healthy and self.pedal_sensor_healthy and
                    0 < self.pedal_sensor_ts_nanos <= now <= self.pedal_sensor_ts_nanos + 100_000_000)
-      _, semantic, edges = self.hybrid_buttons.update(
+      previous_semantic, semantic, edges = self.hybrid_buttons.update(
         healthy, enable_ready=healthy and not ret.brakePressed and not ret.regenBraking and
         (self.hybrid_profile.pedal or not ret.gasPressed))
       from opendbc.car.gm.hybrid_cc import HybridPhysical
       self.volt_cc_physical = HybridPhysical(now, tuple(stamp for stamp, _ in self.hybrid_sources),
                                             self.hybrid_buttons.slot.credit_ns)
       self.cruise_buttons = CruiseButtons.INIT if semantic is None else semantic
+      # Physical Cancel stops stock cruise while this exact pedal owner stays enabled.
+      cancel_passthrough = self.hybrid_profile.pedal and self.hybrid_profile.longitudinal
+      button_map = {k: v for k, v in BUTTONS_DICT.items() if k != CruiseButtons.CANCEL} if cancel_passthrough else BUTTONS_DICT
+      side_buttons = (previous_semantic, semantic, *(value for edge in edges for value in edge))
+      suppress_side_buttons = cancel_passthrough and any(b in (CruiseButtons.CANCEL, CruiseButtons.MAIN) for b in side_buttons)
+      distance_events = [] if suppress_side_buttons else create_button_events(
+        self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
       ret.buttonEvents = [event for old, new in edges for event in
-                          create_button_events(new, old, BUTTONS_DICT, unpressed_btn=CruiseButtons.UNPRESS)] + create_button_events(
-                            self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
+                          create_button_events(new, old, button_map, unpressed_btn=CruiseButtons.UNPRESS)] + distance_events
     if self.flashed_volt_profile:
       lkas_events = []
       for pressed in pt_cp.vl_all["ASCMSteeringButton"]["LKAButton"]:
@@ -749,6 +777,8 @@ class CarState(CarStateBase):
                       ("ECMPRDNL2", 10), ("AcceleratorPedal2", 33), ("ECMEngineStatus", 100),
                       ("BCMTurnSignals", 1), ("BCMDoorBeltStatus", 10), ("BCMGeneralPlatformStatus", 10),
                       ("ASCMSteeringButton", 33), ("EBCMRegenPaddle", 40)]
+      if CP.carFingerprint == CAR.CHEVROLET_VOLT_FLASHED:
+        pt_messages.append(("ECMAcceleratorPos", 80))
     if CP.carFingerprint in VOLT_BSM_CAR and CP.flags & GMFlags.HAS_BSM.value:
       pt_messages.append(("BCMBlindSpotMonitor", float('nan')))
     if CP.flags & GMFlags.PEDAL_LONG.value and not is_bolt_pedal_removed_profile(CP, stock_only=True):
@@ -774,7 +804,7 @@ class CarState(CarStateBase):
       ]
       if not gm_control_word(CP) & GMSafetyFlags.BRAKE_C9.value:
         pt_messages.append(("ECMAcceleratorPos", 80))
-    if (CP.carFingerprint in CC_GATEWAY_STOCK_CAR or CP.carFingerprint == CAR.CHEVROLET_VOLT_CC):
+    if CP.carFingerprint in CC_GATEWAY_STOCK_CAR or CP.carFingerprint in (CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_CAMERA_CC):
       # No camera or ACC status dependency on this gateway conventional-cruise path.
       pt_messages += [
         ("PSCMStatus", 10), ("ESPStatus", 10),
@@ -783,7 +813,8 @@ class CarState(CarStateBase):
         ("ECMPRDNL2", 10), ("AcceleratorPedal2", 33),
         ("ECMEngineStatus", 100), ("BCMTurnSignals", 1),
         ("BCMDoorBeltStatus", 10), ("BCMGeneralPlatformStatus", 10),
-        ("ASCMSteeringButton", 33), ("ECMAcceleratorPos", 80),
+        ("ASCMSteeringButton", 33),
+        ("EBCMBrakePedalPosition", 100) if CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC else ("ECMAcceleratorPos", 80),
         ("ECMCruiseControl", 10),
       ]
     if (requires_camera_state_sources(CP) or is_volt_camera_removed(CP) or camera_acc_pedal_profile(CP) is not None or
@@ -818,6 +849,8 @@ class CarState(CarStateBase):
       if is_volt_cc_f1_profile(CP):
         pt_messages = [(name, frequency) for name, frequency in pt_messages if name != "ECMAcceleratorPos"]
         pt_messages.append(("EBCMBrakePedalPosition", 100))
+    if CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      pt_messages.append(("EBCMRegenPaddle", 20))
 
     if is_bolt_cc_profile(CP):
       pt_messages += [("PSCMStatus", 10), ("ECMCruiseControl", 10), ("ASCMSteeringButton", 33),
@@ -883,7 +916,9 @@ class CarState(CarStateBase):
     ]
 
     cam_messages = []
-    if CP.carFingerprint in ASCM_INTERCEPT_CAR:
+    if CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      cam_messages = [("ASCMLKASteeringCmd", 10), ("AEBCmd", 10)]
+    elif CP.carFingerprint in ASCM_INTERCEPT_CAR:
       # These camera messages are required except OEM AEB, which is not reliable at startup.
       cam_messages = [("ASCMLKASteeringCmd", 10), ("AEBCmd", float('nan')),
                       ("ASCMActiveCruiseControlStatus", 25)]

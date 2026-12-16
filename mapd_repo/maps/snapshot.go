@@ -74,23 +74,32 @@ type AdmitOptions struct {
 	SourceDigest     string
 	Now              func() time.Time
 	Budget           *SnapshotDiskBudget
+	AddToCurrent     bool
 }
 
-func expectedSnapshotTiles(bounds [4]float64) ([]string, error) {
+func snapshotTileCount(bounds [4]float64) (int, error) {
 	for i, v := range bounds {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v*4 != math.Round(v*4) {
-			return nil, errors.New("snapshot bounds must align to quarter-degree cells")
+			return 0, errors.New("snapshot bounds must align to quarter-degree cells")
 		}
 		if (i%2 == 0 && (v < -90 || v > 90)) || (i%2 == 1 && (v < -180 || v > 180)) {
-			return nil, errors.New("snapshot bounds outside globe")
+			return 0, errors.New("snapshot bounds outside globe")
 		}
 	}
 	if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
-		return nil, errors.New("empty snapshot bounds")
+		return 0, errors.New("empty snapshot bounds")
 	}
 	count := int((bounds[2]-bounds[0])*4) * int((bounds[3]-bounds[1])*4)
 	if count <= 0 || count > maxSnapshotTiles {
-		return nil, errors.New("snapshot region exceeds finite cell budget")
+		return 0, errors.New("snapshot region exceeds finite cell budget")
+	}
+	return count, nil
+}
+
+func expectedSnapshotTiles(bounds [4]float64) ([]string, error) {
+	count, err := snapshotTileCount(bounds)
+	if err != nil {
+		return nil, err
 	}
 	result := make([]string, 0, count)
 	for lat := int(math.Round(bounds[0] * 4)); lat < int(math.Round(bounds[2]*4)); lat++ {
@@ -364,14 +373,14 @@ func verifySnapshot(root, id string) (string, SnapshotReceipt, error) {
 		receipt.Attribution != attribution || receipt.SourceVerified || len(receipt.Inputs) == 0 {
 		return "", empty, errors.New("receipt identity or contract invalid")
 	}
-	if (receipt.SourceKind != "local-pbf" && receipt.SourceKind != "provided-group-archives") ||
+	if (receipt.SourceKind != "local-pbf" && receipt.SourceKind != "provided-group-archives" && receipt.SourceKind != "combined-group-archives") ||
 		math.IsNaN(receipt.Overlap) || math.IsInf(receipt.Overlap, 0) || receipt.Overlap < 0 || receipt.Overlap >= 0.25 ||
 		receipt.GeneratedUnix <= 0 || len(receipt.SourceRevision) == 0 || len(receipt.SourceRevision) > 128 ||
 		len(receipt.UpstreamRevision) == 0 || len(receipt.UpstreamRevision) > 128 ||
 		len(receipt.SourceDigest) == 0 || len(receipt.SourceDigest) > 128 {
 		return "", empty, errors.New("receipt metadata invalid")
 	}
-	expected, err := expectedSnapshotTiles(receipt.Bounds)
+	expected, err := receiptSnapshotTiles(receipt)
 	if err != nil || len(receipt.Tiles) != len(expected) {
 		return "", empty, errors.New("receipt cell coverage invalid")
 	}
@@ -625,6 +634,15 @@ func admitSnapshot(ctx context.Context, o AdmitOptions, selectNow bool) (string,
 	if err != nil {
 		return "", err
 	}
+	if o.AddToCurrent {
+		if err := addSelectedSnapshot(ctx, o.Root, stage, &receipt); err != nil {
+			return "", err
+		}
+		expected, err = receiptSnapshotTiles(receipt)
+		if err != nil {
+			return "", err
+		}
+	}
 	data, err := json.Marshal(receipt)
 	if err != nil || len(data) > maxReceiptBytes {
 		return "", errors.New("receipt exceeds finite limit")
@@ -715,7 +733,7 @@ func SelectPreparedSnapshot(ctx context.Context, root, id, expectedCurrent strin
 	if err != nil {
 		return err
 	}
-	expected, err := expectedSnapshotTiles(receipt.Bounds)
+	expected, err := receiptSnapshotTiles(receipt)
 	if err != nil {
 		return err
 	}

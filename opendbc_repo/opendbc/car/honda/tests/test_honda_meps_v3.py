@@ -28,9 +28,9 @@ def start(status=None, **settings):
   return ci, f
 
 
-def start_v3(**kw):
+def start_v3(build=0x15, **kw):
   from opendbc.car.honda.tests.test_linear_angle import lin_frame
-  ci, f = start([v4(build=0x15, steering=True, counter=k % 4) for k in range(8)], **kw)
+  ci, f = start([v4(build=build, steering=True, counter=k % 4) for k in range(8)], **kw)
   for k in range(4):
     ci.update([(f.t + (k + 1) * 10_000_000, [(0x6A2, lin_frame(0.0, 0.0, k), 0)])])
   assert ci.CS.linear_angle.steer_ok and ci.CS.eps_cal_status.protocol == 3
@@ -45,8 +45,8 @@ def test_codec():
   assert P.V3_DRIVE == 0x4C and P.V3_STANDBY == 0x0D
   assert P.is_v3_angle(0x4C)
   assert not any(P.is_v3_angle(b) for b in (0x0C, 0x0D, 0x4D, 0x8C, 0xCC, 0x1C, 0x2C, 0x0E, 0x08, 0x48, 0xC8, 0x00))   # YIELD 0x0C is not a frame
-  assert P.protocol_of(0x15) == 3 and all(P.protocol_of(b) is None for b in (0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x16, 0x20, -1))
-  assert P.KNOWN_BUILDS == P.V3_BUILDS == {0x15} == P.LINEAR_ANGLE_BUILDS   # explicit: a newer build ID stays unsupported
+  assert P.protocol_of(0x15) == P.protocol_of(0x16) == 3 and all(P.protocol_of(b) is None for b in (0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x17, 0x20, -1))
+  assert P.KNOWN_BUILDS == P.V3_BUILDS == {0x15, 0x16}   # explicit: a newer build ID stays unsupported
   assert not any(hasattr(P, n) for n in ("byte3_v2", "V2_BUILDS", "v3_byte2", "V3_ANGLE", "never_yields", "yield_tracks_wheel"))
 
 
@@ -56,8 +56,10 @@ def test_v3_idle_is_standby():
   assert idle[0:2] == bytes(2) and idle[2] == P.V3_STANDBY and idle[3] == 0
 
 
-def test_v3_engage_drive_frames():
-  ci, _ = start_v3()
+@pytest.mark.parametrize("build", (0x15, 0x16))
+def test_v3_engage_drive_frames(build):
+  # 0x16 = the 0x15 wire protocol (EPS-side changes only: stock rate tracker, faster override return): same frames
+  ci, _ = start_v3(build)
   eng = [T.e4(ci, True, 5.0, 0.0, v=20.0)[1] for _ in range(200)]
   assert all(f[2] == 0x4C and f[3] == 0 for f in eng)                    # DRIVE marker, request 0, byte 3 0, every frame
   tg = [target(f) for f in eng]
@@ -102,7 +104,7 @@ def test_v3_wheel_beyond_the_limit_never_yields():
   # a press that takes the wheel past panda's 3.6 m/s^2 angle: the frames stay DRIVE at the limit (no STANDBY, no YIELD)
   from opendbc.car.honda import honda_meps_angle_mode as cam
   ci, _ = start_v3()
-  lim = cam.std_angle_limit(20.0, True)
+  lim = cam.std_angle_limit(20.0, ci.CC.angle_sender.profile)
   for _ in range(100):
     T.e4(ci, True, 5.0, 0.0, v=20.0)
   over = [T.e4(ci, True, 5.0, lim + 20.0, v=20.0, pressed=True)[1] for _ in range(50)]
@@ -118,7 +120,7 @@ def test_v3_frames_never_carry_the_request_or_byte3():
     assert f[2] == 0x4C or (f[2] == P.V3_STANDBY and f[0:2] == bytes(2))   # DRIVE or STANDBY, never 0x0C YIELD
 
 
-@pytest.mark.parametrize("build", (0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16))
+@pytest.mark.parametrize("build", (0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x17))
 def test_other_builds_get_only_standby(build):
   # v2 builds, the prototypes below 0x15 and a build newer than this openpilot: unknown_build, only STANDBY frames (any other
   # EPS firmware ignores them)

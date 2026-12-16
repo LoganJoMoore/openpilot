@@ -1,8 +1,9 @@
+from opendbc.car import ACCEL_MAX_TAKEOFF
 #!/usr/bin/env python3
 from math import fabs, exp
 import numpy as np
 
-from opendbc.car import Bus, get_safety_config, structs
+from opendbc.car import Bus, get_safety_config, scale_rot_inertia, scale_tire_stiffness, structs
 from opendbc.car.pedal import supported_pedal_detected
 from opendbc.car.gm.pedal_capability import pedal_candidate
 from opendbc.car.common.conversions import Conversions as CV
@@ -21,11 +22,15 @@ from opendbc.car.gm.values import (volt_cc_pedal_profile, CAR, CarControllerPara
 from opendbc.car.gm.values import (malibu_hybrid_profile, MALIBU_HYBRID_SOURCES,
                                    is_volt_sdgm_accepted_envelope, volt_sdgm_accepted_accel_max)
 from opendbc.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, LateralAccelFromTorqueCallbackType
+from opendbc.car.vin import VIN_UNKNOWN, is_valid_vin
+from opendbc.car.gm.discovery import volt_camera_cc_layout
+from opendbc.car.gm.values import VOLT_CAMERA_CC_WORD
 
 TransmissionType = structs.CarParams.TransmissionType
 NetworkLocation = structs.CarParams.NetworkLocation
 
 NON_LINEAR_TORQUE_PARAMS = {
+  CAR.BUICK_ENVISION_SDGM: [2.4, 1.05, 0.20, 0.0],
   CAR.CHEVROLET_BOLT_EUV: [2.6531724862969748, 1.0, 0.1919764879840985, 0.009054123646805178],
   CAR.GMC_ACADIA: [4.78003305, 1.0, 0.3122, 0.05591772],
   CAR.CHEVROLET_SILVERADO: [3.29974374, 1.0, 0.25571356, 0.0465122]
@@ -41,9 +46,16 @@ class CarInterface(CarInterfaceBase):
                     structs.CarState.GearShifter.eco, structs.CarState.GearShifter.manumatic)
 
   @classmethod
-  def get_params(cls, candidate, fingerprint, car_fw, alpha_long, is_release, docs, *, auto_pedal=True):
+  def get_params(cls, candidate, fingerprint, car_fw, alpha_long, is_release, docs, *, auto_pedal=True, vin=VIN_UNKNOWN):
     selected = pedal_candidate(candidate, fingerprint) if auto_pedal else candidate
-    return super().get_params(selected, fingerprint, car_fw, alpha_long, is_release, docs)
+    ret = super().get_params(selected, fingerprint, car_fw, alpha_long, is_release, docs)
+    # The recorded 2018 Yukon XL SLT uses the same CC profile as the short Yukon.
+    if selected == CAR.GMC_YUKON_CC and is_valid_vin(vin) and vin.startswith('1GKS2GKC') and vin[9] == 'J':
+      ret.wheelbase = 3.302  # GMC 2018 Yukon brochure, 130.0 inches.
+      ret.centerToFront = ret.wheelbase * CAR.GMC_YUKON_CC.config.specs.centerToFrontRatio
+      ret.rotationalInertia = scale_rot_inertia(ret.mass, ret.wheelbase)
+      ret.tireStiffnessFront, ret.tireStiffnessRear = scale_tire_stiffness(ret.mass, ret.wheelbase, ret.centerToFront, ret.tireStiffnessFactor)
+    return ret
 
   def apply(self, c, now_nanos=None, *, startup_keepalive=False):
     if startup_keepalive:
@@ -51,6 +63,8 @@ class CarInterface(CarInterfaceBase):
     return super().apply(c, now_nanos)
 
   def update(self, can_packets):
+    if self.CC.bolt_pedal_recovery:
+      self.CC.observe_pedal_rejections(can_packets)
     if self.CC.bolt_steering_ack_counter:
       self.CC.observe_steering_receipts(can_packets)
       self.CS.bolt_steering_pending = self.CC.bolt_steering_pending
@@ -135,7 +149,10 @@ class CarInterface(CarInterfaceBase):
     return ret
 
   @staticmethod
-  def get_pid_accel_limits(CP, current_speed, cruise_speed):
+  def get_pid_accel_limits(CP, current_speed, cruise_speed, *, faster_takeoffs=False):
+    if faster_takeoffs:
+      lower, _ = CarInterface.get_pid_accel_limits(CP, current_speed, cruise_speed)
+      return lower, ACCEL_MAX_TAKEOFF
     if is_volt_sdgm_accepted_envelope(CP):
       return CarControllerParams.ACCEL_MIN, volt_sdgm_accepted_accel_max(CP, current_speed)
     profile = camera_acc_pedal_profile(CP)
@@ -170,7 +187,8 @@ class CarInterface(CarInterfaceBase):
     return 0.10006696 * sigmoid * (v_ego + 3.12485927)
 
   def get_steer_feedforward_function(self):
-    if self.CP.carFingerprint in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_CC):
+    if self.CP.carFingerprint in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED, CAR.CHEVROLET_VOLT_ASCM,
+                                  CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_CC):
       return self.get_steer_feedforward_volt
     else:
       return CarInterfaceBase.get_steer_feedforward_default
@@ -259,6 +277,14 @@ class CarInterface(CarInterfaceBase):
         ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
       else:
         ret.safetyConfigs[0].safetyParam = VOLT_CC_F1_WORD if f1 else int(GMSafetyFlags.EV | GMSafetyFlags.NO_ACC)
+
+    elif candidate == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      ret.networkLocation = NetworkLocation.fwdCamera
+      ret.radarUnavailable = True
+      ret.pcmCruise = True
+      ret.minEnableSpeed = -1.
+      ret.openpilotLongitudinalControl = ret.alphaLongitudinalAvailable = False
+      ret.longitudinalTuning.kiBP = [0.]
 
     elif candidate in CC_GATEWAY_STOCK_CAR:
       # Start with stock PCM ownership; qualified button-control owners override below.
@@ -466,6 +492,25 @@ class CarInterface(CarInterfaceBase):
         ret.safetyConfigs[0].safetyParam = int(GMSafetyFlags.EV | GMSafetyFlags.VOLT_GATEWAY_LONG |
                                              GMSafetyFlags.VOLT_GATEWAY_ALT_BRAKE)
 
+    if candidate == CAR.CHEVROLET_VOLT_FLASHED:
+      pt, chassis = fingerprint[CanBus.POWERTRAIN], fingerprint[CanBus.CHASSIS]
+      required = {0x184: 8, 0x34A: 5, 0x348: 5, 0x1C4: 8, 0xC9: 8, 0x1E1: 7,
+                  0x1F5: 8, 0xBD: 7, 0xBE: 6, 0xF1: 6, 0x232: 8}
+      # Route 09 has the gateway brake input and an eight-byte chassis frame at the LKAS address.
+      flashed_volt = (not is_release and all(pt.get(a) == size for a, size in required.items()) and
+                      chassis.get(0x180) == 8 and 0x180 not in pt and
+                      not any(a in bus for bus in (pt, chassis) for a in (0x201, 0x2CB, 0x2FF, 0x315, 0x320, 0x370)) and
+                      not any(messages for bus, messages in fingerprint.items() if bus not in (CanBus.POWERTRAIN, CanBus.CHASSIS)))
+      ret.radarUnavailable = True
+      ret.alphaLongitudinalAvailable = flashed_volt
+      ret.openpilotLongitudinalControl = flashed_volt and alpha_long
+      ret.pcmCruise = False
+      ret.minEnableSpeed = -1.
+      ret.longitudinalTuning.kiV = [0.5, 0.5]
+      ret.stopAccel = -1.5
+      ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.gm, int(GMSafetyFlags.EV | GMSafetyFlags.VOLT_GATEWAY_LONG))
+                           if flashed_volt else get_safety_config(structs.CarParams.SafetyModel.noOutput)]
+
     # These cars have been put into dashcam only due to both a lack of users and test coverage.
     # These cars likely still work fine. Once a user confirms each car works and a test route is
     # added to opendbc/car/tests/routes.py, we can remove it from this list.
@@ -480,13 +525,23 @@ class CarInterface(CarInterfaceBase):
 
     ret.steerLimitTimer = 0.4
 
-    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_MALIBU_ASCM):
+    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED, CAR.CHEVROLET_VOLT_ASCM,
+                     CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_MALIBU_ASCM):
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
       ret.steerActuatorDelay = 0.2
 
     elif candidate == CAR.GMC_ACADIA:
       ret.minEnableSpeed = -1.  # engage speed is decided by pcm
       ret.steerActuatorDelay = 0.2
+      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+
+    elif candidate == CAR.BUICK_ENVISION_SDGM:
+      ret.minEnableSpeed = -1.
+      ret.steerActuatorDelay = 0.2
+      ret.alphaLongitudinalAvailable = False
+      ret.openpilotLongitudinalControl = False
+      ret.pcmCruise = True
+      ret.safetyConfigs[0].safetyParam = 0xE900
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
     elif candidate in (CAR.BUICK_LACROSSE, CAR.BUICK_LACROSSE_ASCM, CAR.BUICK_LACROSSE_ASCM_19US):
@@ -770,7 +825,14 @@ class CarInterface(CarInterfaceBase):
       ret.longitudinalTuning.kiV = [.09, .13, .19, .28]
       ret.stopAccel = -.25
 
-    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA,
+    if candidate == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      ret.dashcamOnly = not volt_camera_cc_layout(fingerprint)
+      ret.steerActuatorDelay = .2
+      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.gm, VOLT_CAMERA_CC_WORD) if not ret.dashcamOnly else
+                           get_safety_config(structs.CarParams.SafetyModel.noOutput)]
+
+    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_CAMERA_CC,
                      CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_2019):
       ret.minSteerSpeed = 7 * CV.MPH_TO_MS
     if candidate == CAR.CHEVROLET_VOLT_CC and supported_pedal_detected(fingerprint, CanBus.POWERTRAIN, supported=True):

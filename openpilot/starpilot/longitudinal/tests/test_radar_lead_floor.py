@@ -80,5 +80,5 @@ def test_crash_check_asks_unfloored_plan_and_keeps_floored_plan(monkeypatch):
 
 def test_lead_without_track_id_stays_stock():
   mpc = Mpc(_radar_floored=False)
-  assert mpc.radar_lead_accel(SimpleNamespace(aLeadK=-3.0)) == -3.0
+  assert mpc.radar_lead_accel(SimpleNamespace(aLeadK=-3.0)) == -3.0  # ty: ignore[invalid-argument-type]  # borrowed method
   assert step(mpc, -3.0, tid=-1) == -3.0 and not mpc._radar_floored

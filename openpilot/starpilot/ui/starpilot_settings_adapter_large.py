@@ -177,7 +177,7 @@ class StarPilotSettingsAdapterLarge(Widget):
     x, y = self._position(mouse_event.pos)
     state = self.snapshot()
     self.input.move(x, y, state, mouse_event.t if mouse_event.left_down else None)
-    if mouse_event.left_released and not (self.is_pressed and rl.check_collision_point_rec(mouse_event.pos, self._hit_rect)):
+    if mouse_event.left_released and not (self.is_pressed and rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self._hit_rect)):
       # Finish releases skipped by Widget without restoring canceled taps.
       self.input.cancel_tap()
       self.input.release(x, y, state, mouse_event.t)
@@ -296,3 +296,12 @@ class StarPilotSettingsAdapterLarge(Widget):
     self.choice_offset = 0
     self.input.cancel()
     self.view.reset()
+
+
+def large_panel(panel, fonts, title, on_back):
+  """The adapter for one Big UI settings panel. On a device the Software panel gets the version-row unlock."""
+  from openpilot.common.hardware import HARDWARE
+  if title == 'Software' and HARDWARE.get_device_type() in ('mici', 'tici', 'tizi'):
+    from openpilot.starpilot.ui.version_unlock_large import SoftwareVersionAdapter
+    return SoftwareVersionAdapter(panel, fonts, on_back)
+  return StarPilotSettingsAdapterLarge(panel, fonts, title, on_back)

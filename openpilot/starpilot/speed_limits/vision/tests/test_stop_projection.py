@@ -19,7 +19,9 @@ class TestStopProjection(unittest.TestCase):
       calls.append(names)
       if name == 'speed_limit_us_value_classifier.onnx':
         return np.zeros((1, 19), np.float32)
-      return [stops] if names == ['stop/output0'] else [speed, stops]
+      if names == ['stop/output0']:
+        return [stops]
+      return [speed, stops, np.zeros((1, 1, 1024), np.float32)]
 
     return SimpleNamespace(setInput=lambda _: None, forward=forward, getLayerId=lambda _: 0, calls=calls)
 
@@ -80,7 +82,9 @@ class TestStopProjection(unittest.TestCase):
     wrapped.setInput(blob)
     captured = wrapped.rgb256
     blob.fill(1)
+    assert captured is not None
     self.assertEqual(float(captured.max()), 0)
+    assert captured is not None
     self.assertFalse(captured.flags.writeable)
     wrapped.forward_stops()
     wrapped.setInput(blob)
@@ -91,7 +95,7 @@ class TestStopProjection(unittest.TestCase):
     self.assertEqual(self.loads, ['traffic_signs_us_stop_detector.onnx'])
     self.assertIsNone(core.classifier_net)
     self.assertIsNone(core._speed_face_filter)
-    self.assertIsNotNone(core._stop_face_filter.net)
+    assert core._stop_face_filter.net is not None
 
   def test_mode_changes_validate_and_share_one_identity_network(self):
     core = self.core(True)

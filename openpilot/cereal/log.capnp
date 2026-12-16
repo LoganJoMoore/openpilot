@@ -100,7 +100,9 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     startupNoControl @62;
     startupNoSecOcKey @63;
     startupMaster @64;
+    startupCruiseCanceled @105;
     fcw @65;
+    sleepWarning @106;
     steerSaturated @66;
     belowEngageSpeed @67;
     noGps @68;
@@ -2197,7 +2199,9 @@ struct DriverMonitoringState {
   lockout @0 :Bool;
   lockoutCount @15 :Int8;
   lockoutMinutesRemaining @11 :Int8;
+  lockoutUntilRestart @16 :Bool;
   alert3Count @12 :Int8;
+  sleepAlert1Count @17 :Int8;
   noResponseCount @13 :Int8;
   noResponseForceDecel @14 :Bool;
 
@@ -2236,6 +2240,13 @@ struct DriverMonitoringState {
     pose @5 :Pose;
     wheeltouchFallbackPercent @6 :Int8;
     uncertainOffroadAlertPercent @7 :Int8;
+    alwaysOnSleep @8 :AlwaysOnSleep;
+
+    struct AlwaysOnSleep {
+      warning @0 :Bool;
+      validCount @1 :UInt32;
+      cooldownCount @2 :UInt32;
+    }
 
     struct DistractedTypes {
       pose @0: Bool;
@@ -2528,6 +2539,65 @@ struct Touch {
   value @4 :Int32;
 }
 
+struct XcpRadar {
+  # One 20 Hz snapshot of the decoded Honda Bosch-A XCP "Array B" radar RAM read by xcpd.
+  # Mirrors the xcp_array_b_20hz JSONL record key for key (snake_case key -> lowerCamelCase).
+  # Distances in m, speeds in m/s, accelerations in m/s^2, times in ns on the CLOCK_MONOTONIC
+  # clock of the xcpd process unless noted.
+  monoNs @0 :UInt64;                  # ns, snapshot time (mono_ns)
+  vEgo @1 :Float32;                   # m/s, ego speed used for matching (v_ego)
+  leadSlot @2 :Int8 = -1;             # slot index of the chosen lead inside targets, -1 = no lead (lead)
+  leadSource @3 :Text;                # "op_lead" or "xcp_fallback" (lead.lead_source), empty when no lead
+  targets @4 :List(Slot);             # decoded active slots, sorted by |dRelM| then slot (targets)
+  opTracks @5 :List(OpTrack);         # radarTracks points used for matching, empty if stale (op_tracks)
+  consecutiveF4Timeouts @6 :UInt32;   # count, current run of F4 read timeouts (consecutive_f4_timeouts)
+  f4Timeouts @7 :UInt32;              # count, total F4 read timeouts (f4_timeouts)
+  waybTimeouts @8 :UInt32;            # count, total WAYB read timeouts (wayb_timeouts)
+  handshakeTimeouts @9 :UInt32;       # count, total handshake timeouts (handshake_timeouts)
+  drainDiscards @10 :UInt32;          # count, frames discarded while draining the CAN socket (drain_discards)
+
+  struct OpTrack {
+    tid @0 :Int32;                    # openpilot radar track id (tid)
+    dRel @1 :Float32;                 # m, longitudinal distance (dRel)
+    yRel @2 :Float32;                 # m, lateral offset (yRel)
+    vRel @3 :Float32;                 # m/s, relative speed (vRel)
+  }
+
+  struct Slot {
+    slot @0 :UInt8;                   # index, radar RAM slot (slot)
+    radarTrackId @1 :UInt32;          # id, xcpd-allocated track id, 0 = none (radar_track_id)
+    dRelM @2 :Float32;                # m, longitudinal distance, X_raw/128 (dRel_m)
+    vRelMps @3 :Float32;              # m/s, relative longitudinal speed, Vx_raw/256 (vRel_mps)
+    yRelM @4 :Float32;                # m, lateral offset, Y_raw/128 (yRel_m)
+    vyRelMps @5 :Float32;             # m/s, relative lateral speed, Vy_raw/256 (vyRel_mps)
+    axMps2 @6 :Float32;               # m/s^2, longitudinal acceleration, Ax_raw/2048 (ax_mps2)
+    flags @7 :UInt32;                 # bitfield, raw radar flags word (flags)
+    subflags @8 :UInt32;              # bitfield, raw radar subflags word (subflags)
+    age @9 :UInt32;                   # frames, track age counter (age)
+    qual @10 :UInt32;                 # raw quality value (qual)
+    clsConf @11 :UInt32;              # raw class confidence value (cls_conf)
+    stage @12 :Text;                  # "measured", "coasting", "birth", "other" or "stale" (stage)
+    fwStage @13 :Text;                # firmware stage before staleness override (fw_stage)
+    measured @14 :Bool;               # flag, track is radar-measured (measured)
+    confBand @15 :Text;               # "high", "med", "low" or "none" (conf_band)
+    ghost @16 :Bool;                  # flag, ghost track (ghost)
+    inPath @17 :Bool;                 # flag, radar says in ego path (in_path)
+    trustAccel @18 :Bool;             # flag, acceleration is trustworthy (trust_accel)
+    kinAgeMs @19 :Float32;            # ms, age of last kinematics update (kin_age_ms)
+    opTrackId @20 :Int32 = -1;        # openpilot track id matched to this slot, -1 = none (op_track_id)
+    opDRel @21 :Float32 = nan;        # m, matched openpilot track dRel, NaN = none (op_dRel)
+    opMatchDistM @22 :Float32 = nan;  # m, match distance to openpilot track, NaN = none (op_match_dist_m)
+    kinUpdatedNs @23 :UInt64;         # ns, last kinematics read (kin_updated_ns)
+    kinChangedNs @24 :UInt64;         # ns, last time kinematics values changed (kin_changed_ns)
+    kinValueChanges @25 :UInt32;      # count, kinematics value changes (kin_value_changes)
+    latUpdatedNs @26 :UInt64;         # ns, last lateral read (lat_updated_ns)
+    ageUpdatedNs @27 :UInt64;         # ns, last age read (age_updated_ns)
+    flagsUpdatedNs @28 :UInt64;       # ns, last flags read (flags_updated_ns)
+    updatedNs @29 :UInt64;            # ns, last any-field update (updated_ns)
+    lastRttMs @30 :Float32;           # ms, last read round-trip time (last_rtt_ms)
+  }
+}
+
 struct Event {
   logMonoTime @0 :UInt64;  # nanoseconds
   valid @67 :Bool = true;
@@ -2554,6 +2624,7 @@ struct Event {
     radarState @13 :RadarState;
     radarTracks @131 :Car.RadarData;
     sendcan @17 :List(CanData);
+    xcpRadar @155 :XcpRadar;
     extrinsicsCalibration @19 :ExtrinsicsCalibration;
     carState @22 :Car.CarState;
     carControl @23 :Car.CarControl;

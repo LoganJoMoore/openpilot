@@ -23,7 +23,7 @@ class TestHondaAlternateRadar(CurrentCaller):
     self.run_current_caller(candidate=CAR.ACURA_RDX_3G_MMR, word=1059, alpha=True, speed_mps=25.)
 
   def test_alt_alpha_1_eps_reverse_recovery(self):
-    self.run_current_caller(candidate=CAR.HONDA_ODYSSEY_5G_MMR, word=1059, alpha=True, speed_mps=25.)
+    self.run_current_caller(candidate=CAR.HONDA_ODYSSEY_5G_MMR, word=1063, alpha=True, speed_mps=25.)
 
   def test_alt_alpha_2_eps_reverse_recovery(self):
     self.run_current_caller(candidate=CAR.ACURA_TLX_2G, word=1058, alpha=True, speed_mps=25.)

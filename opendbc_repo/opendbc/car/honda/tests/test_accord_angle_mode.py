@@ -147,12 +147,12 @@ def test_angle_image_selects_angle_mode_with_profile_8(alpha_long):
   assert not ci.CP.flags & HondaFlags.EPS_ANGLE_LOOP_FW and not ci.CC.angle_mode   # never the angle-loop path
   param = ci.CP.safetyConfigs[-1].safetyParam
   assert PROFILE.index == 8 and (param & PROFILE_BITS) == safety_param_bits(PROFILE) == 256
-  assert param & HondaSafetyFlags.MEPS_ANGLE
+  assert param & HondaSafetyFlags.ANGLE
   assert ci.CP.steerRatio == pytest.approx(OWN_GEOMETRY[CAR.HONDA_ACCORD].steer_ratio) == pytest.approx(16.40)
   assert ci.CP.maxLateralAccel == 3.0
   assert ci.CP.steerAtStandstill and ci.CP.minSteerSpeed == -1.0
-  assert ci.CC.angle_sender.profile is PROFILE and ci.CC.angle_sender.linear
-  assert ci.CS.eps_cal_status.enabled and ci.CS.linear_angle.required
+  assert ci.CC.angle_sender.profile is PROFILE
+  assert ci.CS.eps_cal_status.enabled
   assert ci.CP.openpilotLongitudinalControl == alpha_long
   assert ci.CC.CAN.lkas == (1 if alpha_long else 0)
 
@@ -163,7 +163,7 @@ def test_setting_off_or_stock_image_is_stock_torque_mode(fw, angle):
   stock = accord(STOCK_FW, False)
   assert ci.CP.steerControlType == structs.CarParams.SteerControlType.torque
   assert not ci.CP.flags & (HondaFlags.MEPS_ANGLE_MODE | HondaFlags.EPS_MODIFIED | HondaFlags.EPS_ANGLE_LOOP_FW)
-  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.MEPS_ANGLE | PROFILE_BITS)
+  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.ANGLE | PROFILE_BITS)
   assert ci.CC.angle_sender is None and not ci.CS.eps_cal_status.enabled
   # the stock tune end to end
   assert ci.CP.steerRatio == stock.CP.steerRatio and ci.CP.safetyConfigs[-1].safetyParam == stock.CP.safetyConfigs[-1].safetyParam
@@ -177,7 +177,9 @@ def test_angle_loop_firmware_keeps_its_own_path(angle):
   ci = accord(ANGLE_LOOP_FW, angle)
   assert ci.CP.flags & HondaFlags.EPS_ANGLE_LOOP_FW and ci.CC.angle_mode
   assert not ci.CP.flags & (HondaFlags.MEPS_ANGLE_MODE | HondaFlags.EPS_MODIFIED)
-  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.MEPS_ANGLE | PROFILE_BITS)
+  # the shared angle bit with no profile: on classic Bosch, panda's Accord angle check (honda.h), never an angle profile
+  assert ci.CP.safetyConfigs[-1].safetyParam & HondaSafetyFlags.ANGLE
+  assert not ci.CP.safetyConfigs[-1].safetyParam & PROFILE_BITS
   assert ci.CC.angle_sender is None and not ci.CS.eps_cal_status.enabled
   assert ci.CP.steerRatio == pytest.approx(ACCORD_ANGLE_LOOP_STEER_RATIO) and not ci.CP.dashcamOnly
 

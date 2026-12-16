@@ -124,7 +124,7 @@ msgstr "CONECTAR"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "CONNECTING..."
-msgstr "CONECTAR"
+msgstr "CONECTANDO..."
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Cabin Camera"
@@ -139,7 +139,7 @@ msgstr "Cancelar"
 
 #: openpilot/system/ui/widgets/network.py
 msgid "Cellular Metered"
-msgstr "Medición celular"
+msgstr "Red celular medida"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Change Language"
@@ -151,7 +151,7 @@ msgstr " Cambiar esta configuración reiniciará openpilot si el coche está enc
 
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Click \"add new device\" and scan the QR code on the right"
-msgstr "Haz clic en \"añadir nuevo dispositivo\" y escanea el código QR de la derecha"
+msgstr "Haz clic en \"add new device\" y escanea el código QR de la derecha"
 
 #: openpilot/selfdrive/ui/widgets/offroad_alerts.py
 msgid "Close"
@@ -300,7 +300,7 @@ msgstr "El modo experimental no está disponible actualmente en este coche, ya q
 
 #: openpilot/system/ui/widgets/network.py
 msgid "FORGETTING..."
-msgstr "OLVIDAR..."
+msgstr "OLVIDANDO..."
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Finish Setup"
@@ -585,10 +585,6 @@ msgstr "Sistema"
 msgid "Standard"
 msgstr "Estándar"
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Steering arms each time openpilot engages and stays on after the brake"
-msgstr "La dirección se arma cada vez que openpilot se activa y sigue activa tras frenar"
-
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "System Unresponsive"
 msgstr "Sistema sin respuesta"
@@ -608,10 +604,6 @@ msgstr "Rama objetivo"
 #: openpilot/system/ui/widgets/network.py
 msgid "Tethering Password"
 msgstr "Contraseña de anclaje"
-
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "The brake ends steering unless you arm it with a mapped LKAS button"
-msgstr "El freno termina la dirección salvo que la armes con un botón LKAS asignado"
 
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Toggles"
@@ -646,8 +638,8 @@ msgid "Upgrade Now"
 msgstr "Mejorar ahora"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
-msgid "Record the cabin camera with your drives and upload the data to help improve the driver monitoring algorithm."
-msgstr "Graba la cámara de la cabina durante tus viajes y sube los datos para ayudar a mejorar el algoritmo de monitoreo del conductor."
+msgid "Upload data from the cabin camera and help improve the driver monitoring algorithm."
+msgstr "Sube datos de la cámara del habitáculo y ayuda a mejorar el algoritmo de supervisión del conductor."
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Use Metric System"
@@ -2685,12 +2677,12 @@ msgid "Button test shows input without running its action."
 msgstr "La prueba de botones muestra la entrada sin ejecutar su acción."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "Borde ámbar del intermitente C4"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "Borde rojo del ángulo muerto C4"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "Animación del intermitente del C4"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -3412,12 +3404,12 @@ msgid "Chooses the braking response used by personalities set to Selected Profil
 msgstr "Elige la respuesta de frenado usada por las personalidades configuradas en Perfil seleccionado."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the camera shown on the driving screen. Auto uses the wide camera below about 11 mph and the standard camera above about 22 mph in Experimental Mode, and the standard camera otherwise."
-msgstr "Elige la cámara que se muestra en la pantalla de conducción. Auto usa la cámara gran angular por debajo de unas 11 mph y la cámara estándar por encima de unas 22 mph en el modo Experimental, y la cámara estándar en los demás casos."
+msgid "Chooses the camera view shown on the driving screen."
+msgstr "Elige la vista de cámara que se muestra en la pantalla de conducción."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the first source checked for a fresh speed limit."
-msgstr "Elige la primera fuente que se consulta para obtener un límite de velocidad reciente."
+msgid "Chooses where SLC gets speed limits. SLC always uses the newest limit from any source. If two arrive at the same time, this one wins."
+msgstr "Elige de dónde obtiene SLC los límites de velocidad. SLC siempre usa el límite más reciente de cualquier fuente. Si llegan dos a la vez, gana esta."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Chooses the native Ford steering controller or the supported BluePilot angle controller."
@@ -3428,8 +3420,8 @@ msgid "Chooses the sounds used for driving alerts and chimes."
 msgstr "Elige los sonidos de las alertas y avisos de conducción."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the source used when the primary source has no fresh speed limit."
-msgstr "Elige la fuente usada cuando la principal no tiene un límite de velocidad reciente."
+msgid "Chooses a second place SLC gets speed limits. Its new limits are used just like the primary source's. Choose Off to stop using it."
+msgstr "Elige una segunda fuente de límites de velocidad para SLC. Sus nuevos límites se usan igual que los de la fuente principal. Con Desactivado deja de usarse."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Chooses the stock steering controller or the vehicle-specific StarPilot controller."
@@ -4913,8 +4905,8 @@ msgid "Enables saved following and jerk settings, plus preserved legacy curves. 
 msgstr "Activa los ajustes guardados de seguimiento y variación de aceleración, además de las curvas heredadas conservadas. Las nuevas selecciones de aceleración/desaceleración se aplican de forma independiente."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Watches the configured window regions of the cabin camera for vehicles while in Drive. A detection is shown only through the blind-spot camera preview, when its blind-spot warning option is on."
-msgstr "Vigila las zonas de ventanilla configuradas de la cámara de cabina en busca de vehículos mientras se está en Drive. Una detección solo se muestra mediante la vista previa de la cámara de punto ciego, cuando su opción de aviso de punto ciego está activada."
+msgid "Enables visual spot-monitor warnings for the configured camera regions when qualified camera observations are available."
+msgstr "Activa advertencias visuales de vigilancia estacionaria para las regiones de cámara configuradas cuando hay observaciones de cámara que cumplen los requisitos."
 
 #: openpilot/starpilot/galaxy/web/js/starport.js
 msgid "Enabling…"
@@ -5869,16 +5861,6 @@ msgstr "Mejora las salidas desde parado y responde antes cuando un precedente co
 #: openpilot/starpilot/galaxy/web/js/navigation.js
 msgid "In"
 msgstr "En"
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back."
-msgstr "En modo Experimental, tira hacia la velocidad establecida y la distancia de seguimiento cuando el modelo de conducción se contiene."
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back. The model still makes every slowdown. Turns off Accel Boost while on."
-msgstr "En modo Experimental, tira hacia la velocidad establecida y la distancia de seguimiento cuando el modelo de conducción se contiene. El modelo sigue decidiendo cada desaceleración. Desactiva Accel Boost mientras está activado."
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -9196,8 +9178,8 @@ msgid "Plots & Analysis"
 msgstr "Gráficos y análisis"
 
 #: openpilot/starpilot/galaxy/web/js/models.js
-msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4."
-msgstr "Los modelos Polaris no están creados ni respaldados por comma. Son ajustes de RDFv4 de comma realizados por la comunidad."
+msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's driving models."
+msgstr "Los modelos Polaris no están creados ni respaldados por comma. Son ajustes de los modelos de conducción de comma realizados por la comunidad."
 
 #: openpilot/starpilot/galaxy/web/js/plots.js
 msgid "Poor"
@@ -10209,8 +10191,8 @@ msgid "Requests Experimental on an open road without a tracked lead vehicle."
 msgstr "Solicita Experimental en carretera despejada sin un vehículo precedente seguido."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Allows the slower-lead and stopped-lead conditions to request Experimental."
-msgstr "Permite que las condiciones de vehículo precedente más lento y detenido soliciten Experimental."
+msgid "Requests Experimental when a qualified slower lead is detected."
+msgstr "Solicita Experimental cuando se detecta un precedente más lento que cumple los requisitos."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Requests Experimental when approaching a slower lead vehicle."
@@ -11629,10 +11611,6 @@ msgstr "Activar"
 msgid "Set Resolution to 480p, 720p or 1080p and Video Codec to H.264 or Auto."
 msgstr "Establece Resolution en 480p, 720p o 1080p y Video Codec en H.264 o Auto."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Set Speed Assist"
-msgstr "Asistente de velocidad establecida"
-
 #: openpilot/starpilot/ui/runtime_app.py
 msgid "Set Speed To"
 msgstr "Establecer velocidad en"
@@ -12092,8 +12070,8 @@ msgid "Shows recognized speed-limit signs on the driving screen."
 msgstr "Muestra señales de límite de velocidad reconocidas en la pantalla de conducción."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Shows the blind-spot camera preview during a blind-spot warning from the car or a visual spot warning (V-ASM) on that side."
-msgstr "Muestra la vista previa de la cámara de punto ciego durante un aviso de punto ciego del coche o un aviso visual (V-ASM) en ese lado."
+msgid "Shows the blind-spot camera preview during a blind-spot warning."
+msgstr "Muestra la vista previa de la cámara del ángulo muerto durante una advertencia de ángulo muerto."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Shows the blind-spot camera preview while a turn signal is on."
@@ -12112,8 +12090,8 @@ msgid "Shows the lead vehicle distance or speed beside its indicator."
 msgstr "Muestra la distancia o velocidad del vehículo precedente junto a su indicador."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Shows the lead-vehicle indicator on the comma 4 driving screen. Lead Info is shown only while it is on."
-msgstr "Muestra el indicador del vehículo precedente en la pantalla de conducción del comma 4. Lead Info solo se muestra mientras está activado."
+msgid "Shows the lead-vehicle indicator on the driving screen."
+msgstr "Muestra el indicador del vehículo precedente en la pantalla de conducción."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Shows when Curve Speed Controller is adjusting speed on the driving screen."
@@ -13281,11 +13259,6 @@ msgstr "El paquete de mapas no está disponible"
 #: openpilot/starpilot/galaxy/web/js/model-laboratory.js
 msgid "The model catalog is unavailable. Refresh to retry."
 msgstr "El catálogo de modelos no está disponible. Actualiza para reintentar."
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "The model still makes every slowdown. Turns off Accel Boost while on."
-msgstr "El modelo sigue decidiendo cada desaceleración. Desactiva Accel Boost mientras está activado."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "The native torque learner and controller eligibility are initialized when driving"
@@ -14578,8 +14551,8 @@ msgid "Use this code on the device:"
 msgstr "Usa este código en el dispositivo:"
 
 #: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Use this source when the primary source is unavailable"
-msgstr "Usar esta fuente cuando la principal no esté disponible"
+msgid "A second place SLC gets speed limits. Its new limits are used just like the primary source's. Choose Off to stop using it."
+msgstr "Una segunda fuente de límites de velocidad para SLC. Sus nuevos límites se usan igual que los de la fuente principal. Con Desactivado deja de usarse."
 
 #: openpilot/starpilot/ui/torque_feature.py
 msgid "Use vehicle values for this model"
@@ -19627,8 +19600,8 @@ msgid "show speed limits"
 msgstr "mostrar límites de velocidad"
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
-msgstr "se muestra sobre el marcador del precedente"
+msgid "shown below the lead line"
+msgstr "se muestra bajo la línea del precedente"
 
 #: openpilot/starpilot/ui/onroad_customization.py
 msgid "side camera"
@@ -20923,10 +20896,6 @@ msgstr "AEB: Riesgo de colisión"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Abnormal tire stiffness"
 msgstr "Rigidez anormal de los neumáticos"
-
-#: openpilot/starpilot/ui/lane_change_feature.py
-msgid "Abort Lane Change for Blind Spot"
-msgstr "Cancelar el cambio de carril por punto ciego"
 
 #: openpilot/starpilot/galaxy/web/js/offline-road-maps.js
 msgid "Active route: {} of {} corridor tiles checked."
@@ -23151,8 +23120,8 @@ msgid "Upper boundary excluded; displayed ranges rounded to whole speeds. Unsafe
 msgstr "Límite superior excluido; los intervalos mostrados se redondean a velocidades enteras. Las reducciones inseguras usan el límite sin ajustar"
 
 #: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Use this source first; try the secondary source when it is unavailable"
-msgstr "Usa esta fuente primero; prueba la secundaria cuando no esté disponible"
+msgid "Where SLC gets speed limits. SLC always uses the newest limit from any source. If two arrive at the same time, this one wins."
+msgstr "De dónde obtiene SLC los límites de velocidad. SLC siempre usa el límite más reciente de cualquier fuente. Si llegan dos a la vez, gana esta."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Use vision-only adaptive cruise control instead of radar-assisted lead detection. Requires StarPilot longitudinal control. Applies next drive; radar faults and safety checks remain active."
@@ -23521,6 +23490,119 @@ msgstr "Mejora la detención en los semáforos y permite detenerse automáticame
 msgid "Enhanced Stops"
 msgstr "Paradas mejoradas"
 
+msgid "Blind Spot Camera & Preview"
+msgstr "Cámara de punto ciego y vista previa"
+
+msgid "Blind Spot Camera & Preview saved settings"
+msgstr "Ajustes guardados de la cámara de punto ciego y la vista previa"
+
+msgid "Setup & Settings"
+msgstr "Configuración y ajustes"
+
+msgid "Show onroad · Big & Small UI"
+msgstr "Mostrar durante la conducción · Interfaz grande y pequeña"
+
+msgid "Speed & longitudinal"
+msgstr "Velocidad y control longitudinal"
+
+msgid "Spotify & Phone Audio"
+msgstr "Spotify y audio del teléfono"
+
+msgid "Steering & Torque"
+msgstr "Dirección y par"
+
+msgid "Steering & buttons"
+msgstr "Dirección y botones"
+
+msgid "Storage & Account"
+msgstr "Almacenamiento y cuenta"
+
+msgid "End to End"
+msgstr "De extremo a extremo"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Steering arms each time openpilot engages and stays on after the brake"
+msgstr "La dirección se arma cada vez que openpilot se activa y sigue activa tras frenar"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "The brake ends steering unless you arm it with a mapped LKAS button"
+msgstr "El freno termina la dirección salvo que la armes con un botón LKAS asignado"
+
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py
+msgid "Record the cabin camera with your drives and upload the data to help improve the driver monitoring algorithm."
+msgstr "Graba la cámara de la cabina durante tus viajes y sube los datos para ayudar a mejorar el algoritmo de monitoreo del conductor."
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 amber signal border"
+msgstr "Borde ámbar del intermitente C4"
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the camera shown on the driving screen. Auto uses the wide camera below about 11 mph and the standard camera above about 22 mph in Experimental Mode, and the standard camera otherwise."
+msgstr "Elige la cámara que se muestra en la pantalla de conducción. Auto usa la cámara gran angular por debajo de unas 11 mph y la cámara estándar por encima de unas 22 mph en el modo Experimental, y la cámara estándar en los demás casos."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the first source checked for a fresh speed limit."
+msgstr "Elige la primera fuente que se consulta para obtener un límite de velocidad reciente."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the source used when the primary source has no fresh speed limit."
+msgstr "Elige la fuente usada cuando la principal no tiene un límite de velocidad reciente."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Watches the configured window regions of the cabin camera for vehicles while in Drive. A detection is shown only through the blind-spot camera preview, when its blind-spot warning option is on."
+msgstr "Vigila las zonas de ventanilla configuradas de la cámara de cabina en busca de vehículos mientras se está en Drive. Una detección solo se muestra mediante la vista previa de la cámara de punto ciego, cuando su opción de aviso de punto ciego está activada."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back."
+msgstr "En modo Experimental, tira hacia la velocidad establecida y la distancia de seguimiento cuando el modelo de conducción se contiene."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back. The model still makes every slowdown. Turns off Accel Boost while on."
+msgstr "En modo Experimental, tira hacia la velocidad establecida y la distancia de seguimiento cuando el modelo de conducción se contiene. El modelo sigue decidiendo cada desaceleración. Desactiva Accel Boost mientras está activado."
+
+#: openpilot/starpilot/galaxy/web/js/models.js
+msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4."
+msgstr "Los modelos Polaris no están creados ni respaldados por comma. Son ajustes de RDFv4 de comma realizados por la comunidad."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Allows the slower-lead and stopped-lead conditions to request Experimental."
+msgstr "Permite que las condiciones de vehículo precedente más lento y detenido soliciten Experimental."
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Set Speed Assist"
+msgstr "Asistente de velocidad establecida"
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Shows the blind-spot camera preview during a blind-spot warning from the car or a visual spot warning (V-ASM) on that side."
+msgstr "Muestra la vista previa de la cámara de punto ciego durante un aviso de punto ciego del coche o un aviso visual (V-ASM) en ese lado."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Shows the lead-vehicle indicator on the comma 4 driving screen. Lead Info is shown only while it is on."
+msgstr "Muestra el indicador del vehículo precedente en la pantalla de conducción del comma 4. Lead Info solo se muestra mientras está activado."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "The model still makes every slowdown. Turns off Accel Boost while on."
+msgstr "El modelo sigue decidiendo cada desaceleración. Desactiva Accel Boost mientras está activado."
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Use this source when the primary source is unavailable"
+msgstr "Usar esta fuente cuando la principal no esté disponible"
+
+#: openpilot/starpilot/ui/appearance_compact.py
+msgid "shown above the lead marker"
+msgstr "se muestra sobre el marcador del precedente"
+
+#: openpilot/starpilot/ui/lane_change_feature.py
+msgid "Abort Lane Change for Blind Spot"
+msgstr "Cancelar el cambio de carril por punto ciego"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Use this source first; try the secondary source when it is unavailable"
+msgstr "Usa esta fuente primero; prueba la secundaria cuando no esté disponible"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Clears the saved camera and steering calibration. openpilot recalibrates on the next drive."
 msgstr "Borra la calibración guardada de la cámara y de la dirección. openpilot se recalibra en el próximo viaje."
@@ -23544,3 +23626,4 @@ msgstr "Ejecuta una serie programada de maniobras de prueba de dirección cuando
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Shows touch positions and the UI frame rate on the device screen."
 msgstr "Muestra las posiciones de los toques y la tasa de fotogramas de la interfaz en la pantalla del dispositivo."
+

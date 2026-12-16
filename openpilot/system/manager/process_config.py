@@ -124,6 +124,12 @@ def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
 
+def coast_prelearn(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # One parked run per offroad session: the script exits when done and, without restart_on_exit, the manager leaves the
+  # finished process alone until stop() clears it (when the car starts). It re-checks every guard itself.
+  return not started and params.get_bool("HondaBoschCoast")
+
+
 def sentry_motion(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started and sentry_enabled(params)
 
@@ -197,6 +203,7 @@ procs = [
   PythonProcess("vision_slc", "openpilot.starpilot.speed_limits.vision.producer", vision_slc_development),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", sensord_run, enabled=not PC, restart_on_exit=True),
+  PythonProcess("honda_coast_prelearn", "openpilot.starpilot.car.honda.coast_prelearn", coast_prelearn, enabled=COMMA_HARDWARE),
   PythonProcess("sentry_motion", "openpilot.starpilot.sentry_mode.runtime", sentry_motion, enabled=not PC),
   PythonProcess("vasm_monitor", "openpilot.starpilot.spot_monitor.runtime", vasm_monitor, enabled=not PC),
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_on_exit=True),
@@ -218,6 +225,8 @@ procs = [
     enabled=COMMA_HARDWARE and not os.environ.get('OPENPILOT_PREFIX'),
     restart_on_exit=True,
   ),
+  PythonProcess("netwatchd", "openpilot.starpilot.system.netwatch", galaxy_local,
+                enabled=COMMA_HARDWARE and not os.environ.get('OPENPILOT_PREFIX'), restart_on_exit=True),
   PythonProcess(
     "companion_uplink",
     "openpilot.starpilot.galaxy.companion_uplink_daemon",

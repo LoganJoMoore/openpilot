@@ -20,7 +20,7 @@ class TestHondaLkasArmLifecycle(unittest.TestCase):
     cls.honda_native_origins = cls.enterClassContext(honda_native_pair())
 
   def run_civic(self, **kwargs):
-    self.run_current_caller(candidate=CAR.HONDA_CIVIC_BOSCH, word=2082, alpha=True, **kwargs)
+    self.run_current_caller(candidate=CAR.HONDA_CIVIC_BOSCH, word=2082, alpha=True, **kwargs)  # ty: ignore[invalid-argument-type]  # borrowed method
 
   def test_unarmed_ordinary_brake(self):
     self.run_civic(arm_only='unarmed')

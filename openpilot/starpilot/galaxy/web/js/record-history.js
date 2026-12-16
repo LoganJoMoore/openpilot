@@ -1,3 +1,4 @@
+import { WikiHelp } from './wiki-help.js'
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
@@ -22,7 +23,7 @@ export class LocalHistoryFeed extends SnapshotFeed {
 
 export const LocalRecordingsPage = {
   name: "LocalRecordingsPage",
-  components: { GxState, GxNotice, BluetoothNotice, RecordingActions, GalaxySelect, RouteWorkspace },
+  components: { WikiHelp, GxState, GxNotice, BluetoothNotice, RecordingActions, GalaxySelect, RouteWorkspace },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     routePath: { type: String, default: "/recordings" }, go: { type: Function, default: () => {} } },
   data: () => ({ bluetooth: bluetoothConnection(), sortOrder: "newest", query: "", preservedOnly: false, status: "idle", data: null, error: "", entryMode: "footage", exports: null }),
@@ -77,7 +78,7 @@ export const LocalRecordingsPage = {
       <BluetoothNotice v-if="bluetooth" feature="Local recordings and replay" />
       <RouteWorkspace v-else-if="selectedRouteId && mode === 'local'" :key="selectedRouteId" :route-id="selectedRouteId" :summary="selectedSummary" :initial-mode="entryMode" :unauthorized="unauthorized" :exports="exports" @back="go('/recordings')" @changed="refresh" />
       <div v-else ref="routeList" class="gx-recordings__browse">
-      <header class="gx-recordings__heading"><h2>Routes</h2><span v-if="mode === 'local' && data" class="gx-note">{{ stats.count }} drives · ~{{ formatDuration(stats.minutes) }}</span></header>
+      <header class="gx-settings__header gx-page-header"><div class="gx-recordings__heading"><h2>Routes</h2><span v-if="mode === 'local' && data" class="gx-note">{{ stats.count }} drives · ~{{ formatDuration(stats.minutes) }}</span></div><WikiHelp /></header>
       <GxState v-if="mode !== 'local'">Local recordings are unavailable in the offline preview.</GxState>
       <template v-else>
         <GxNotice v-if="exports?.job?.owned" tone="info">
@@ -98,7 +99,8 @@ export const LocalRecordingsPage = {
         </section>
         <GxState v-if="status === 'loading'" loading>Finding local drives…</GxState><GxNotice tone="danger" v-if="status === 'unavailable'">{{ error }}</GxNotice>
         <template v-if="status === 'ready' && data">
-          <GxNotice v-if="data.scanIncomplete" tone="warn">This scan was incomplete. More local segments may exist.</GxNotice>
+          <GxNotice v-if="data.listLimited === true" tone="warn">Showing your newest drives. This list holds up to 100 drives or 512 minutes of driving, so older drives on the device aren't shown.</GxNotice>
+          <GxNotice v-else-if="data.scanIncomplete" tone="warn">This scan was incomplete. More local segments may exist.</GxNotice>
           <GxNotice v-if="data.legacyRecordingsPresent === true" tone="info">Older StarPilot recordings also use device storage. Eligible recordings from the previous installation are included in automatic cleanup when space is low.</GxNotice>
           <section class="gx-card gx-recordings__list">
             <p v-if="!routeCards.length" class="gx-recordings__empty">{{ data.routes.length ? 'No drives match your filters.' : 'No saved drives found on this device.' }}</p>

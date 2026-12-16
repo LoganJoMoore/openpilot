@@ -128,6 +128,7 @@ def test_receiver_never_raises_after_close(sock_path):
 
 def test_receiver_replaces_stale_socket_file(sock_path):
   rx1 = XcpTxReceiver(sock_path)
+  assert rx1._sock is not None
   rx1._sock.close()  # leave a stale socket file behind, as after a crash
   assert sock_path.exists()
   rx2 = XcpTxReceiver(sock_path)

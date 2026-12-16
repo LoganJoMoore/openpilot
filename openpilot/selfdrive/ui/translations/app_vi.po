@@ -585,10 +585,6 @@ msgstr "Phần mềm"
 msgid "Standard"
 msgstr "Tiêu chuẩn"
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Steering arms each time openpilot engages and stays on after the brake"
-msgstr "Hỗ trợ lái được kích hoạt mỗi khi openpilot hoạt động và vẫn bật sau khi phanh"
-
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "System Unresponsive"
 msgstr "Hệ thống không phản hồi"
@@ -608,10 +604,6 @@ msgstr "Nhánh mục tiêu"
 #: openpilot/system/ui/widgets/network.py
 msgid "Tethering Password"
 msgstr "Mật khẩu chia sẻ kết nối"
-
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "The brake ends steering unless you arm it with a mapped LKAS button"
-msgstr "Phanh sẽ ngắt hỗ trợ lái trừ khi bạn kích hoạt bằng nút LKAS đã gán"
 
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Toggles"
@@ -646,8 +638,8 @@ msgid "Upgrade Now"
 msgstr "Nâng cấp ngay"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
-msgid "Record the cabin camera with your drives and upload the data to help improve the driver monitoring algorithm."
-msgstr "Ghi hình camera trong cabin cùng các chuyến đi và tải dữ liệu lên để giúp cải thiện thuật toán giám sát người lái."
+msgid "Upload data from the cabin camera and help improve the driver monitoring algorithm."
+msgstr "Tải lên dữ liệu camera trong cabin để giúp cải thiện thuật toán giám sát người lái."
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Use Metric System"
@@ -2681,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "Kiểm tra nút hiển thị đầu vào mà không thực hiện thao tác."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "Viền tín hiệu màu hổ phách C4"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "Viền điểm mù màu đỏ C4"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "Hiệu ứng đèn xi nhan C4"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -3408,12 +3400,12 @@ msgid "Chooses the braking response used by personalities set to Selected Profil
 msgstr "Chọn phản hồi phanh cho phong cách đặt thành Cấu hình đã chọn."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the camera shown on the driving screen. Auto uses the wide camera below about 11 mph and the standard camera above about 22 mph in Experimental Mode, and the standard camera otherwise."
-msgstr "Chọn camera hiển thị trên màn hình lái xe. Auto dùng camera góc rộng dưới khoảng 11 mph và camera tiêu chuẩn trên khoảng 22 mph ở chế độ Experimental, còn lại dùng camera tiêu chuẩn."
+msgid "Chooses the camera view shown on the driving screen."
+msgstr "Chọn góc nhìn camera hiển thị trên màn hình lái."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the first source checked for a fresh speed limit."
-msgstr "Chọn nguồn được kiểm tra đầu tiên để lấy giới hạn tốc độ mới."
+msgid "Chooses where SLC gets speed limits. SLC always uses the newest limit from any source. If two arrive at the same time, this one wins."
+msgstr "Chọn nơi SLC lấy giới hạn tốc độ. SLC luôn dùng giới hạn mới nhất từ bất kỳ nguồn nào. Nếu hai giới hạn đến cùng lúc, nguồn này được ưu tiên."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Chooses the native Ford steering controller or the supported BluePilot angle controller."
@@ -3424,8 +3416,8 @@ msgid "Chooses the sounds used for driving alerts and chimes."
 msgstr "Chọn âm thanh dùng cho cảnh báo lái và âm báo."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the source used when the primary source has no fresh speed limit."
-msgstr "Chọn nguồn dùng khi nguồn chính không có giới hạn tốc độ mới."
+msgid "Chooses a second place SLC gets speed limits. Its new limits are used just like the primary source's. Choose Off to stop using it."
+msgstr "Chọn nguồn thứ hai để SLC lấy giới hạn tốc độ. Giới hạn mới từ nguồn này được dùng giống như nguồn chính. Chọn Tắt để ngừng dùng nguồn này."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Chooses the stock steering controller or the vehicle-specific StarPilot controller."
@@ -4909,8 +4901,8 @@ msgid "Enables saved following and jerk settings, plus preserved legacy curves. 
 msgstr "Bật khoảng cách theo xe và độ giật đã lưu, cùng các đường cong cũ được giữ lại. Lựa chọn tăng/giảm tốc mới áp dụng độc lập."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Watches the configured window regions of the cabin camera for vehicles while in Drive. A detection is shown only through the blind-spot camera preview, when its blind-spot warning option is on."
-msgstr "Theo dõi các vùng cửa sổ đã cấu hình của camera cabin để tìm xe khi đang ở số Drive. Phát hiện chỉ được hiển thị qua bản xem trước camera điểm mù, khi tùy chọn cảnh báo điểm mù của nó đang bật."
+msgid "Enables visual spot-monitor warnings for the configured camera regions when qualified camera observations are available."
+msgstr "Bật cảnh báo giám sát điểm mù bằng hình ảnh cho vùng camera đã cấu hình khi có quan sát camera đủ điều kiện."
 
 #: openpilot/starpilot/galaxy/web/js/starport.js
 msgid "Enabling…"
@@ -5865,16 +5857,6 @@ msgstr "Cải thiện khởi hành từ trạng thái dừng và phản hồi s�
 #: openpilot/starpilot/galaxy/web/js/navigation.js
 msgid "In"
 msgstr "Trong"
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back."
-msgstr "Ở chế độ Thử nghiệm, kéo xe về tốc độ đã đặt và khoảng cách bám xe khi mô hình lái do dự."
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back. The model still makes every slowdown. Turns off Accel Boost while on."
-msgstr "Ở chế độ Thử nghiệm, kéo xe về tốc độ đã đặt và khoảng cách bám xe khi mô hình lái do dự. Mô hình vẫn thực hiện mọi lần giảm tốc. Tắt Accel Boost khi đang bật."
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -9192,8 +9174,8 @@ msgid "Plots & Analysis"
 msgstr "Đồ thị và phân tích"
 
 #: openpilot/starpilot/galaxy/web/js/models.js
-msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4."
-msgstr "Mô hình Polaris không do comma tạo hoặc chứng thực. Đây là bản tinh chỉnh RDFv4 của comma do cộng đồng thực hiện."
+msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's driving models."
+msgstr "Mô hình Polaris không do comma tạo hoặc chứng thực. Đây là bản tinh chỉnh các mô hình lái xe của comma do cộng đồng thực hiện."
 
 #: openpilot/starpilot/galaxy/web/js/plots.js
 msgid "Poor"
@@ -10205,8 +10187,8 @@ msgid "Requests Experimental on an open road without a tracked lead vehicle."
 msgstr "Yêu cầu Thử nghiệm trên đường thông thoáng khi không theo dõi xe phía trước."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Allows the slower-lead and stopped-lead conditions to request Experimental."
-msgstr "Cho phép các điều kiện xe phía trước chậm hơn và xe phía trước đang dừng yêu cầu Experimental."
+msgid "Requests Experimental when a qualified slower lead is detected."
+msgstr "Yêu cầu Thử nghiệm khi phát hiện xe trước chậm hơn đủ điều kiện."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Requests Experimental when approaching a slower lead vehicle."
@@ -11625,10 +11607,6 @@ msgstr "Đặt đang hoạt động"
 msgid "Set Resolution to 480p, 720p or 1080p and Video Codec to H.264 or Auto."
 msgstr "Đặt Resolution thành 480p, 720p hoặc 1080p và Video Codec thành H.264 hoặc Auto."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Set Speed Assist"
-msgstr "Hỗ trợ tốc độ đặt"
-
 #: openpilot/starpilot/ui/runtime_app.py
 msgid "Set Speed To"
 msgstr "Đặt tốc độ thành"
@@ -12088,8 +12066,8 @@ msgid "Shows recognized speed-limit signs on the driving screen."
 msgstr "Hiện biển giới hạn tốc độ nhận diện được trên màn hình lái."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Shows the blind-spot camera preview during a blind-spot warning from the car or a visual spot warning (V-ASM) on that side."
-msgstr "Hiển thị bản xem trước camera điểm mù khi có cảnh báo điểm mù từ xe hoặc cảnh báo trực quan (V-ASM) ở phía đó."
+msgid "Shows the blind-spot camera preview during a blind-spot warning."
+msgstr "Hiện xem trước camera điểm mù khi có cảnh báo điểm mù."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Shows the blind-spot camera preview while a turn signal is on."
@@ -12108,8 +12086,8 @@ msgid "Shows the lead vehicle distance or speed beside its indicator."
 msgstr "Hiện khoảng cách hoặc tốc độ xe phía trước cạnh chỉ báo của nó."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Shows the lead-vehicle indicator on the comma 4 driving screen. Lead Info is shown only while it is on."
-msgstr "Hiển thị chỉ báo xe phía trước trên màn hình lái xe của comma 4. Lead Info chỉ hiển thị khi mục này đang bật."
+msgid "Shows the lead-vehicle indicator on the driving screen."
+msgstr "Hiện chỉ báo xe phía trước trên màn hình lái."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Shows when Curve Speed Controller is adjusting speed on the driving screen."
@@ -13277,11 +13255,6 @@ msgstr "Gói bản đồ không khả dụng"
 #: openpilot/starpilot/galaxy/web/js/model-laboratory.js
 msgid "The model catalog is unavailable. Refresh to retry."
 msgstr "Danh mục mô hình không khả dụng. Làm mới để thử lại."
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "The model still makes every slowdown. Turns off Accel Boost while on."
-msgstr "Mô hình vẫn thực hiện mọi lần giảm tốc. Tắt Accel Boost khi đang bật."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "The native torque learner and controller eligibility are initialized when driving"
@@ -14574,8 +14547,8 @@ msgid "Use this code on the device:"
 msgstr "Dùng mã này trên thiết bị:"
 
 #: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Use this source when the primary source is unavailable"
-msgstr "Dùng nguồn này khi nguồn chính không khả dụng"
+msgid "A second place SLC gets speed limits. Its new limits are used just like the primary source's. Choose Off to stop using it."
+msgstr "Nguồn thứ hai để SLC lấy giới hạn tốc độ. Giới hạn mới từ nguồn này được dùng giống như nguồn chính. Chọn Tắt để ngừng dùng nguồn này."
 
 #: openpilot/starpilot/ui/torque_feature.py
 msgid "Use vehicle values for this model"
@@ -19623,8 +19596,8 @@ msgid "show speed limits"
 msgstr "hiện giới hạn tốc độ"
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
-msgstr "hiện trên dấu xe trước"
+msgid "shown below the lead line"
+msgstr "hiện dưới vạch xe trước"
 
 #: openpilot/starpilot/ui/onroad_customization.py
 msgid "side camera"
@@ -20919,10 +20892,6 @@ msgstr "AEB: Nguy cơ va chạm"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Abnormal tire stiffness"
 msgstr "Độ cứng lốp bất thường"
-
-#: openpilot/starpilot/ui/lane_change_feature.py
-msgid "Abort Lane Change for Blind Spot"
-msgstr "Hủy đổi làn khi có xe trong điểm mù"
 
 #: openpilot/starpilot/galaxy/web/js/offline-road-maps.js
 msgid "Active route: {} of {} corridor tiles checked."
@@ -23147,8 +23116,8 @@ msgid "Upper boundary excluded; displayed ranges rounded to whole speeds. Unsafe
 msgstr "Không gồm ranh giới trên; dải hiển thị làm tròn tốc độ nguyên. Giảm không an toàn dùng giới hạn chưa điều chỉnh"
 
 #: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Use this source first; try the secondary source when it is unavailable"
-msgstr "Dùng nguồn này trước; thử nguồn phụ khi không khả dụng"
+msgid "Where SLC gets speed limits. SLC always uses the newest limit from any source. If two arrive at the same time, this one wins."
+msgstr "Nơi SLC lấy giới hạn tốc độ. SLC luôn dùng giới hạn mới nhất từ bất kỳ nguồn nào. Nếu hai giới hạn đến cùng lúc, nguồn này được ưu tiên."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Use vision-only adaptive cruise control instead of radar-assisted lead detection. Requires StarPilot longitudinal control. Applies next drive; radar faults and safety checks remain active."
@@ -23517,6 +23486,119 @@ msgstr "Cải thiện cách dừng xe tại đèn giao thông và cho phép tự
 msgid "Enhanced Stops"
 msgstr "Dừng xe nâng cao"
 
+msgid "Blind Spot Camera & Preview"
+msgstr "Camera điểm mù và xem trước"
+
+msgid "Blind Spot Camera & Preview saved settings"
+msgstr "Cài đặt đã lưu của camera điểm mù và xem trước"
+
+msgid "Setup & Settings"
+msgstr "Thiết lập và cài đặt"
+
+msgid "Show onroad · Big & Small UI"
+msgstr "Hiển thị khi lái xe · Giao diện lớn và nhỏ"
+
+msgid "Speed & longitudinal"
+msgstr "Tốc độ và điều khiển dọc"
+
+msgid "Spotify & Phone Audio"
+msgstr "Spotify và âm thanh điện thoại"
+
+msgid "Steering & Torque"
+msgstr "Đánh lái và mô-men xoắn"
+
+msgid "Steering & buttons"
+msgstr "Đánh lái và nút bấm"
+
+msgid "Storage & Account"
+msgstr "Bộ nhớ và tài khoản"
+
+msgid "End to End"
+msgstr "Đầu cuối toàn trình"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Steering arms each time openpilot engages and stays on after the brake"
+msgstr "Hỗ trợ lái được kích hoạt mỗi khi openpilot hoạt động và vẫn bật sau khi phanh"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "The brake ends steering unless you arm it with a mapped LKAS button"
+msgstr "Phanh sẽ ngắt hỗ trợ lái trừ khi bạn kích hoạt bằng nút LKAS đã gán"
+
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py
+msgid "Record the cabin camera with your drives and upload the data to help improve the driver monitoring algorithm."
+msgstr "Ghi hình camera trong cabin cùng các chuyến đi và tải dữ liệu lên để giúp cải thiện thuật toán giám sát người lái."
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 amber signal border"
+msgstr "Viền tín hiệu màu hổ phách C4"
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the camera shown on the driving screen. Auto uses the wide camera below about 11 mph and the standard camera above about 22 mph in Experimental Mode, and the standard camera otherwise."
+msgstr "Chọn camera hiển thị trên màn hình lái xe. Auto dùng camera góc rộng dưới khoảng 11 mph và camera tiêu chuẩn trên khoảng 22 mph ở chế độ Experimental, còn lại dùng camera tiêu chuẩn."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the first source checked for a fresh speed limit."
+msgstr "Chọn nguồn được kiểm tra đầu tiên để lấy giới hạn tốc độ mới."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the source used when the primary source has no fresh speed limit."
+msgstr "Chọn nguồn dùng khi nguồn chính không có giới hạn tốc độ mới."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Watches the configured window regions of the cabin camera for vehicles while in Drive. A detection is shown only through the blind-spot camera preview, when its blind-spot warning option is on."
+msgstr "Theo dõi các vùng cửa sổ đã cấu hình của camera cabin để tìm xe khi đang ở số Drive. Phát hiện chỉ được hiển thị qua bản xem trước camera điểm mù, khi tùy chọn cảnh báo điểm mù của nó đang bật."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back."
+msgstr "Ở chế độ Thử nghiệm, kéo xe về tốc độ đã đặt và khoảng cách bám xe khi mô hình lái do dự."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back. The model still makes every slowdown. Turns off Accel Boost while on."
+msgstr "Ở chế độ Thử nghiệm, kéo xe về tốc độ đã đặt và khoảng cách bám xe khi mô hình lái do dự. Mô hình vẫn thực hiện mọi lần giảm tốc. Tắt Accel Boost khi đang bật."
+
+#: openpilot/starpilot/galaxy/web/js/models.js
+msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4."
+msgstr "Mô hình Polaris không do comma tạo hoặc chứng thực. Đây là bản tinh chỉnh RDFv4 của comma do cộng đồng thực hiện."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Allows the slower-lead and stopped-lead conditions to request Experimental."
+msgstr "Cho phép các điều kiện xe phía trước chậm hơn và xe phía trước đang dừng yêu cầu Experimental."
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Set Speed Assist"
+msgstr "Hỗ trợ tốc độ đặt"
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Shows the blind-spot camera preview during a blind-spot warning from the car or a visual spot warning (V-ASM) on that side."
+msgstr "Hiển thị bản xem trước camera điểm mù khi có cảnh báo điểm mù từ xe hoặc cảnh báo trực quan (V-ASM) ở phía đó."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Shows the lead-vehicle indicator on the comma 4 driving screen. Lead Info is shown only while it is on."
+msgstr "Hiển thị chỉ báo xe phía trước trên màn hình lái xe của comma 4. Lead Info chỉ hiển thị khi mục này đang bật."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "The model still makes every slowdown. Turns off Accel Boost while on."
+msgstr "Mô hình vẫn thực hiện mọi lần giảm tốc. Tắt Accel Boost khi đang bật."
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Use this source when the primary source is unavailable"
+msgstr "Dùng nguồn này khi nguồn chính không khả dụng"
+
+#: openpilot/starpilot/ui/appearance_compact.py
+msgid "shown above the lead marker"
+msgstr "hiện trên dấu xe trước"
+
+#: openpilot/starpilot/ui/lane_change_feature.py
+msgid "Abort Lane Change for Blind Spot"
+msgstr "Hủy đổi làn khi có xe trong điểm mù"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Use this source first; try the secondary source when it is unavailable"
+msgstr "Dùng nguồn này trước; thử nguồn phụ khi không khả dụng"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Clears the saved camera and steering calibration. openpilot recalibrates on the next drive."
 msgstr "Xóa hiệu chuẩn camera và hệ thống lái đã lưu. openpilot sẽ hiệu chuẩn lại trong chuyến đi tiếp theo."
@@ -23540,3 +23622,4 @@ msgstr "Chạy một chuỗi thao tác thử đánh lái được lập trình s
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Shows touch positions and the UI frame rate on the device screen."
 msgstr "Hiển thị vị trí chạm và tốc độ khung hình của giao diện trên màn hình thiết bị."
+

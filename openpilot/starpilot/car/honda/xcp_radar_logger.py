@@ -238,6 +238,13 @@ _ARRAY_B_LAYOUT_BY_FW: dict[str, _ArrayBLayout] = {
   "36802-TWA-A210": _ArrayBLayout(
     0x400350B4, 0x400350BC, 18, 24, WAYB_DEFAULT_T1_BASE, WAYB_DEFAULT_OUT18_BASE, WAYB_DEFAULT_P_BASE,
   ),
+  # Accord 11G (MY21) A330. From a complete flash survey (2026-12-11, 127 pages, no failed pages): ctor
+  # e_lwz r3,-0x7870(r13) at 0xae44e then e_li r4,5464 clears the 16 B-header bank; that pointer is set to
+  # 0x400363AC at 0xae2f8 and 0xae398 (3 flash refs; next candidate 2). Static only; not read live on a
+  # drive. Way B values are defaults (probe disabled).
+  "36802-TWA-A330": _ArrayBLayout(
+    0x400363AC, 0x400363BC, 16, 22, WAYB_DEFAULT_T1_BASE, WAYB_DEFAULT_OUT18_BASE, WAYB_DEFAULT_P_BASE,
+  ),
   "36802-TGG-A070": _ArrayBLayout(
     0x40033968, 0x40033970, 18, 24, WAYB_DEFAULT_T1_BASE, WAYB_DEFAULT_OUT18_BASE, WAYB_DEFAULT_P_BASE,
   ),
@@ -392,6 +399,29 @@ def _empty_slot_record() -> dict:
   }
 
 
+_DTO_FIELDS = None  # (address, src, dat) capnp fields, cached on first frame
+
+
+def _dto_frames(can_strs) -> list[bytes]:
+  """Payloads of bus-XCP_BUS/XCP_DTO frames in raw `can` events; reads only src/address of other frames."""
+  global _DTO_FIELDS
+  from openpilot.cereal import log
+
+  out: list[bytes] = []
+  for s in can_strs:
+    with log.Event.from_bytes(s, traversal_limit_in_words=2**64 - 1) as event:
+      frames = event.can
+      if _DTO_FIELDS is None and len(frames) > 0:
+        fields = frames[0].schema.fields
+        _DTO_FIELDS = (fields["address"], fields["src"], fields["dat"])
+      if _DTO_FIELDS is not None:
+        addr_f, src_f, dat_f = _DTO_FIELDS
+        for f in frames:
+          if f._get_by_field(src_f) == XCP_BUS and f._get_by_field(addr_f) == XCP_DTO:
+            out.append(bytes(f._get_by_field(dat_f)))
+  return out
+
+
 class XcpRadarLogger:
   def __init__(
     self,
@@ -400,10 +430,12 @@ class XcpRadarLogger:
     send_lock: threading.Lock | None = None,
     sender=None,
     params=None,
+    pm=None,
+    radar_topic: str | None = None,
     use_io_thread: bool | None = None,
-    sender_lock_path: Path | None | object = _DEFAULT_SENDER_LOCK_PATH,
+    sender_lock_path: Path | object | None = _DEFAULT_SENDER_LOCK_PATH,
     shm_path: Path | None = XCP_UI_SHM_PATH,
-    assist_shm_path: Path | None | object = _DEFAULT_ASSIST_SHM_PATH,
+    assist_shm_path: Path | object | None = _DEFAULT_ASSIST_SHM_PATH,
     assist_fast_publish: bool | None = None,
     probe_wayb: bool | None = None,
     pipeline_depth: int | None = None,
@@ -466,6 +498,7 @@ class XcpRadarLogger:
     self.wayb_timeout_count = 0
     self.handshake_timeout_count = 0
     self.drain_discard_count = 0
+    self.xcp_radar_pub_failures = 0
     self.seed_bytes: bytes | None = None
     self.last_v_ego = 0.0
 
@@ -480,6 +513,8 @@ class XcpRadarLogger:
     self._lock = threading.RLock()
     self._send_lock = send_lock
     self._sender = sender
+    self._pm = pm
+    self._radar_topic = radar_topic
     self._sender_lock_fd: int | None = None
     if sender_lock_path is _DEFAULT_SENDER_LOCK_PATH:
       resolved_lock_path = _default_sender_lock_path() if self._sender is not None else None
@@ -761,7 +796,7 @@ class XcpRadarLogger:
       and size == 6
       and kin_changed
       and slot in self.active_slots
-      and self._assist_shm_path is not None
+      and (self._assist_shm_path is not None or (self._pm is not None and self._radar_topic is not None))
       and self._assist_fast_publish_enabled
     ):
       if (self._op_lead_slot is not None and slot == self._op_lead_slot) or slot in self._select_priority_slots_locked()[:1]:
@@ -1686,19 +1721,15 @@ class XcpRadarLogger:
     """Single-threaded daemon IO step: reply DTO -> next CTO first, then logs/SHM."""
     if not self.enabled:
       return False
-    from openpilot.selfdrive.pandad import can_capnp_to_list
-
     pkts: list[bytes] = []
-    can_list = can_capnp_to_list(can_strs) if can_strs else []
+    dtos = _dto_frames(can_strs) if can_strs else []
     with self._lock:
       if not self._tx_armed:
         self._tx_armed = True
         self._tx_armed_ns = int(now_ns)
         self._tx_event.set()
-      for _, packet in can_list:
-        for addr, dat, src in packet:
-          if src == XCP_BUS and addr == XCP_DTO:
-            self._process_dto_locked(bytes(dat), now_ns)
+      for dat in dtos:
+        self._process_dto_locked(dat, now_ns)
       pkts = self._build_ctos_locked(now_ns)
     for pkt in pkts:
       self._send_cto(pkt)
@@ -1707,9 +1738,9 @@ class XcpRadarLogger:
         self.last_v_ego = float(v_ego)
     if radar_data is not None:
       self.observe_radar_tracks(radar_data, now_ns)
+    self._maybe_log_20hz(now_ns)
     if can_strs:
       self._maybe_publish_assist_shm(now_ns)
-    self._maybe_log_20hz(now_ns)
     self._maybe_flush_reads(now_ns)
     return bool(pkts)
 
@@ -1767,8 +1798,10 @@ class XcpRadarLogger:
           continue
         is_stationary = v_ego >= 3.0 and abs(v_ego + t["vRel_mps"]) < 0.7
         for oi, o in enumerate(op_tracks):
-          dd = abs(t["dRel_m"] - o["dRel"])
           dy = abs(t["yRel_m"] - o["yRel"])
+          if dy >= 2.2:
+            continue  # the candidate test below needs dy < 2.2; skip the rest of the pair work
+          dd = abs(t["dRel_m"] - o["dRel"])
           dv = abs(t["vRel_mps"] - o["vRel"])
           if is_stationary:
             dd_eff = dd
@@ -1895,32 +1928,25 @@ class XcpRadarLogger:
     self._op_lead_slot = op_lead_slot
     return v_ego, op_tracks, targets, op_lead_slot
 
-  def _maybe_log_20hz(self, now_ns: int) -> None:
-    with self._lock:
-      if self.state != "READY":
-        return
-      if now_ns < self._next_log_ns:
-        return
-      if now_ns - self._next_log_ns > EPOCH_NS:
-        self._next_log_ns = now_ns + EPOCH_NS
-      else:
-        self._next_log_ns += EPOCH_NS
-      self.last_log_ns = now_ns
-      v_ego, op_tracks, targets, op_lead_slot = self._collect_targets_locked(now_ns)
-      wayb_probe = (
-        dict(self._wayb_state)
-        if self._wayb_probe_enabled and self._wayb_state["updated_ns"] > 0
-        else None
-      )
-      consecutive_f4_timeouts = int(self.consecutive_f4_timeouts)
-      f4_timeouts = int(self.f4_timeout_count)
-      wayb_timeouts = int(self.wayb_timeout_count)
-      handshake_timeouts = int(self.handshake_timeout_count)
-      drain_discards = int(self.drain_discard_count)
-      if self._assist_shm_path is not None:
-        self._last_assist_shm_ns = now_ns
-        self._assist_shm_dirty = False
+  def _snapshot_counts_locked(self) -> tuple[int, int, int, int, int]:
+    return (
+      int(self.consecutive_f4_timeouts),
+      int(self.f4_timeout_count),
+      int(self.wayb_timeout_count),
+      int(self.handshake_timeout_count),
+      int(self.drain_discard_count),
+    )
 
+  @staticmethod
+  def _assemble_20hz_event_kwargs(
+    now_ns: int,
+    v_ego: float,
+    op_tracks: list[dict],
+    targets: list[dict],
+    op_lead_slot: int | None,
+    counts: tuple[int, int, int, int, int],
+    wayb_probe: dict | None = None,
+  ) -> dict:
     targets.sort(key=lambda t: (abs(t["dRel_m"]), t["slot"]))
     matched_lead = next((t for t in targets if t["slot"] == op_lead_slot), None) if op_lead_slot is not None else None
     if matched_lead is not None:
@@ -1938,6 +1964,7 @@ class XcpRadarLogger:
         lead["lead_source"] = "xcp_fallback"
       else:
         lead = None
+    consecutive_f4_timeouts, f4_timeouts, wayb_timeouts, handshake_timeouts, drain_discards = counts
     event_kwargs: dict[str, object] = {
       "mono_ns": now_ns,
       "v_ego": round(v_ego, 3),
@@ -1953,8 +1980,114 @@ class XcpRadarLogger:
     }
     if wayb_probe is not None:
       event_kwargs["wayb_probe"] = wayb_probe
+    return event_kwargs
+
+  def _maybe_log_20hz(self, now_ns: int) -> None:
+    with self._lock:
+      if self.state != "READY":
+        return
+      if now_ns < self._next_log_ns:
+        return
+      if now_ns - self._next_log_ns > EPOCH_NS:
+        self._next_log_ns = now_ns + EPOCH_NS
+      else:
+        self._next_log_ns += EPOCH_NS
+      self.last_log_ns = now_ns
+      v_ego, op_tracks, targets, op_lead_slot = self._collect_targets_locked(now_ns)
+      wayb_probe = (
+        dict(self._wayb_state)
+        if self._wayb_probe_enabled and self._wayb_state["updated_ns"] > 0
+        else None
+      )
+      counts = self._snapshot_counts_locked()
+      if self._assist_shm_path is not None or (self._pm is not None and self._radar_topic is not None):
+        self._last_assist_shm_ns = now_ns
+        self._assist_shm_dirty = False
+
+    event_kwargs = self._assemble_20hz_event_kwargs(now_ns, v_ego, op_tracks, targets, op_lead_slot, counts, wayb_probe)
+    self._publish_xcp_radar(event_kwargs)
     cloudlog.event("xcp_array_b_20hz", **event_kwargs)
     self._write_ui_snapshot(now_ns, v_ego, targets)
+
+  @staticmethod
+  def _build_xcp_radar_msg(event_kwargs: dict, *, boot_offset_ns: int = 0):
+    """Build an Event(xcpRadar) message from one xcp_array_b_20hz record (same dict handed to cloudlog)."""
+    from openpilot.cereal import log
+    msg = log.Event.new_message()
+    msg.logMonoTime = int(event_kwargs["mono_ns"]) + int(boot_offset_ns)
+    x = msg.init("xcpRadar")
+    x.monoNs = int(event_kwargs["mono_ns"])
+    x.vEgo = float(event_kwargs["v_ego"])
+    x.consecutiveF4Timeouts = int(event_kwargs["consecutive_f4_timeouts"])
+    x.f4Timeouts = int(event_kwargs["f4_timeouts"])
+    x.waybTimeouts = int(event_kwargs["wayb_timeouts"])
+    x.handshakeTimeouts = int(event_kwargs["handshake_timeouts"])
+    x.drainDiscards = int(event_kwargs["drain_discards"])
+    targets = event_kwargs["targets"]
+    lead = event_kwargs.get("lead")
+    x.leadSlot = -1
+    if lead is not None:
+      x.leadSource = str(lead.get("lead_source", ""))
+      for i, t in enumerate(targets):
+        if t["slot"] == lead["slot"]:
+          x.leadSlot = i
+          break
+    slots = x.init("targets", len(targets))
+    for out, t in zip(slots, targets, strict=True):
+      out.slot = int(t["slot"])
+      out.radarTrackId = int(t["radar_track_id"])
+      out.dRelM = float(t["dRel_m"])
+      out.vRelMps = float(t["vRel_mps"])
+      out.yRelM = float(t["yRel_m"])
+      out.vyRelMps = float(t["vyRel_mps"])
+      out.axMps2 = float(t["ax_mps2"])
+      out.flags = int(t["flags"])
+      out.subflags = int(t["subflags"])
+      out.age = int(t["age"])
+      out.qual = int(t["qual"])
+      out.clsConf = int(t["cls_conf"])
+      out.stage = str(t["stage"])
+      out.fwStage = str(t["fw_stage"])
+      out.measured = bool(t["measured"])
+      out.confBand = str(t["conf_band"])
+      out.ghost = bool(t["ghost"])
+      out.inPath = bool(t["in_path"])
+      out.trustAccel = bool(t["trust_accel"])
+      out.kinAgeMs = float(t["kin_age_ms"])
+      if t["op_track_id"] is not None:
+        out.opTrackId = int(t["op_track_id"])
+      if t["op_dRel"] is not None:
+        out.opDRel = float(t["op_dRel"])
+      if t["op_match_dist_m"] is not None:
+        out.opMatchDistM = float(t["op_match_dist_m"])
+      out.kinUpdatedNs = int(t["kin_updated_ns"])
+      out.kinChangedNs = int(t["kin_changed_ns"])
+      out.kinValueChanges = int(t["kin_value_changes"])
+      out.latUpdatedNs = int(t["lat_updated_ns"])
+      out.ageUpdatedNs = int(t["age_updated_ns"])
+      out.flagsUpdatedNs = int(t["flags_updated_ns"])
+      out.updatedNs = int(t["updated_ns"])
+      out.lastRttMs = float(t["last_rtt_ms"])
+    ops = x.init("opTracks", len(event_kwargs["op_tracks"]))
+    for out, o in zip(ops, event_kwargs["op_tracks"], strict=True):
+      out.tid = int(o["tid"])
+      out.dRel = float(o["dRel"])
+      out.yRel = float(o["yRel"])
+      out.vRel = float(o["vRel"])
+    return msg
+
+  def _publish_xcp_radar(self, event_kwargs: dict, *, boot_offset_ns: int | None = None) -> None:
+    """Publish one xcpRadar message per snapshot. Never raises into the read loop."""
+    if self._pm is None or self._radar_topic is None:
+      return
+    try:
+      offset_ns = _boot_minus_mono_ns() if boot_offset_ns is None else int(boot_offset_ns)
+      msg = self._build_xcp_radar_msg(event_kwargs, boot_offset_ns=offset_ns)
+      self._pm.send(self._radar_topic, msg.to_bytes())
+    except Exception:
+      self.xcp_radar_pub_failures += 1
+      if self.xcp_radar_pub_failures in (1, 10, 100, 1000):
+        cloudlog.exception(f"xcp_radar_logger: xcpRadar publish failed ({self.xcp_radar_pub_failures} total)")
 
   @staticmethod
   def _build_assist_payload(now_ns: int, targets: list[dict]) -> dict:
@@ -1998,8 +2131,9 @@ class XcpRadarLogger:
 
   def _maybe_publish_assist_shm(self, now_ns: int) -> None:
     with self._lock:
+      has_radar_pub = self._pm is not None and self._radar_topic is not None
       if (
-        self._assist_shm_path is None
+        (self._assist_shm_path is None and not has_radar_pub)
         or not self._assist_fast_publish_enabled
         or self.state != "READY"
         or not self._assist_shm_dirty
@@ -2008,12 +2142,17 @@ class XcpRadarLogger:
         return
       self._assist_shm_dirty = False
       self._last_assist_shm_ns = now_ns
-      _, _, targets, _ = self._collect_targets_locked(now_ns)
+      v_ego, op_tracks, targets, op_lead_slot = self._collect_targets_locked(now_ns)
+      counts = self._snapshot_counts_locked() if has_radar_pub else None
       assist_path = self._assist_shm_path
-    try:
-      _write_atomic_json(assist_path, self._build_assist_payload(now_ns, targets))
-    except Exception:
-      pass
+    if counts is not None:
+      event_kwargs = self._assemble_20hz_event_kwargs(now_ns, v_ego, op_tracks, targets, op_lead_slot, counts)
+      self._publish_xcp_radar(event_kwargs)
+    if assist_path is not None:
+      try:
+        _write_atomic_json(assist_path, self._build_assist_payload(now_ns, targets))
+      except Exception:
+        pass
 
   @staticmethod
   def _ui_points(now_ns: int, v_ego: float, targets: list[dict], cap_ns: int = UI_EXTRAP_CAP_NS) -> list[list[float]]:

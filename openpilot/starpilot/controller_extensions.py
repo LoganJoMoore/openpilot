@@ -1,9 +1,33 @@
+import math
 import time
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.starpilot.controllers.toyota_cruise import ToyotaCruisePreference, capability as toyota_cruise_capability
+
+
+class MachEBrakeReleaseInputs:
+  def __init__(self):
+    self.sm = messaging.SubMaster(["deviceState", "longitudinalPlan", "radarState"])
+
+  def clear_road(self, now_ns, speed):
+    from openpilot.starpilot.conditional_mode.ui_action import fresh_service
+    self.sm.update(0)
+    device = self.sm['deviceState']
+    drive_id = int(device.startedMonoTime)
+    if (not math.isfinite(speed) or not device.started or not 0 < drive_id < now_ns or
+        not fresh_service(self.sm, 'deviceState', drive_id, now_ns, 1_500_000_000) or
+        not all(fresh_service(self.sm, name, drive_id, now_ns, 150_000_000) for name in ('longitudinalPlan', 'radarState'))):
+      return False
+    plan = self.sm['longitudinalPlan']
+    if not math.isfinite(plan.aTarget) or plan.aTarget <= 0. or plan.shouldStop or plan.fcw:
+      return False
+    radar = self.sm['radarState']
+    leads = [lead for lead in (radar.leadOne, radar.leadTwo) if lead.present]
+    return (not plan.hasLead or bool(leads)) and all(
+      math.isfinite(lead.dRel) and math.isfinite(lead.vRel) and
+      lead.dRel > max(35., 4. * speed) and lead.vRel >= -.75 for lead in leads)
 
 
 class ResumePlanInputs:
@@ -24,6 +48,18 @@ class ResumePlanInputs:
 def configure_controller(CI, params):
   cp = CI.CP
   controller = CI.CC
+  if controller is not None and cp.brand == "ford" and cp.openpilotLongitudinalControl:
+    from opendbc.car.ford.values import CAR
+    if cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1:
+      try:
+        controller.brake_release_inputs = MachEBrakeReleaseInputs()
+      except OSError:
+        cloudlog.exception("Mach-E brake release inputs unavailable")
+  if controller is not None and cp.brand == "volkswagen":
+    from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
+    from openpilot.starpilot.saved_source import read_saved
+    controller.mute_cluster_takeover = (cluster_takeover_mute_supported(cp) and
+                                       read_saved(params, MUTE_CLUSTER_TAKEOVER, 8) == (b"1", True))
   from openpilot.starpilot.car.ford.cluster_preferences import FordClusterPreference, qualified as cluster_qualified
   if controller is not None and cluster_qualified(cp):
     controller.hands_free_cluster_input = FordClusterPreference(params)
@@ -131,16 +167,37 @@ def configure_controller(CI, params):
     from openpilot.starpilot.car.honda.bcan_turn_signals import BcanTurnSignalsPreference
     controller.bcan_blinker_settings = BcanTurnSignalsPreference(params)
 
+  if controller is not None and cp.brand == "honda" and hasattr(controller, "dash_fault_settings"):
+    # one settings source for the Clear Dashboard Faults toggle (opendbc/car/honda/hondacan.py create_acc_hud)
+    from openpilot.starpilot.car.honda.clear_dash_faults import ClearDashFaultsPreference, clear_dash_faults_capable
+    if clear_dash_faults_capable(cp):
+      controller.dash_fault_settings = ClearDashFaultsPreference(params)
+
+  if controller is not None and cp.brand == "honda" and hasattr(controller, "lat_model"):
+    # Steering auto-learner (opendbc/car/honda/lateral_model.py, mvl-boston): torque-tune Honda, toggle on, read once
+    from openpilot.starpilot.car.honda.steer_learner import SteerLearnerStore, active as steer_learner_active
+    from openpilot.starpilot.lateral.controller_selection import read_selection
+    try:
+      converted_pid = read_selection(params, cp).force_torque   # a PID Honda forced to torque is not a native torque tune
+    except Exception:
+      converted_pid = False
+    if not converted_pid and steer_learner_active(cp, params):
+      from opendbc.car.honda.lateral_model import HondaLateralModel
+      store = SteerLearnerStore(params)
+      controller.lat_model = HondaLateralModel(cp.lateralTuning.torque.latAccelFactor, store.get)
+      controller.lat_model_store = store
+
   if (controller is not None and cp.brand == "honda" and getattr(controller, "nidec_interceptor", None) is not None and
       controller.nidec_interceptor.learn):
     from openpilot.starpilot.car.honda.longitudinal import BoschLearningParams
     controller.interceptor_learning_params = BoschLearningParams(params, controller.nidec_interceptor)
 
   if controller is not None and cp.brand == "honda" and getattr(controller, "bosch_longitudinal", None) is not None:
-    from openpilot.starpilot.car.honda.longitudinal import BoschLaunchTunePreference, BoschLearningParams
+    from openpilot.starpilot.car.honda.longitudinal import BoschCoastPreference, BoschLaunchTunePreference, BoschLearningParams
     controller.bosch_learning_params = BoschLearningParams(params, controller.bosch_longitudinal)
     # one settings source for the launch-tune toggle (opendbc/car/honda/bosch_longitudinal.py); read once, next start applies
     controller.bosch_launch_tune = BoschLaunchTunePreference(params, controller.bosch_longitudinal)
+    controller.bosch_coast = BoschCoastPreference(params, controller.bosch_longitudinal)
 
   from opendbc.car.hyundai.g90_lead import eligible as g90_lead_eligible
   if controller is not None and g90_lead_eligible(cp):

@@ -10,36 +10,44 @@ from openpilot.starpilot.galaxy.settings import PAGES
 def test_nudge_is_default_on_persistent_and_editable_without_a_vehicle():
   with tempfile.TemporaryDirectory() as directory:
     params = Params(directory)
-    assert params.get_type('ExperimentalSpeedNudge') == ParamKeyType.BOOL
-    assert params.get_default_value('ExperimentalSpeedNudge') is True
+    assert params.get_type('ConvergeToSetSpeed') == ParamKeyType.BOOL
+    assert params.get_default_value('ConvergeToSetSpeed') is True
+    params.put_bool('ExperimentalSpeedNudge', True, block=True)
     owner = FeatureSettingsOwner(params, lambda group: group == 'preferences', vehicle_fingerprint=lambda: None)
     state = owner.snapshot('profiles', parked=False, system_long=False, lateral_context=False, metric=False)
-    row = next(row for row in state.rows if row.key == 'ExperimentalSpeedNudge')
-    assert row.label == 'Experimental Speed Nudge'
+    row = next(row for row in state.rows if row.key == 'ConvergeToSetSpeed')
+    assert row.label == 'Add Extra Boost'
     assert row.value == row.default_value == 'On'
-    assert row.available and row.vehicle_fingerprint is None
+    assert row.available and row.vehicle_fingerprint is None and state.row_level(row) == 'simple'
     assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Off'))
-    assert Params(directory).get('ExperimentalSpeedNudge') is False
+    assert Params(directory).get('ConvergeToSetSpeed') is False
     assert Path(params.get_param_path(row.key)).read_bytes() == b'0'
     assert not owner.apply(FeatureSettingsRequest(row.key, row.source, 'On'))
     assert owner.apply(FeatureSettingsRequest(row.key, b'0', 'On'))
     assert Path(params.get_param_path(row.key)).read_bytes() == b'1'
 
 
-def test_engage_66_is_default_on_persistent_and_editable_without_a_vehicle():
+def test_engage_at_set_speed_is_default_off_and_gates_the_slider():
   with tempfile.TemporaryDirectory() as directory:
     params = Params(directory)
-    assert params.get_type('ExperimentalEngage66Mph') == ParamKeyType.BOOL
-    assert params.get_default_value('ExperimentalEngage66Mph') is True
+    assert params.get_type('ExperimentalEngageAtSetSpeed') == ParamKeyType.BOOL
+    assert params.get_default_value('ExperimentalEngageAtSetSpeed') is False
     owner = FeatureSettingsOwner(params, lambda group: group == 'preferences', vehicle_fingerprint=lambda: None)
-    state = owner.snapshot('profiles', parked=False, system_long=False, lateral_context=False, metric=False)
-    row = next(row for row in state.rows if row.key == 'ExperimentalEngage66Mph')
+
+    def rows():
+      state = owner.snapshot('profiles', parked=False, system_long=False, lateral_context=False, metric=False)
+      return {row.key: row for row in state.rows}
+
+    row = rows()['ExperimentalEngageAtSetSpeed']
     assert row.label == 'Engage at set speed in Experimental'
-    assert row.value == row.default_value == 'On'
+    assert row.value == row.default_value == 'Off'
     assert row.available and row.vehicle_fingerprint is None
-    assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Off'))
-    assert Params(directory).get('ExperimentalEngage66Mph') is False
-    assert Path(params.get_param_path(row.key)).read_bytes() == b'0'
+    assert 'ExperimentalEngageSpeedMph' not in rows()  # the slider only shows with the toggle on
+    assert 'ExperimentalEngage66Mph' not in rows()
+    assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'On'))
+    assert Params(directory).get('ExperimentalEngageAtSetSpeed') is True
+    assert Path(params.get_param_path(row.key)).read_bytes() == b'1'
+    assert 'ExperimentalEngageSpeedMph' in rows()
 
 
 def test_engage_speed_slider_is_an_int_param_from_30_to_66_mph():
@@ -47,6 +55,7 @@ def test_engage_speed_slider_is_an_int_param_from_30_to_66_mph():
     params = Params(directory)
     assert params.get_type('ExperimentalEngageSpeedMph') == ParamKeyType.INT
     assert params.get_default_value('ExperimentalEngageSpeedMph') == 66
+    params.put_bool('ExperimentalEngageAtSetSpeed', True, block=True)  # the slider shows with the toggle on
     owner = FeatureSettingsOwner(params, lambda group: group == 'preferences', vehicle_fingerprint=lambda: None)
 
     def row():
@@ -75,6 +84,7 @@ def test_engage_speed_slider_is_an_int_param_from_30_to_66_mph():
 def test_engage_speed_accepts_the_steppers_float_strings():
   with tempfile.TemporaryDirectory() as directory:
     params = Params(directory)
+    params.put_bool('ExperimentalEngageAtSetSpeed', True, block=True)
     owner = FeatureSettingsOwner(params, lambda group: group == 'preferences', vehicle_fingerprint=lambda: None)
 
     def row():
@@ -108,6 +118,7 @@ def test_engage_speed_accepts_the_steppers_float_strings():
 def test_engage_speed_slider_flags_an_invalid_saved_value():
   with tempfile.TemporaryDirectory() as directory:
     params = Params(directory)
+    params.put_bool('ExperimentalEngageAtSetSpeed', True, block=True)
     Path(params.get_param_path('ExperimentalEngageSpeedMph')).write_bytes(b'12')
     owner = FeatureSettingsOwner(params, lambda group: group == 'preferences', vehicle_fingerprint=lambda: None)
     state = owner.snapshot('profiles', parked=False, system_long=False, lateral_context=False, metric=False)

@@ -10,8 +10,17 @@ if TYPE_CHECKING:
   from openpilot.starpilot.ui.feature_settings_owner import FeatureRow, FeatureSettingsOwner, FeatureSettingsRequest
 
 
-def model_selected(owner: FeatureSettingsOwner) -> bool:
-  """Blendful's custom-model gate: a non-Default model chosen for either slot."""
+def _jetlink_selected(owner: FeatureSettingsOwner) -> bool:
+  """Jetlink is on. The big model may be picked on the device (JetlinkModel) or by the Jetson app (no key), so
+  JetlinkMode alone counts; modeld still applies Blendful only while the Jetson model is driving. A read error is
+  not selected."""
+  try:
+    return int(owner.params.get("JetlinkMode") or 0) != 0
+  except Exception:
+    return False
+
+
+def _preferences_selected() -> bool:
   try:
     from openpilot.starpilot.models.catalog import DEFAULT_SMALL
     from openpilot.starpilot.models.manager import preferences
@@ -21,12 +30,17 @@ def model_selected(owner: FeatureSettingsOwner) -> bool:
     return False
 
 
+def model_selected(owner: FeatureSettingsOwner) -> bool:
+  """Blendful's custom-model gate: a non-Default model chosen for either slot, or Jetlink on."""
+  return _preferences_selected() or _jetlink_selected(owner)
+
+
 def row(owner: FeatureSettingsOwner, allowed: bool) -> FeatureRow:
   selected = model_selected(owner)
   base = owner._bool_row("Blendful", "Blendful (Alpha)", allowed and selected)
   if not selected:
     return replace(base, available=False,
-                   reason="Select a non-Default model to use Blendful")
+                   reason="Select a non-Default model or turn on Jetlink to use Blendful")
   return replace(base, reason=base.reason if not base.available else
                  ("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane " +
                   "lines are clear. Yields around obstacles. Turns Lane Centering off; not available with the " +

@@ -80,13 +80,13 @@ def test_angle_image_selects_angle_mode_on_its_row(build):
   ci = make(car, code, var)
   assert ci.CP.flags & HondaFlags.MEPS_ANGLE_MODE and ci.CP.steerControlType == structs.CarParams.SteerControlType.angle
   sc = ci.CP.safetyConfigs[-1]
-  assert sc.safetyParam & HondaSafetyFlags.MEPS_ANGLE and (sc.safetyParam & 0xE000) == safety_param_bits(ANGLE_PROFILES[car]) == ROW[car] << 13
+  assert sc.safetyParam & HondaSafetyFlags.ANGLE and (sc.safetyParam & 0xE000) == safety_param_bits(ANGLE_PROFILES[car]) == ROW[car] << 13
   bosch = bool(ci.CP.flags & HondaFlags.BOSCH)
   assert sc.safetyModel == (structs.CarParams.SafetyModel.hondaBosch if bosch else structs.CarParams.SafetyModel.hondaNidec)
   assert ci.CP.steerRatio == pytest.approx(OWN_GEOMETRY[car].steer_ratio)
   assert ci.CP.maxLateralAccel == 3.0
-  assert ci.CC.angle_sender.profile is ANGLE_PROFILES[car] and ci.CC.angle_sender.linear
-  assert ci.CS.linear_angle.required
+  assert ci.CC.angle_sender.profile is ANGLE_PROFILES[car]
+  assert ci.CS.linear_angle.enabled
 
 
 @pytest.mark.parametrize("kind,angle", [("torque", True), ("angle", False), ("stock", True)], ids=["torque_ptm", "setting_off", "stock"])
@@ -94,7 +94,7 @@ def test_other_images_and_setting_off_keep_torque_mode(build, kind, angle):
   car, code, var = build
   ci = make(car, code, var, kind, angle)
   assert not ci.CP.flags & HondaFlags.MEPS_ANGLE_MODE and ci.CP.steerControlType == structs.CarParams.SteerControlType.torque
-  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.MEPS_ANGLE | 0xE000)
+  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.ANGLE | 0xE000)
   assert ci.CC.angle_sender is None
 
 

@@ -79,6 +79,7 @@ class ChoiceStripTests(unittest.TestCase):
     action = tap(editor, visible[3][1])  # the 2nd visible choice button
     self.assertEqual(action, FeatureUiAction("action", row, 3))
     request = value_request(editor, action)
+    assert request is not None
     self.assertEqual(request.value, choices[4])
 
   def test_arrow_taps_change_nothing(self):
@@ -100,12 +101,14 @@ class ChoiceStripTests(unittest.TestCase):
     for _ in range(2):
       state = replace(editor, rows=(replace(row, value=current),))
       request = value_request(state, FeatureUiAction("change", state.rows[0], 1))
+      assert request is not None
       self.assertEqual(request.value, choices[choices.index(current) + 1])
       current = request.value
       offset = choice_strip_follow(replace(row, value=current), offset)
     self.assertEqual(offset, 0)
     state = replace(editor, rows=(replace(row, value=current),))
     request = value_request(state, FeatureUiAction("change", state.rows[0], 1))
+    assert request is not None
     self.assertEqual(request.value, choices[3])
     offset = choice_strip_follow(replace(row, value=request.value), offset)
     self.assertEqual(offset, 1)

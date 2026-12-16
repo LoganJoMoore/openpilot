@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_RIVIAN_H
+#define SAFETY_MODES_RIVIAN_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/rivian_stock_aol.h"
@@ -119,7 +120,7 @@ static bool rivian_tx_hook(const CANPacket_t *msg) {
   };
 
   const LongitudinalLimits RIVIAN_LONG_LIMITS = {
-    .max_accel = 200,
+    .max_accel = 350,
     .min_accel = -350,
     .inactive_accel = 0,
   };
@@ -226,3 +227,5 @@ const safety_hooks rivian_hooks = {
   .compute_checksum = rivian_compute_checksum,
   .get_quality_flag_valid = rivian_get_quality_flag_valid,
 };
+
+#endif  // SAFETY_MODES_RIVIAN_H

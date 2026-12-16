@@ -156,6 +156,7 @@ class TestImplausibleDropBound(unittest.TestCase):
       v_lead = seq[i]
       rs = radar_state(lead(v_lead, v_lead - 10.3, track_id=24))
       out2 = bound_implausible_drop(rs, model(v=11.0), state)
+    assert out2 is not None
     self.assertFalse(hasattr(out2.leadOne, '_lead'))
 
   def test_no_mutation_of_radar_state_or_lead(self):
@@ -168,6 +169,7 @@ class TestImplausibleDropBound(unittest.TestCase):
       original = lead(v_lead, v_lead - 10.3)
       rs = radar_state(original)
       out = bound_implausible_drop(rs, model(), state)
+    assert original is not None and out is not None
     self.assertEqual(original.vLead, seq[-1])
     self.assertEqual(original.aLeadK, -3.0)
     self.assertIsNot(out.leadOne, original)
@@ -180,6 +182,7 @@ class TestImplausibleDropBound(unittest.TestCase):
       v_lead = 12.5 - 10.0 * i / n
       rs = radar_state(lead(v_lead, v_lead - 10.3, track_id=-1, radar=False))
       out = bound_implausible_drop(rs, model(), state)
+    assert out is not None
     self.assertFalse(hasattr(out.leadOne, '_lead'))
 
 

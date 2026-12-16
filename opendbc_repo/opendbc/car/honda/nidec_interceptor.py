@@ -32,7 +32,7 @@ NIDEC_INTERCEPTOR_CARS = frozenset((
 
 # Clarity angle mode's panda bit (honda.h HONDA_PARAM_ANGLE) only tightens 0xE4; it is masked out of the exact param
 # match and must be set exactly when angle mode is (without this the pedal got no commands on the 11-21 parity build)
-_ANGLE_BIT = int(HondaSafetyFlags.MEPS_ANGLE)
+_ANGLE_BIT = int(HondaSafetyFlags.ANGLE)
 # an angle-profile car (the Fit's profile 7) also carries its panda vehicle-model row (bits 15:13 + bit 8 with the angle
 # bit, angle_profiles.angle_param_mask); panda masks them too
 
@@ -43,7 +43,9 @@ def qualified(cp):
   angle_bits = 0
   if cp.flags & HondaFlags.MEPS_ANGLE_MODE:
     profile = angle_profile(cp)
-    angle_bits = _ANGLE_BIT | (safety_param_bits(profile) if profile is not None else 0)
+    if profile is None:
+      return False
+    angle_bits = _ANGLE_BIT | safety_param_bits(profile)
   if len(configs) != 1 or (configs[0].safetyParam & angle_param_mask(configs[0].safetyParam)) != angle_bits:
     return False
   param = configs[0].safetyParam & ~angle_param_mask(configs[0].safetyParam)

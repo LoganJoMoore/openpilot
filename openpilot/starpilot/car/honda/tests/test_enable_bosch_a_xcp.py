@@ -562,3 +562,12 @@ def test_survey_without_xcp_heartbeat_reproduces_field_failure(tmp_path, monkeyp
   assert len(saved["failed_pages"]) == tool.SURVEY_MAX_CONSECUTIVE_FAILED_PAGES
   assert saved["survey_error"]["stopped_early"] is True
   assert saved["survey_error"]["pages_not_tried"] == 10 - tool.SURVEY_MAX_CONSECUTIVE_FAILED_PAGES
+
+
+def test_wayb_defaults_match_logger():
+  # The standalone tool keeps its own copy of the logger's Way B defaults; a stale T1 (0x40032AE4)
+  # once made generated layout lines disagree with the logger's route-confirmed 0x40032AEC.
+  import openpilot.starpilot.car.honda.xcp_radar_logger as logger
+  assert tool.WAYB_DEFAULT_T1_BASE == logger.WAYB_DEFAULT_T1_BASE
+  assert tool.WAYB_DEFAULT_OUT18_BASE == logger.WAYB_DEFAULT_OUT18_BASE
+  assert tool.WAYB_DEFAULT_P_BASE == logger.WAYB_DEFAULT_P_BASE

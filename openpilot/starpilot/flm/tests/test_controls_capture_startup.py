@@ -45,7 +45,10 @@ def test_cycle_timing_reports_after_output_without_changing_control_calls(durati
   command, state = object(), object()
   controls = SimpleNamespace(update=lambda: order.append('update'),
     state_control=lambda: (order.append('control') or (command, state)),
-    publish=lambda cc, log: order.append(('publish', cc, log)))
+    publish=lambda cc, log: order.append(('publish', cc, log)),
+    save_pitch_offset=lambda force=False: None)
+  # Controls.run() delegates to _run_loop(); drive the real loop against the stub
+  controls._run_loop = lambda: Controls._run_loop(cast(Controls, controls))
   base = 10_000_000_000
   stamps = [base, base + 1_000_000, base + duration_ms * 1_000_000, base + duration_ms * 1_000_000]
   with patch('openpilot.selfdrive.controls.controlsd.Ratekeeper') as ratekeeper, \

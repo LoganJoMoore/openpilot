@@ -14,7 +14,7 @@ def texts(alert):
 
 
 def build(kind, soft_disable_time=300):
-  return ev.EVENTS[EventName.steerTempUnavailable][kind](None, None, None, False, soft_disable_time, None)  # ty: ignore[call-non-callable, invalid-argument-type]
+  return ev.EVENTS[EventName.steerTempUnavailable][kind](None, None, None, False, soft_disable_time, None)  # ty: ignore[not-callable, invalid-argument-type]
 
 
 def test_generic_text_without_a_published_fault(monkeypatch, tmp_path):

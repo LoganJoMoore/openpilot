@@ -35,16 +35,16 @@ def driving_mode_label(state) -> str | None:
         return None  # not reported between planner updates
       # Disengaged, nothing is reported and nothing switches by itself: the flag is the driver's choice.
       experimental = getattr(state, 'experimental_enabled', None)
-      return None if not isinstance(experimental, bool) else 'Experimental Mode' if experimental else 'Chill Mode'
+      return None if not isinstance(experimental, bool) else 'End to End' if experimental else 'Chill Mode'
     if effective.reason == 'manual_experimental':
-      return 'Experimental Mode'
+      return 'End to End'
     if effective.reason == 'manual_chill':
       return 'Chill Mode'
     return 'Conditional Experimental' if choice is ModeChoice.CEM else 'Conditional Chill'
   experimental = getattr(state, 'experimental_enabled', None)
   if not isinstance(experimental, bool):
     return None
-  return 'Experimental Mode' if experimental else 'Chill Mode'
+  return 'End to End' if experimental else 'Chill Mode'
 
 
 def certificate_notice(days_left: int | None) -> str:
@@ -86,7 +86,7 @@ def native_dependencies():
   from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
   from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
   from opendbc.car.structs import car as car_schema
-  from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory
+  from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory, shared_gui_fonts
   from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, current_message, display_message
   from openpilot.starpilot.ui.shell import ShellMode
   from openpilot.starpilot.system.starport.projection_favorites import ProjectionFavorites
@@ -143,7 +143,9 @@ def native_dependencies():
     return texture
 
   return SimpleNamespace(rl=rl, ui_state=ui_state, camera=ProjectionRoadCamera,
-                         onroad=OnroadView, monitor=DriverMonitorLayer, fonts=BitmapFonts,
+                         onroad=OnroadView, monitor=DriverMonitorLayer,
+                         fonts=lambda profile, directory, **kwargs: BitmapFonts(
+                           profile, directory, shared_fonts=shared_gui_fonts(directory), **kwargs),
                          font_role=FontRole, profile=Profile, font_directory=default_font_directory,
                          adapter=RuntimeSnapshotAdapter, current_message=current_message, display_message=display_message,
                          shell_mode=ShellMode, pip_renderer=PiPRenderer, read_pip=read_pip, pip_signals=Signals,
@@ -197,6 +199,9 @@ class ProjectionOnroad:
       self._resources.callback(self._close_camera)
       self.onroad = self.create_view(native.onroad, self.fonts, camera_layer=self._camera_layer, viewport=viewport)
       self._resources.callback(self._close_onroad)
+      if getattr(self.onroad, 'uniden', None):
+        self.onroad.uniden.runtime_active = True
+        self._resources.callback(self.onroad.uniden.close)
       self.now_playing_feed = None
       if getattr(native, 'now_playing_feed', None) is not None:
         self.now_playing_feed = native.now_playing_feed()
@@ -218,8 +223,8 @@ class ProjectionOnroad:
       from openpilot.starpilot.ui.onroad_state import OnroadInput
       def emit_slc(request) -> None:
         self.slc_action(request)
-      self._slc_input = OnroadInput(emit_slc, native.profile.LARGE, slop=30)
-      self.onroad.pressed_action = lambda: self._slc_input.pressed_action
+      slc_input = self._slc_input = OnroadInput(emit_slc, native.profile.LARGE, slop=30)
+      self.onroad.pressed_action = lambda: slc_input.pressed_action
       self.pip = None
       self._pip_saved = None
       self._pip_read_ns = None
@@ -278,13 +283,11 @@ class ProjectionOnroad:
     self.onroad.close()
 
   def _camera_layer(self, rect, state):
-    # The car screen's own lead choices; without them the marker stays off rather than following the comma.
-    appearance = getattr(state, 'appearance', None)
-    lead_display = ((appearance.show_lead_indicator, int(appearance.lead_info_mode), appearance.lead_info_metric)
-                    if appearance is not None else (False, 0, None))
+    from openpilot.starpilot.ui.path_markers import path_markers
+    # The car screen's own lead choices; without them the markers stay off rather than following the comma.
     self.camera.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                           reverse_driver=state.reverse_driver_camera,
-                                          road_style=state.customization['roadColors']['large'], lead_display=lead_display)
+                                          road_style=state.customization['roadColors']['large'], markers=path_markers(state))
     # The camera can switch narrow/wide while rendering. Pace the stream actually
     # drawn, not the previous selection (whose next frame may arrive later).
     self.camera_stream = self.camera.stream_type
@@ -376,7 +379,7 @@ class ProjectionOnroad:
     placed = self._map_placement()
     if self.map is not None and placed is None:
       self._release_map()
-    if self.map is None or placed is None or not self.native.ui_state.started:
+    if self.map is None or self.map_feed is None or placed is None or not self.native.ui_state.started:
       return
     self._map_lease.touch()
     document = self.favorites.document if self.favorites is not None else None
@@ -397,6 +400,8 @@ class ProjectionOnroad:
 
   def _pip_layer(self, rect, state, *, submit=None):
     """Shared camera crops, with Android Auto's own blind-spot trigger and placements."""
+    if self.pip is None:
+      return
     native = self.native
     now_ns = time.monotonic_ns()
     if self._pip_read_ns is None or not 0 <= now_ns - self._pip_read_ns < 1_000_000_000:
@@ -581,6 +586,8 @@ class ProjectionOnroad:
       if self.pip is not None:
         self.pip.deactivate()
         self._set_pip_showing(False)
+      if getattr(self.onroad, "uniden", None):
+        self.onroad.uniden.feed.set_enabled(False)
       self._standby()
       self.exit.draw(self.exit.document_placement(self.customization))
 
@@ -589,6 +596,10 @@ class ProjectionOnroad:
     for event in events:
       x, y = event.x * self.width, event.y * self.height
       if self.exit.touch(event.kind, x, y, placed):
+        if self.favorites is not None:
+          self.favorites.cancel()
+        continue
+      if getattr(self.onroad, 'uniden', None) and self.onroad.uniden.touch(event.kind, x, y, self._state):
         if self.favorites is not None:
           self.favorites.cancel()
         continue
@@ -662,6 +673,8 @@ class ProjectionOnroad:
     self.fonts.draw(text, role, size, text_x, y - size / 2)
 
   def cancel_touch(self):
+    if getattr(self.onroad, 'uniden', None):
+      self.onroad.uniden.touch('cancel', 0, 0, None)
     self.exit.cancel()
     if self.now_playing_touch is not None:
       self.now_playing_touch.cancel()

@@ -5,9 +5,8 @@ import json
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
-from openpilot.starpilot.soloist.client import ARTWORK_HOSTS, REPEATS
+from openpilot.starpilot.soloist.client import REPEATS, artwork_url
 
 MAX_TEXT = 120
 STALE_SECONDS = 10.0
@@ -22,18 +21,9 @@ def _whole(value: Any, limit: int = 86400000) -> int | None:
   return int(value) if type(value) in (int, float) and 0 <= value < limit else None
 
 
-def artwork_url(value: Any) -> str:
-  """A Spotify cover URL on its image hosts, else ''. Checked again here because the car screen downloads it."""
-  if not isinstance(value, str) or len(value) > 512:
-    return ''
-  parts = urlsplit(value)
-  ok = parts.scheme == 'https' and parts.hostname in ARTWORK_HOSTS and not parts.username and parts.port is None
-  return value if ok else ''
-
-
 def snapshot(source: str, status: str, title: str, artist: str, album: str, duration_ms: int | None,
-             position: dict | None, shuffle: bool | None = None, artwork: str = '', repeat: str | None = None,
-             device: str = '', smart_shuffle: bool = False) -> dict | None:
+             position: dict | None, shuffle: bool | None = None, artwork: Any = '', repeat: Any = None,
+             device: Any = '', smart_shuffle: bool = False) -> dict | None:
   """``shuffle`` and ``repeat`` are None when the player cannot report or change them. ``artwork`` is '' without a
   cover (phone audio). ``device`` is the name the player plays under, e.g. the Spotify Connect name. ``smart_shuffle``
   is Spotify's Smart Shuffle, which also has ``shuffle`` on."""
@@ -70,7 +60,7 @@ def _spotify_song(player: dict, device: Any) -> dict | None:
                   device, player.get('smartShuffle') is True)
 
 
-def from_phone(props: dict | None, now_ms: int | None = None) -> dict | None:
+def from_phone(props: dict | None, now_ms: int | None = None, device: str = '') -> dict | None:
   """BlueZ MediaPlayer1 properties: Track {Title, Artist, Album, Duration ms}, Status, Position ms, Shuffle."""
   if not isinstance(props, dict) or not isinstance(props.get('Track'), dict):
     return None
@@ -84,7 +74,7 @@ def from_phone(props: dict | None, now_ms: int | None = None) -> dict | None:
               'speed': 1.0 if status == 'playing' else 0.0}
   duration = _whole(track.get('Duration'))
   return snapshot('phone', status or '', track.get('Title'), track.get('Artist'), track.get('Album'),
-                  duration if duration else None, anchor, phone_shuffle(props))
+                  duration if duration else None, anchor, phone_shuffle(props), device=device)
 
 
 def phone_shuffle(props: dict) -> bool | None:
@@ -123,15 +113,16 @@ def read(path: Path, now: float | None = None) -> dict | None:
 
 
 def elsewhere(player: dict | None) -> dict | None:
-  """Spotify is signed in here but another device (usually the phone) took playback: the car screen offers to take it
-  back. Status 'elsewhere', no title. None in phone-audio mode, where Spotify is not running."""
+  """Spotify is signed in here and another device is playing or paused on a track; ``device`` is this player's own name."""
   if not isinstance(player, dict) or not (player.get('connected') and player.get('loggedIn')) or player.get('active'):
+    return None
+  if player.get('status') not in ('playing', 'paused') or not isinstance(player.get('track'), dict):
     return None
   return {'source': 'spotify', 'status': ELSEWHERE, 'title': '', 'device': _text(player.get('deviceName'))[:40]}
 
 
 def read_card(path: Path, now: float | None = None) -> dict | None:
-  """For the car screen: the song, or the 'elsewhere' offer when Spotify plays on another device."""
+  """For the car screen: the song, or the take-over offer while Spotify plays on another device."""
   status = _published(path, now)
   return _song(status) or (elsewhere(status.get('player')) if status is not None else None)
 

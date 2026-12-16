@@ -18,6 +18,8 @@ from openpilot.starpilot.aol.vehicle import policy_for as axis_policy_for, ordin
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
 MAX_LAT_ACCEL = 3.0
+# Below about 9 mph the lateral-acceleration limit alone allows more than full lock. Cap the commanded wheel angle.
+MAX_JOYSTICK_ANGLE_DEG = 360.0
 
 
 def joystickd_thread():
@@ -93,6 +95,9 @@ def joystickd_thread():
     if CC.latActive:
       max_curvature = MAX_LAT_ACCEL / max(sm['carState'].vEgo ** 2, 5)
       max_angle = math.degrees(VM.get_steer_from_curvature(max_curvature, sm['carState'].vEgo, sm['vehicleParameters'].roll))
+      if abs(max_angle) > MAX_JOYSTICK_ANGLE_DEG:
+        max_curvature *= MAX_JOYSTICK_ANGLE_DEG / abs(max_angle)
+        max_angle = math.copysign(MAX_JOYSTICK_ANGLE_DEG, max_angle)
 
       actuators.torque = float(np.clip(joystick_axes[1], -1, 1))
       actuators.steeringAngleDeg, actuators.curvature = actuators.torque * max_angle, actuators.torque * -max_curvature

@@ -1,5 +1,7 @@
 import math
+
 import numpy as np
+from opendbc.car import ACCEL_MAX_TAKEOFF, ACCELERATION_DUE_TO_GRAVITY
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, rate_limit, make_tester_present_msg, structs
@@ -14,14 +16,19 @@ from opendbc.car.honda.modified_eps import below_min_steer_speed, current_settin
 from opendbc.car.honda.nidec_interceptor import NidecInterceptor, create_command, qualified as interceptor_qualified
 from opendbc.car.honda.bosch_longitudinal import BoschLongitudinal, qualified as bosch_long_qualified
 from opendbc.car.honda import pcm_acc
+from opendbc.car.honda.insight_long import InsightCoastLog
+from opendbc.car.honda.bosch_longitudinal import get_honda_bosch_wind_brake_mps2
+from opendbc.car.carlog import carlog
 from opendbc.car.honda.values import CAR, CruiseButtons, HondaFlags, CarControllerParams
 from opendbc.car.interfaces import CarControllerBase
-from opendbc.car.lateral import apply_steer_angle_limits_vm
+from opendbc.car.lateral import apply_steer_angle_limits_vm, get_max_angle_delta_vm
 from opendbc.car.vehicle_model import VehicleModel
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 SteerControlType = structs.CarParams.SteerControlType
+# honda.h HONDA_ACCORD_ANGLE_PARAMS.steer_ratio (the Accord's CarSpecs ratio); the angle setpoint limits use it
+ACCORD_ANGLE_LIMIT_STEER_RATIO = CAR.HONDA_ACCORD.config.specs.steerRatio
 
 
 def compute_gb_honda_bosch(accel, speed):
@@ -155,6 +162,9 @@ class CarController(CarControllerBase):
     self.CAN = hondacan.CanBus(CP)
     self.bosch_longitudinal = BoschLongitudinal(CP, self.params) if bosch_long_qualified(CP) else None
     self.bosch_learning_params = None
+    # Insight only, log only (coast entry/exit); never read back into any command
+    self.insight_coast_log = (InsightCoastLog(self.params.BOSCH_GAS_LOOKUP_BP[0])
+                              if CP.carFingerprint == CAR.HONDA_INSIGHT and self.bosch_longitudinal is not None else None)
     self.nidec_interceptor = NidecInterceptor(CP) if interceptor_qualified(CP) else None
     self.interceptor_learning_params = None
     self.accord_mvl_stock = AccordMvlStock() if mvl_stock_qualified(CP) else None
@@ -162,12 +172,15 @@ class CarController(CarControllerBase):
     # lane change and cancels it after. The toggle is attached from openpilot (bcan_blinker_settings)
     self.bcan_blinker = BcanBlinker() if CP.flags & HondaFlags.HAS_BSM else None
     self.bcan_blinker_settings = None
+    # Nidec with openpilot longitudinal: clear the radar's fault fields in our ACC_HUD (hondacan.create_acc_hud). The toggle
+    # is attached from openpilot (dash_fault_settings); without it the fields are copied as before
+    self.dash_fault_settings = None
     self.last_button_frame = 0
     self.icbm_last_car_counter = -1
     self.icbm_sync_phase = 0
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
-    # angle mode (protocol v3, build 0x15, meps/protocol.py): a profile car (angle_profiles.py) is linear from the
-    # start, with the sender's limits from panda's row for it
+    # angle mode (protocol v3, meps/protocol.py): rack-linear, with the sender's limits from panda's row for the car
+    # (angle_profiles.py)
     self.angle_sender = AngleModeSender(angle_profile(CP)) if angle_mode(CP) else None
     self.apply_angle_raw = 0
     self.modified_eps_settings = None   # openpilot attaches the angle-mode settings (Min Steer Speed, rate limit)
@@ -187,6 +200,12 @@ class CarController(CarControllerBase):
     self.gas = 0.0
     self.brake = 0.0
     self.last_torque = 0.0
+    # Steering auto-learner (lateral_model.py, mvl-boston): None unless openpilot attaches one (controller_extensions,
+    # only where honda/steer_learner.supported(CP) and the HondaSteerLearner toggle hold). lat_model_store persists it.
+    self.lat_model = None
+    self.lat_model_store = None
+    self.steer_limit = 1.0
+    self.steer_torque = 0.0
     # frames the driver has been turning the wheel (+) or let go (-), for the cluster lanes
     self.override_frames = 0
 
@@ -194,27 +213,57 @@ class CarController(CarControllerBase):
     # (the Clarity / angle-profile angle mode also steers by angle, through its own sender self.angle_sender; this path is
     # keyed on the Accord firmware flag so the two never mix)
     self.angle_mode = CP.steerControlType == SteerControlType.angle and bool(CP.flags & HondaFlags.EPS_ANGLE_LOOP_FW)
-    self.VM = VehicleModel(CP) if self.angle_mode else None
+    # The limiter's vehicle model must be panda's (honda.h HONDA_ACCORD_ANGLE_PARAMS: the CarSpecs ratio 16.33), not
+    # CP.steerRatio: that one is 16.84 here, the on-centre ratio of the rack map (steer_ratio.py) the controller steers by.
+    # A different ratio would let this limiter pass a frame the panda then drops.
+    self.VM = None
+    if self.angle_mode:
+      self.VM = VehicleModel(CP)
+      self.VM.update_params(1.0, ACCORD_ANGLE_LIMIT_STEER_RATIO)
     self.apply_angle_last = None  # None until the first frame seeds the limiter from the wheel
+    self.angle_steer_req = False  # STEER_TORQUE_REQUEST of the last angle frame
+
+  def _angle_hold_allowed(self, CC, CS) -> bool:
+    # The panda blocks a nonzero 0xE4 field unless lateral_controls_allowed().  Without an AOL policy that is
+    # controls_allowed (needs ACC main on and engagement); with one it is a session-acknowledged axis permission the
+    # carcontroller cannot see, so the hold is sent only in the subset every policy allows: enabled with main on.
+    return bool(CS.out.cruiseState.available) and bool(CC.enabled)
 
   def _update_angle(self, CC, CS) -> tuple[float, int]:
     """Angle setpoint (deg) and the 0xE4 STEER_TORQUE field."""
     p = self.params
     steering_angle = float(CS.out.steeringAngleDeg)
     angle_last = steering_angle if self.apply_angle_last is None else self.apply_angle_last
-    self.apply_angle_last = apply_steer_angle_limits_vm(CC.actuators.steeringAngleDeg, angle_last, CS.out.vEgoRaw,
-                                                        steering_angle, CC.latActive, p, self.VM)
-    if not CC.latActive:
-      # the frame carries no setpoint while idle (the panda would drop a nonzero one): the field is 0
-      return self.apply_angle_last, 0
-    # error clip: a pure bound on what is sent, never stored back into the limiter state (a clipped value re-seeding
-    # the limiter would feed the wheel's motion into the next frame's setpoint)
-    error_max = float(np.interp(CS.out.vEgoRaw, p.ANGLE_ERROR_MAX_BP, p.ANGLE_ERROR_MAX_V))
-    apply_angle = float(np.clip(self.apply_angle_last, steering_angle - error_max, steering_angle + error_max))
-    # around a wheel past the setpoint limit the error clip lies outside it: the limit wins, and is what gets reported
-    apply_angle = float(np.clip(apply_angle, -p.ANGLE_LIMITS.STEER_ANGLE_MAX, p.ANGLE_LIMITS.STEER_ANGLE_MAX))
+    desired = float(CC.actuators.steeringAngleDeg)
+    if CC.latActive:
+      # error clip first: it shapes the request, bounding the P torque the setpoint asks of the EPS
+      error_max = float(np.interp(CS.out.vEgoRaw, p.ANGLE_ERROR_MAX_BP, p.ANGLE_ERROR_MAX_V))
+      desired = float(np.clip(desired, steering_angle - error_max, steering_angle + error_max))
+    # The lateral accel and jerk limits (3.589) are the last adjustment: applied to exactly what is sent and seeded
+    # from the last value sent.  The panda runs the same check on the frame (honda.h) and blocks one that exceeds it,
+    # so nothing may change the setpoint after this line.
+    apply_angle = apply_steer_angle_limits_vm(desired, angle_last, CS.out.vEgoRaw, steering_angle, CC.latActive, p, self.VM)
+    self.angle_steer_req = bool(CC.latActive)
+    if CC.latActive:
+      v = max(float(CS.out.vEgoRaw), 1.0)
+      max_delta = min(get_max_angle_delta_vm(v, self.VM, p), p.ANGLE_LIMITS.MAX_ANGLE_RATE)
+      if abs(apply_angle - angle_last) > max_delta + 1e-6:
+        # The accel limit is further from the last value sent than the jerk limit lets one frame move: the wheel is
+        # past the limit as the request starts.  No setpoint satisfies both, and the panda would drop the frame, so
+        # the request waits at the wheel until the wheel is back inside.
+        apply_angle = steering_angle
+        self.angle_steer_req = False
+    self.apply_angle_last = apply_angle
+
     # raw = round(-10 * deg), half-up; left-positive degrees are negative raw
-    return apply_angle, math.floor(-10.0 * apply_angle + 0.5)
+    if CC.latActive:
+      raw = math.floor(-10.0 * apply_angle + 0.5)
+    elif self._angle_hold_allowed(CC, CS):
+      # idle hold: keep the setpoint at the wheel so engagement starts without a step
+      raw = math.floor(-10.0 * steering_angle + 0.5)
+    else:
+      raw = 0  # the panda blocks a nonzero field here
+    return apply_angle, int(np.clip(raw, -p.ANGLE_RAW_MAX, p.ANGLE_RAW_MAX))
 
   def update(self, CC, CS, now_nanos):
     _projection = self.learning_projection_observer
@@ -243,11 +292,13 @@ class CarController(CarControllerBase):
       accel = actuators.accel
       gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, self.CP)
       if self.keep_pcm_acc:
-        brake = self.standstill_hold.update(brake, CS.out.standstill, actuators.longControlState == LongCtrlState.stopping)
+        brake = self.standstill_hold.update(brake, CS.out.standstill, actuators.longControlState == LongCtrlState.stopping,
+                                            CS.out.vEgo)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
       self.standstill_hold.latched = False
+      self.standstill_hold.floor = 0.0
 
     # *** rate limit steer ***
     if _projection is not None:
@@ -257,16 +308,29 @@ class CarController(CarControllerBase):
     angle_ready = (self.angle_sender is not None and CS.eps_cal_status.angle_ready and CS.linear_angle.steer_ok)
     if self.angle_mode:
       # Accord angle-loop EPS: the angle setpoint takes the place of the torque command in the 0xE4 STEER_TORQUE field
+      # (the request bit is _update_angle's: it drops while the setpoint waits at the wheel, see there)
       apply_angle, apply_torque = self._update_angle(CC, CS)
-      limited_torque, lkas_active = 0.0, CC.latActive
+      limited_torque, lkas_active = 0.0, self.angle_steer_req
     elif self.angle_sender is not None:
       # Build 0x15 owns the whole override law (authority law and backstop inside the EPS): a driver press changes nothing
       # here, the frames stay DRIVE with the plan as the target and the EPS lets go of the wheel by itself. Angle Mode off or
       # no angle build announced has no angle sender: that is the stock torque path below.
       limited_torque = 0.0
       mset = current_settings(self.modified_eps_settings)
-      self.angle_sender.linear = CS.linear_angle.latched or self.angle_sender.profile is not None
       lkas_active = bool(CC.latActive and not below_min_steer_speed(CS.out.vEgo, mset.min_steer_speed_mph))
+    elif self.lat_model is not None:
+      # learned feedforward on top of the torque controller's request, then ISO jerk/accel bounds and the wire bound
+      # (lateral_model.update / limit); torque-tune Hondas only (steer_learner.supported)
+      eps_ok = not (CS.out.steerFaultTemporary or CS.out.steerFaultPermanent)   # no STEER_CONTROL_ACTIVE signal in these DBCs
+      self.steer_torque = self.lat_model.update(torque_cmd, self.last_torque, CC.latActive, eps_ok, CS.out.steeringPressed,
+                                                CS.out.vEgo, actuators.curvature, CC.currentCurvature,
+                                                CS.out.steeringAngleDeg, CS.out.steeringRateDeg)
+      self.steer_limit = float(self.lat_model.wire_limit)
+      limited_torque = float(np.clip(self.lat_model.limit(self.steer_torque, self.last_torque, CS.out.vEgo),
+                                     -self.steer_limit, self.steer_limit))
+      if not eps_ok:
+        limited_torque = 0.0
+      lkas_active = CC.latActive
     else:
       limited_torque = rate_limit(torque_cmd, self.last_torque, -self.params.STEER_DELTA_DOWN * DT_CTRL,
                                   self.params.STEER_DELTA_UP * DT_CTRL)
@@ -311,7 +375,6 @@ class CarController(CarControllerBase):
       # law. Targets go out only while 0x6A4 reports the v3 build ready (angle_ready); any other firmware ignores these frames
       # (request 0) and eps_cal_status faults it, so nothing steers.
       settings = current_settings(self.modified_eps_settings)
-      self.angle_sender.linear = CS.linear_angle.latched or self.angle_sender.profile is not None
       self.apply_angle_raw, sent = self.angle_sender.update(
         lkas_active, actuators.steeringAngleDeg, CS.out.steeringAngleDeg, CS.out.vEgo, angle_ready,
         CS.out.steeringRateDeg, ENGAGE_FADE_S, rate_limit_deg_s=settings.angle_rate_limit_deg_s)
@@ -391,14 +454,26 @@ class CarController(CarControllerBase):
           gas_force = braking = None
           if self.bosch_longitudinal is not None:
             self.accel, self.gas, gas_force, braking = self.bosch_longitudinal.update(CC, CS, accel)
+            if self.insight_coast_log is not None:
+              bl = self.bosch_longitudinal
+              coast_msg = self.insight_coast_log.update(
+                self.frame, CC.longActive, braking, gas_force, self.accel, self.gas,
+                get_honda_bosch_wind_brake_mps2(CS.out.vEgo) * bl.bosch_wind_factor, math.sin(bl.pitch) * ACCELERATION_DUE_TO_GRAVITY,
+                CS.out.vEgo, CS.out.aEgo, bl.pitch, hud_control.setSpeed)
+              if coast_msg is not None:
+                carlog.info(coast_msg)
           else:
-            self.accel = float(np.clip(accel, self.params.BOSCH_ACCEL_MIN, self.params.BOSCH_ACCEL_MAX))
+            self.accel = float(np.clip(accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
             self.gas = float(np.interp(accel, self.params.BOSCH_GAS_LOOKUP_BP, self.params.BOSCH_GAS_LOOKUP_V))
 
           stopping = actuators.longControlState == LongCtrlState.stopping
+          if self.bosch_longitudinal is not None:
+            stopping = self.bosch_longitudinal.stopping_flag(actuators.longControlState)  # MVL 770d31735: accel <= 0
           self.stopping_counter = self.stopping_counter + 1 if stopping else 0
           can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
-                                                        self.stopping_counter, self.CP, gas_force=gas_force, braking=braking))
+                                                        self.stopping_counter, self.CP, gas_force=gas_force, braking=braking,
+                                                        coast_hold=bool(self.bosch_longitudinal is not None and self.bosch_longitudinal.coast_withhold),
+                                                        gas_bridge=bool(self.bosch_longitudinal is not None and self.bosch_longitudinal.gas_bridge_active)))
         else:
           brake_fraction = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
           if self.CP.flags & HondaFlags.HYBRID:
@@ -431,7 +506,9 @@ class CarController(CarControllerBase):
       if self.CP.openpilotLongitudinalControl:
         # On Nidec, this also controls longitudinal positive acceleration
         can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, pcm_accel,
-                                                 hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud))
+                                                 hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud,
+                                                 clear_dash_faults=(self.dash_fault_settings is not None and
+                                                                    self.dash_fault_settings.current())))
 
       steering_available = CS.out.cruiseState.available and CS.out.vEgo > max(self.params.STEER_GLOBAL_MIN_SPEED, self.CP.minSteerSpeed)
       # the cluster shows outline lanes once the driver has turned the wheel for 0.5 s and fills them 1 s after letting
@@ -483,7 +560,14 @@ class CarController(CarControllerBase):
       new_actuators.torqueOutputCan = 0.
       new_actuators.steeringAngleDeg = self.angle_sender.out_angle
     elif self.angle_mode:
-      new_actuators.steeringAngleDeg = apply_angle
+      new_actuators.steeringAngleDeg = apply_angle  # torqueOutputCan above is the 0xE4 field as sent (-10 x deg)
+    elif self.lat_model is not None:
+      # effective torque (request plus only the limiting that happened), not the raw wire: controlsd freezes the
+      # integrator when this differs from the request, and torqued fits latAccelFactor to it (lateral_model, "Reporting")
+      new_actuators.torque = self.lat_model.reported_torque(actuators.torque, self.steer_torque, self.last_torque, self.steer_limit)
+
+    if self.lat_model is not None and self.lat_model_store is not None and self.frame % 6000 == 3000:
+      self.lat_model_store.put(self.lat_model.learned_values())
 
     self.frame += 1
     if _projection is not None:

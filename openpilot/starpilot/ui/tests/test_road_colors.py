@@ -24,12 +24,15 @@ def rgba(color):
 def test_old_documents_preserve_widgets_and_have_no_new_road_override():
   old = default_document()
   old['version'] = 2
+  old['layouts']['large']['cruise_limits'].update(x=88, y=75)
   del old['layouts']['large']['cem_gauge']  # Version 2 predates the CEM gauge.
   del old['roadColors']
   old['widgetColors']['compact']['conditional_mode'] = {'cardFill': '#12345680'}
   old['layouts']['large']['current_speed']['enabled'] = False
   expected_layouts = copy.deepcopy(old['layouts'])
-  expected_layouts['large']['cem_gauge'] = default_document()['layouts']['large']['cem_gauge']
+  defaults = default_document()['layouts']['large']
+  for key in ('cem_gauge', 'cruise_limits'):
+    expected_layouts['large'][key] = defaults[key]
   for layout in old['layouts'].values():
     del layout['steering_wheel']['size']
   before = copy.deepcopy(old)
@@ -92,9 +95,7 @@ def test_custom_lane_colors_keep_blue_correction_and_compact_torque_warning(modu
   renderer.road_style = {'laneLines': '#AA22BB80', 'pathEdge': '#123456FF'}
   renderer._visual_status = lambda: UIStatus.ENGAGED
   renderer._torque_filter = NS(x=.9)
-  # mici draws lane lines through road_colors.draw_state_lane, which calls road_colors.draw_polygon
-  with patch.object(module, 'lane_centering_direction', return_value=1), patch.object(module, 'draw_polygon') as draw, \
-       patch('openpilot.starpilot.ui.road_colors.draw_polygon', draw):
+  with patch.object(module, 'lane_centering_direction', return_value=1), patch.object(module, 'draw_polygon') as draw:
     renderer._draw_lane_lines()
   colors = [rgba(call.args[2]) for call in draw.call_args_list]
   assert colors[2][:3] == BLUE
@@ -224,3 +225,136 @@ def test_replay_missing_longitudinal_plan_uses_neutral_path_feedback(monkeypatch
   renderer._draw_path(sm)
   renderer._blend_filter.update.assert_not_called()
   assert rgba(draw.call_args.args[2]) == (255, 255, 255, 30)
+
+
+def test_compact_disengaged_path_narrows_around_original_center():
+  renderer = object.__new__(compact.ModelRenderer)
+  renderer._rect = rl.Rectangle(10, 20, 476, 240)
+  renderer._path = compact.ModelPoints()
+  renderer._path.projected_points = np.array([[0, 20], [0, 10], [20, 10], [20, 20]], dtype=np.float32)
+  renderer._disengaged_path_alpha = compact.FirstOrderFilter(0., 0.1, 1 / 60)
+  with patch.object(compact, 'draw_polygon') as draw:
+    renderer._draw_disengaged_path(False)
+    draw.assert_not_called()
+    renderer._draw_disengaged_path(True)
+  _, points, color = draw.call_args.args
+  np.testing.assert_array_equal(points, [[11, 40], [11, 30], [29, 30], [29, 40]])
+  assert rgba(color)[:3] == (0, 0, 0) and color.a > 0
+
+
+def test_compact_available_path_requires_fresh_drive_calibration_and_hardware():
+  from openpilot.cereal import log
+  from opendbc.car.structs import car
+
+  cs = car.CarState.new_message(canValid=True, gearShifter=car.CarState.GearShifter.drive)
+  calibration = log.ExtrinsicsCalibration.new_message(calStatus=log.ExtrinsicsCalibration.Status.calibrated)
+  services = {'carState': cs, 'extrinsicsCalibration': calibration}
+  from unittest.mock import MagicMock
+  sm = MagicMock()
+  sm.__getitem__.side_effect = services.__getitem__
+  sm.all_checks.return_value = True
+  with patch.object(compact, 'ui_state', NS(started=True, CP=NS(passive=False))):
+    assert compact.ModelRenderer._can_show_disengaged_path(sm)
+    cs.brakePressed = True
+    assert compact.ModelRenderer._can_show_disengaged_path(sm)
+    cs.gearShifter = car.CarState.GearShifter.reverse
+    assert not compact.ModelRenderer._can_show_disengaged_path(sm)
+    cs.gearShifter = car.CarState.GearShifter.drive
+    calibration.calStatus = log.ExtrinsicsCalibration.Status.uncalibrated
+    assert not compact.ModelRenderer._can_show_disengaged_path(sm)
+    sm.all_checks.return_value = False
+    assert not compact.ModelRenderer._can_show_disengaged_path(sm)
+
+
+def test_blind_spot_shading_is_optional_and_strictly_boolean():
+  document = default_document()
+  assert 'blindSpotLaneShading' not in validate_document(document)
+  document['blindSpotLaneShading'] = True
+  assert validate_document(document)['blindSpotLaneShading'] is True
+  document['blindSpotLaneShading'] = False
+  assert 'blindSpotLaneShading' not in validate_document(document)
+  document['blindSpotLaneShading'] = 'true'
+  with pytest.raises(ValueError, match='blind-spot'):
+    validate_document(document)
+
+
+@pytest.mark.parametrize('module', [large, compact])
+def test_blind_spot_shading_tracks_each_side_and_requires_current_geometry(module):
+  renderer = module.ModelRenderer.__new__(module.ModelRenderer)
+  renderer._rect = rl.Rectangle(0, 0, 600, 400)
+  renderer._car_space_transform = np.array([[300, 100, 0], [100, 0, 100], [1, 0, 0]], dtype=np.float32)
+  renderer._lane_line_probs = np.array([.9, .9, .9, .9], dtype=np.float32)
+  renderer._lane_lines = [
+    NS(raw_points=np.array([[5, y, 1], [10, y, 1]], dtype=np.float32)) for y in (-5, -2, 2, 5)
+  ]
+  renderer.road_style = {}
+  sm = NS(all_checks=Mock(return_value=True))
+
+  with patch.object(large, 'ui_state', NS(sm=sm)), patch.object(large, 'draw_polygon') as draw:
+    renderer._draw_blind_spot_lanes()
+    draw.assert_not_called()
+    sm.all_checks.assert_not_called()
+
+    renderer.road_style = {'blindSpotSides': (True, False)}
+    renderer._draw_blind_spot_lanes(offset=(10, 0))
+    np.testing.assert_array_less(draw.call_args.args[1][:, 0], 310)
+    assert rgba(draw.call_args.args[2]) == (219, 41, 56, 112)
+
+    renderer.road_style = {'blindSpotSides': (False, True)}
+    renderer._draw_blind_spot_lanes()
+    np.testing.assert_array_less(300, draw.call_args.args[1][:, 0])
+
+    draw.reset_mock()
+    renderer.road_style = {'blindSpotSides': (True, True)}
+    renderer._draw_blind_spot_lanes()
+    assert draw.call_count == 2
+
+    draw.reset_mock()
+    sm.all_checks.return_value = False
+    renderer._draw_blind_spot_lanes()
+    draw.assert_not_called()
+
+    sm.all_checks.return_value = True
+    renderer._lane_line_probs[:] = 0
+    renderer._draw_blind_spot_lanes()
+    draw.assert_not_called()
+
+
+def test_turn_by_turn_auto_hide_is_saved_only_when_on():
+  document = default_document()
+  assert 'navAutoHide' not in validate_document(document)
+  document['navAutoHide'] = True
+  assert validate_document(document)['navAutoHide'] is True
+  document['navAutoHide'] = False
+  assert 'navAutoHide' not in validate_document(document)
+  document['navAutoHide'] = 'true'
+  with pytest.raises(ValueError):
+    validate_document(document)
+
+
+def test_mici_lane_lines_are_outlines_with_speed_control_only(monkeypatch):
+  from openpilot.starpilot.ui.long_state import lanes_hollow
+  cp = NS(openpilotLongitudinalControl=False)
+  def sm(lat, lon, cruise):
+    return {'carControl': NS(latActive=lat, longActive=lon), 'carState': NS(cruiseState=NS(enabled=cruise))}
+  assert lanes_hollow(sm(False, False, True), cp)        # stock cruise / ICBM, steering off
+  assert lanes_hollow(sm(False, True, False), NS(openpilotLongitudinalControl=True))
+  assert not lanes_hollow(sm(True, False, True), cp)     # steering on: filled
+  assert not lanes_hollow(sm(False, False, False), cp)   # nothing on: filled (7.1.0's grey)
+  assert not lanes_hollow({}, cp)
+
+  renderer = compact.ModelRenderer.__new__(compact.ModelRenderer)
+  renderer._rect = rl.Rectangle(0, 0, 476, 240)
+  renderer._lane_lines = [NS(projected_points=np.array([[0, 0], [5, 0], [0, 5]])) for _ in range(4)]  # ty: ignore[invalid-assignment]
+  renderer._road_edges = []
+  renderer._lane_line_probs = np.array([.3, .6, .7, .4])
+  renderer.road_style = {}
+  renderer._visual_status = lambda: UIStatus.DISENGAGED
+  renderer._torque_filter = NS(x=0.)  # ty: ignore[invalid-assignment]
+  with patch.object(compact, 'lane_centering_direction', return_value=0), patch.object(compact, 'lanes_hollow', return_value=True), \
+       patch.object(compact, 'draw_polygon') as fill, patch.object(compact, 'draw_lane_outline') as outline:
+    renderer._draw_lane_lines()
+  assert fill.call_count == 0 and outline.call_count == 4
+  # the outline keeps 7.1.0's color and model-confidence fade
+  assert [call.args[1].a for call in outline.call_args_list] == [renderer._get_ll_color(p, i in (1, 2), i in (0, 1)).a
+                                                                 for i, p in enumerate(renderer._lane_line_probs)]

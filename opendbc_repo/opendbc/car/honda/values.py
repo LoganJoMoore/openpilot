@@ -1,12 +1,13 @@
 from dataclasses import dataclass, field
 from enum import Enum, IntFlag
 
+
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, StdQueries, p16
 from opendbc.car.honda.firmware_validation import validate_fw_match
-from opendbc.car.lateral import AngleSteeringLimitsVM
+from opendbc.car.lateral import AngleSteeringLimitsVM, MAX_LATERAL_ACCEL, MAX_LATERAL_JERK
 
 Ecu = structs.CarParams.Ecu
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
@@ -42,26 +43,35 @@ class CarControllerParams:
   STEER_DELTA_DOWN = 3
   STEER_GLOBAL_MIN_SPEED = 3 * CV.MPH_TO_MS
 
-  # Accord on the angle-loop EPS firmware (HondaFlags.EPS_ANGLE_LOOP_FW): 0xE4 STEER_TORQUE carries an angle setpoint,
-  # raw = round(-10 * deg) in carState.steeringAngleDeg's frame, and the EPS closes a 1 kHz angle loop on it. The panda
-  # bounds nothing on 0xE4 beyond "bytes 0-1 zero while not allowed", so every limit below is ours.
-  ANGLE_LIMITS = AngleSteeringLimitsVM(
+  # ---- Accord on the angle-loop EPS firmware (HondaFlags.EPS_ANGLE_LOOP_FW).  0xE4 STEER_TORQUE carries an angle
+  # setpoint, raw = round(-10 * deg) in carState.steeringAngleDeg's frame, and the EPS closes a 1 kHz angle loop on it.
+  # The panda checks every such frame (STEER_CONTROL_ARM == 2) against the same lateral accel and jerk limits with
+  # the same vehicle model (honda.h, HONDA_ACCORD_ANGLE_PARAMS), and blocks one that exceeds them.
+  ANGLE_LIMITS: AngleSteeringLimitsVM = AngleSteeringLimitsVM(
     400,  # deg; the EPS clamps its setpoint at raw +-4096
-    MAX_ANGLE_RATE=2.5,  # deg/frame = 250 deg/s, as the V299 drives ran
+    MAX_LATERAL_ACCEL=MAX_LATERAL_ACCEL,  # 3.589 m/s^2
+    MAX_LATERAL_JERK=MAX_LATERAL_JERK,    # 3.589 m/s^3
+    MAX_ANGLE_RATE=2.5,  # deg/frame = 250 deg/s (V299 drives ran 250; Tesla and Rivian run 250 deg/s too)
   )
-  # Error clip |setpoint - measured angle| <= ANGLE_ERROR_MAX(v): bounds the P torque the setpoint can demand. Each
-  # knot is the error at which the firmware's P term alone fills the room left under the PID sum clamp when the
-  # integral sits at its cap, P = Kmax - Imax, read from the V300 image:
+  # Error clip |setpoint - measured angle| <= ANGLE_ERROR_MAX(v): bounds the P torque the setpoint can demand.  Each
+  # knot = the error at which the firmware's P term alone fills the room left under the PID sum clamp when the
+  # integral sits at its cap (operator rule, 2026-10-21): P = Kmax - Imax, read from the V300 image:
   # P = ((16*10*deg * G(v)) >> 8) * 112 >> 8, Kmax = 15360 after the 254/256 taper (15481 before it),
-  # Imax = 4096 (<= 6 m/s), 6144 (6-12.5 m/s), 8192 (above), G(v) = 1178/1465/760/560/1068/2188 at the knots.
+  # Imax = 4096 (<= 6 m/s), 6144 (6-12.5 m/s), 8192 (above, the ICL), G(v) = 1178/1465/760/560/1068/2188 at the knots.
   ANGLE_ERROR_MAX_BP = [3.1, 8.0, 10.0, 11.75, 17.5, 26.9]  # m/s, the firmware gain-table knots
-  ANGLE_ERROR_MAX_V = [35.4, 23.4, 45.0, 61.0, 25.0, 12.2]  # deg
+  ANGLE_ERROR_MAX_V = [35.4, 23.4, 45.0, 61.0, 25.0, 12.2]  # deg (was 17.0, 15.5, 19.5, 17.0, 8.5, 4.5, model-sized)
+  ANGLE_RAW_MAX = 4000  # raw clip before packing
   ANGLE_ARM = 2  # 0xE4 STEER_CONTROL_ARM: the EPS lane runs only while it reads 2; sent on every frame
   ANGLE_STEER_ACTUATOR_DELAY = 0.15  # s, the inner angle loop's lag (model value; lagd learns the rest)
 
   def __init__(self, CP):
     self.BOSCH_GAS_LOOKUP_BP = list(type(self).BOSCH_GAS_LOOKUP_BP)
-    gas_max = {CAR.HONDA_CIVIC_BOSCH: 750, CAR.HONDA_ODYSSEY_5G_MMR: 2000,
+    # Civic 1200 (was star7's 750, set upstream in aca9611a9c with no stated reason). The owner's 750 was a guard against
+    # the old learner scaling the hill term by the gas factor (uphill over-rev, 8cb8af1874); the current learner does
+    # not. At 750 the learner sat at 1.57 of its 1.6 clamp and launches reached ~0.9 m/s^2. Replay of the owner's
+    # 2026-12-12 drive (ECON on, learner state read from the car): 1200 gives ~1.4 m/s^2 launches, rpm +~45 at 2 m/s
+    # (extrapolated above 750). Upstream is 1600. Evidence: replay only, not yet driven. Matches bob-unify-car e6a5aa85f8.
+    gas_max = {CAR.HONDA_CIVIC_BOSCH: 1200, CAR.HONDA_ODYSSEY_5G_MMR: 2000,
                CAR.ACURA_RDX_3G_MMR: 2000, CAR.ACURA_RDX_3G: 2200}.get(CP.carFingerprint, 1600)
     self.BOSCH_GAS_LOOKUP_V = [0, gas_max]
     if CP.carFingerprint == CAR.HONDA_ACCORD_11G:
@@ -102,16 +112,19 @@ class HondaSafetyFlags(IntFlag):
   RDX_HIGH_GAS = 128
   GAS_INTERCEPTOR = 32
   NIDEC_ALT = 4
+  ODYSSEY_LONG = 4  # Bosch only: allows -60 GAS_COMMAND bridge (NIDEC_ALT is Nidec-only)
   RADARLESS = 8
   BOSCH_CANFD = 16
   BOSCH_CANFD_MVL = 64
+  # angle steering (honda.h HONDA_PARAM_ANGLE): with an angle profile (angle_profiles.py, param bits 15:13 and 8) the
+  # modified-EPS angle mode (HondaFlags.MEPS_ANGLE_MODE), on Nidec or Bosch; with no profile on classic Bosch, the Accord
+  # angle-loop EPS firmware (HondaFlags.EPS_ANGLE_LOOP_FW). Independent of every other option, which panda and stock_aol
+  # compare with the angle bits masked out.
+  ANGLE = 4096
   CLASSIC_LONG_AOL = 2048  # Exact marked DEBUG classic Bosch alpha owner.
   ALT_RADAR_AOL = 1024  # Exact marked DEBUG alpha owner; physical EPS/gear token.
   NIDEC_PEDAL_AOL = 512  # Model1 only; distinct from model20 STOCK_TJA.
   STOCK_TJA = 512  # Marked MDX4G AOL; EPS status1 is healthy TJA lockout.
-  # Nidec Clarity angle-mode EPS (HondaFlags.MEPS_ANGLE_MODE): panda bounds the 0xE4 angle target (honda.h). Independent
-  # of every other Nidec option, which panda and stock_aol compare with this bit masked out.
-  MEPS_ANGLE = 4096
 
 
 class HondaFlags(IntFlag):
@@ -137,31 +150,17 @@ class HondaFlags(IntFlag):
   BOSCH_TJA_CONTROL = 4096
   EPS_MODIFIED = 8192
   GAS_INTERCEPTOR = 16384
-
-  # exact EPS firmware profiles with traced variable-gear-ratio tables (same bits as vfn).
-  VGR_CLARITY_TRW_A020 = 32768
-  VGR_CIVIC_TBA_C020 = 65536
-  VGR_INSIGHT_TXM_A040 = 131072
-  VGR_CRV_TLA_A040 = 262144
-  VGR_CIVIC_TBA_C120 = 524288
+  EPS_ANGLE_LOOP_FW = 32768  # the Accord EPS reports the angle-loop firmware (is_accord_eps_angle_loop_fw)
+  EPS_FW_UNREAD = 65536  # Accord with no EPS fw response: the firmware family is unknown, so do not steer
   # some Nidec hybrids (Clarity) report brake hold on BRAKE_HOLD_HYBRID_ALT (0x223) instead of VSA_STATUS
-  HYBRID_ALT_BRAKEHOLD = 1048576
-  # measured on the road: the RDX's TJB-A220 image has no angle table (see steer_ratio.py); vfn uses 1048576, which
-  # 7.0 gives HYBRID_ALT_BRAKEHOLD
-  VGR_RDX_TJB_A220 = 2097152
-  # the Ridgeline's T6Z-A110 rack is constant-ratio and its image has no angle table (see steer_ratio.py)
-  VGR_RIDGELINE_T6Z_A110 = 4194304
-  # the Odyssey's THR-A020 rack is constant-ratio by Honda's spec and its image has no angle table (see steer_ratio.py)
-  VGR_ODYSSEY_THR_A020 = 8388608
-  # Clarity angle-mode EPS build (rwd-xray lab/clarity/CLARITY_ANGLE_MODE_20261117): openpilot sends an angle target in
-  # 0xE4 instead of a torque, only once 0x6A4 reports mode 3 on an angle build (honda_meps_angle_mode.py). Chosen at startup.
-  MEPS_ANGLE_MODE = 16777216
-  # the Accord EPS reports the angle-loop firmware (is_accord_eps_angle_loop_fw); also selects its rack map (steer_ratio.py)
-  EPS_ANGLE_LOOP_FW = 33554432  # 16777216 is MEPS_ANGLE_MODE
-  # an angle EPS image the owner declares (honda_meps_angle_mode.declare_angle_eps) because the EPS cannot be queried: the
+  HYBRID_ALT_BRAKEHOLD = 131072
+  # modified-EPS angle mode (meps/): openpilot sends an angle target in 0xE4 instead of a torque, only once 0x6A4
+  # reports an angle build in mode 3 (meps/angle_mode.py). Chosen at startup.
+  MEPS_ANGLE_MODE = 262144
+  # an angle EPS image the owner declares (meps/angle_mode.declare_angle_eps) because the EPS cannot be queried: the
   # 9th-gen Accord's T2F EPS has no CAN diagnostics. Stands in for the '+' firmware version; the 0x6A4 build interlock
   # still decides whether anything steers.
-  EPS_DECLARED = 67108864
+  EPS_DECLARED = 524288
 
 
 # Accord EPS angle-loop firmware families: 39990-TVA,A16 (the A160 compile: A16A, A16B, A16C ...) or 39990-TVA,A34
@@ -171,7 +170,7 @@ ACCORD_EPS_ANGLE_LOOP_FW_FAMILIES = (b"39990-TVA,A16", b"39990-TVA,A34")
 
 
 def is_accord_eps_angle_loop_fw(fw_version: bytes) -> bool:
-  v = fw_version.rstrip(b"\x00")  # the EPS pads fwVersion with NULs
+  v = bytes(fw_version).rstrip(b"\x00")  # the EPS pads fwVersion with NULs
   return v[:-1] in ACCORD_EPS_ANGLE_LOOP_FW_FAMILIES and v[-1:].isupper()
 
 

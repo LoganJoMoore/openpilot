@@ -24,21 +24,17 @@ concurrency:
 permissions:
   contents: read
 
-# Pull requests into Honda-PTM-Testing run a reduced set to keep Actions usage down: every check the Testing
-# ruleset requires still runs, and the jobs gated on the full suite below are skipped. Pull requests into
-# Honda-PTM-Stage, Honda-PTM-Stable and every other base, pushes and workflow_dispatch run the full suite;
-# "Run workflow" on a Testing PR's branch runs it on demand. Full-suite gate, repeated on each job because job
-# conditions cannot read env: !(github.event_name == 'pull_request' && github.base_ref == 'Honda-PTM-Testing')
-
-# Vehicle scope: the fork supports the honda brand (Honda and Acura); every other brand starts in dashcam mode
-# (opendbc/car/supported_brands.py). The vehicle suites, the custom pytest catalog, the unit test sweep and process
-# replay leave out the other brands' tests through tools/ci/supported_vehicles.py, which is why they need few shards.
-
 env:
   CI: 1
   PYTHONPATH: ${{ github.workspace }}
 
 jobs:
+  stable_pr_phone_bridge:
+    if: github.event_name == 'pull_request' && github.base_ref == 'stable'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/galaxy-phone-bridge.yaml
+
   source_integrity:
     name: source integrity
     runs-on: ubuntu-24.04
@@ -47,10 +43,8 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - name: Validate published device build receipt
-      if: github.event_name == 'push' && github.ref == 'refs/heads/Dom'
+      if: github.event_name == 'push' && (github.ref == 'refs/heads/Dom' || github.ref == 'refs/heads/StarPilot' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/dev')
       run: python3 tools/ci/check_prebuilt_receipt.py --revision HEAD
-    # Every pull request into Testing refreshes prebuilt.json as its last commit, so Testing's tip always carries
-    # a matching receipt (docs/BRANCH_WORKFLOW.md, Device build receipt). Promotions are checked on their own commit.
     - name: Validate pull request device build receipt
       if: github.event_name == 'pull_request' && (github.base_ref == 'Honda-PTM-Testing' || github.base_ref == 'Honda-PTM-Stage' || github.base_ref == 'Honda-PTM-Stable')
       env:
@@ -62,6 +56,9 @@ jobs:
       run: |
         python3 -m unittest tools.laptop_device_build.tests.test_runtime_dependencies -v
         python3 -c 'from pathlib import Path; assert b"starting pandad (comma hardware)" in Path("openpilot/selfdrive/pandad/pandad").read_bytes(), "Shipped pandad must use the comma hardware build profile"'
+        python3 -c 'from pathlib import Path; paths = ("openpilot/system/camerad/camerad", "msgq_repo/msgq/visionipc/_visionipc.so", "openpilot/system/loggerd/encoderd", "openpilot/tools/replay/replay"); assert all(b"/dev/ion\0" in Path(p).read_bytes() for p in paths), "Shipped camera buffers must use ION"'
+    - name: Test one-shot branch migration
+      run: python3 -m unittest discover -s scripts/tests -v
     - name: Validate tracked dependencies
       run: python3 tools/vendor/check.py --revision HEAD
     - run: ./tools/op.sh setup
@@ -186,33 +183,6 @@ jobs:
     - name: Building openpilot
       run: scons
 
-  native_build:
-    name: native build
-    # Lint takes about a minute. When it fails, the build and every job that reuses it are skipped, so a pull
-    # request that cannot merge anyway does not spend the shard minutes.
-    needs: static_analysis
-    # Compiles openpilot once per run. The test jobs below restore this scons cache before their own `scons`,
-    # which then copies outputs instead of compiling them: about 5 runner-minutes saved per job.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-    - uses: actions/checkout@v7
-    - run: ./tools/op.sh setup
-    - name: Build openpilot
-      run: scons
-    - name: Pack the scons cache
-      run: tar -C /tmp -cf - scons_cache | zstd -T0 -3 -o "$RUNNER_TEMP/scons-cache.tar.zst"
-    - name: Share it with this run's test jobs
-      uses: actions/upload-artifact@v4
-      with:
-        name: native-build-cache-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/scons-cache.tar.zst
-        retention-days: 1
-        compression-level: 0
-        if-no-files-found: error
-
   static_analysis:
     name: static analysis
     runs-on: ${{
@@ -228,9 +198,32 @@ jobs:
       timeout-minutes: 1
       run: scripts/lint/lint.sh
 
+  build_host:
+    name: build host
+    needs: static_analysis
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+    - run: ./tools/op.sh setup
+    - name: Restore the latest native build cache
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
+        restore-keys: scons-host-x64-
+    - name: Build openpilot once for every host test job
+      run: scons
+    - name: Share the native build cache with host test jobs
+      uses: actions/cache/save@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
+
   unit_tests:
     name: unit tests
-    needs: [static_analysis, native_build]
+    needs: [static_analysis, build_host]
     # Still runs, compiling for itself, if the native build failed: a skipped required check would pass.
     # Skipped only when static analysis failed, which is a required check itself and blocks the merge.
     if: ${{ !cancelled() && needs.static_analysis.result == 'success' }}
@@ -259,8 +252,11 @@ jobs:
       run: go mod download
     - run: ./tools/op.sh setup
       id: setup
-    - name: Restore the native build
-      uses: ./.github/workflows/restore-native-build
+    - name: Restore the shared native build
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
     - name: Build openpilot
       id: build
       run: scons
@@ -280,7 +276,7 @@ jobs:
       env:
         RAYLIB_BACKEND: headless
         STARPILOT_TEST_DIAGNOSTICS: ci-results/host-test-diagnostics/unittest
-      run: tools/op.sh test --json-output unit-test-results.json
+      run: tools/op.sh test --jobs 2 --json-output unit-test-results.json
     - name: Test native independent-axis protocol
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       run: |
@@ -312,17 +308,17 @@ jobs:
         if-no-files-found: error
 
   custom_pytest:
-    name: custom pytest (${{ matrix.shard }})
-    needs: [static_analysis, native_build]
+    name: custom pytest (${{ matrix.group }})
+    needs: [static_analysis, build_host]
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'Honda-PTM-Testing') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        group: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     steps:
     - uses: actions/checkout@v7
     - name: Provide JavaScript runtime for Galaxy contract tests
@@ -342,8 +338,11 @@ jobs:
       run: go mod download
     - run: ./tools/op.sh setup
       id: setup
-    - name: Restore the native build
-      uses: ./.github/workflows/restore-native-build
+    - name: Restore the shared native build
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
     - name: Build openpilot
       id: build
       run: scons
@@ -352,18 +351,34 @@ jobs:
       run: |
         uv pip install --python .venv/bin/python --only-binary av av==19.0.1
         .venv/bin/python -c "import av; assert 'libx264' in av.codecs_available"
+    - name: Provide pinned OpenCV DNN for vision contract tests
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        uv pip install --python .venv/bin/python --no-deps --only-binary :all: opencv-python-headless==4.11.0.86
+        .venv/bin/python -c "import cv2; assert cv2.__version__ == '4.11.0'; assert callable(cv2.dnn.readNetFromONNX); assert callable(cv2.dnn.NMSBoxes)"
+    - name: Provide Mesa software graphics for pixel-level tests
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: |
+        sudo apt-get update && sudo apt-get install -y libegl1 libgles-dev libgl1-mesa-dri
+        # StarPort's accelerated renderer uses post106. Its headless wheel uses Mesa GLES.
+        printf '%s\n' 'comma-deps-raylib==6.0.0.1.post106 --hash=sha256:22a267761192f9303d13bffe765b9e9bde27986293a10653960aa07a8c65c0ff' > "$RUNNER_TEMP/starpilot-ci-raylib.txt"
+        uv pip install --python .venv/bin/python --target "$RUNNER_TEMP/starpilot-ci-raylib" --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/starpilot-ci-raylib.txt"
     - name: Test every assigned custom pytest node serially
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      timeout-minutes: 25
+      timeout-minutes: 30
       env:
         RAYLIB_BACKEND: headless
-      run: .venv/bin/python -m tools.ci.custom_pytest_shards run --index "${{ matrix.shard }}" --count 8 --output "ci-results/custom-pytest-${{ matrix.shard }}"
+        STARPILOT_AUTO_GL_TEST: "1"
+        STARPILOT_TEST_SOFTWARE_EGL: "1"
+        PYTHONPATH: ${{ runner.temp }}/starpilot-ci-raylib
+        LIBGL_ALWAYS_SOFTWARE: "1"
+      run: .venv/bin/python -m tools.ci.custom_pytest_shards run --group "${{ matrix.group }}" --groups 9 --count 32 --output "ci-results/custom-pytest-group-${{ matrix.group }}"
     - name: Save collection, every outcome, JUnit and durable worker diagnostics
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: custom-pytest-${{ matrix.shard }}
-        path: ci-results/custom-pytest-${{ matrix.shard }}/
+        name: custom-pytest-group-${{ matrix.group }}
+        path: ci-results/custom-pytest-group-${{ matrix.group }}/
         if-no-files-found: error
 
   custom_pytest_complete:
@@ -380,7 +395,7 @@ jobs:
         pattern: custom-pytest-*
         path: ci-results/custom-pytest-shards
     - name: Require every case passed or audited capability-unavailable
-      run: python3 -m tools.ci.custom_pytest_shards aggregate --directory ci-results/custom-pytest-shards --count 8 --output ci-results/custom-pytest-complete.json
+      run: python3 -m tools.ci.custom_pytest_shards aggregate --directory ci-results/custom-pytest-shards --count 32 --output ci-results/custom-pytest-complete.json
     - name: Save complete custom catalog verdict
       if: always()
       uses: actions/upload-artifact@v4
@@ -390,39 +405,42 @@ jobs:
         if-no-files-found: error
 
   aol_lifecycles:
-    name: AOL lifecycles (${{ matrix.shard }})
-    needs: [static_analysis, native_build]
+    name: AOL lifecycles (${{ matrix.group }})
+    needs: [static_analysis, build_host]
     # Still runs, compiling for itself, if the native build failed: a skipped required check would pass.
     # Skipped only when static analysis failed, which is a required check itself and blocks the merge.
     if: ${{ !cancelled() && needs.static_analysis.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        group: [0, 1, 2, 3]
     env:
       FUZZ_SEED: '0'
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
-    - name: Restore the native build
-      uses: ./.github/workflows/restore-native-build
+    - name: Restore the shared native build
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
     - name: Build native host dependencies
       run: scons
     - name: Gate every assigned lifecycle module serially
-      timeout-minutes: 15
+      timeout-minutes: 30
       env:
         RAYLIB_BACKEND: headless
-      run: python3 tools/ci/run_vehicle_tests.py --suite aol-lifecycle --shard-index "${{ matrix.shard }}" --shard-count 2 --output "ci-results/aol-lifecycle-${{ matrix.shard }}"
+      run: python3 tools/ci/run_vehicle_tests.py --suite aol-lifecycle --shard-group "${{ matrix.group }}" --shard-groups 4 --shard-count 16 --output "ci-results/aol-lifecycle-group-${{ matrix.group }}"
     - name: Save every lifecycle outcome and native build
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: aol-lifecycle-${{ matrix.shard }}
-        path: ci-results/aol-lifecycle-${{ matrix.shard }}/
+        name: aol-lifecycle-group-${{ matrix.group }}
+        path: ci-results/aol-lifecycle-group-${{ matrix.group }}/
         if-no-files-found: error
 
   aol_lifecycle_complete:
@@ -439,7 +457,7 @@ jobs:
         pattern: aol-lifecycle-*
         path: ci-results/aol-lifecycles
     - name: Require every full-catalog case exactly once and passed
-      run: python3 tools/ci/lifecycle_shards.py ci-results/aol-lifecycles --count 2 --output ci-results/aol-lifecycle-complete.json
+      run: python3 tools/ci/lifecycle_shards.py ci-results/aol-lifecycles --count 16 --output ci-results/aol-lifecycle-complete.json
     - name: Save complete catalog verdict
       if: always()
       uses: actions/upload-artifact@v4
@@ -474,7 +492,7 @@ jobs:
 
   vehicle_contracts:
     name: vehicle contracts (${{ matrix.suite }})
-    needs: [static_analysis, native_build]
+    needs: [static_analysis, build_host]
     # Still runs, compiling for itself, if the native build failed: a skipped required check would pass.
     # Skipped only when static analysis failed, which is a required check itself and blocks the merge.
     if: ${{ !cancelled() && needs.static_analysis.result == 'success' }}
@@ -491,12 +509,17 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
-    - name: Restore the native build
-      uses: ./.github/workflows/restore-native-build
+    - name: Restore the shared native build
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
     - name: Build native host dependencies
       run: scons
     - name: Run explicit vehicle suite and record every result
       timeout-minutes: 20
+      env:
+        STARPILOT_VEHICLE_WORKERS: ${{ matrix.suite == 'interfaces' && '4' || '1' }}
       run: python3 tools/ci/run_vehicle_tests.py --suite "${{ matrix.suite }}" --output "ci-results/${{ matrix.suite }}"
     - name: Require current complete interface regression coverage
       if: ${{ always() && matrix.suite == 'interfaces' }}
@@ -514,39 +537,42 @@ jobs:
         if-no-files-found: error
 
   safety_release_contracts:
-    name: RELEASE vehicle contracts (${{ matrix.shard }})
-    needs: [static_analysis, native_build]
+    name: RELEASE vehicle contracts (${{ matrix.group }})
+    needs: [static_analysis, build_host]
     # Still runs, compiling for itself, if the native build failed: a skipped required check would pass.
     # Skipped only when static analysis failed, which is a required check itself and blocks the merge.
     if: ${{ !cancelled() && needs.static_analysis.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        group: [0, 1, 2, 3]
     env:
       FUZZ_SEED: '0'
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
-    - name: Restore the native build
-      uses: ./.github/workflows/restore-native-build
+    - name: Restore the shared native build
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
     - name: Build native host dependencies
       run: scons
     - name: Run every assigned RELEASE target serially
-      timeout-minutes: 20
+      timeout-minutes: 30
       env:
         RAYLIB_BACKEND: headless
-      run: python3 tools/ci/run_vehicle_tests.py --suite safety-release --shard-index "${{ matrix.shard }}" --shard-count 2 --output "ci-results/safety-release-${{ matrix.shard }}"
+      run: python3 tools/ci/run_vehicle_tests.py --suite safety-release --shard-group "${{ matrix.group }}" --shard-groups 4 --shard-count 16 --output "ci-results/safety-release-group-${{ matrix.group }}"
     - name: Save every RELEASE outcome and native build
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: safety-release-${{ matrix.shard }}
-        path: ci-results/safety-release-${{ matrix.shard }}/
+        name: safety-release-group-${{ matrix.group }}
+        path: ci-results/safety-release-group-${{ matrix.group }}/
         if-no-files-found: error
 
   safety_release_complete:
@@ -563,7 +589,7 @@ jobs:
         pattern: safety-release-*
         path: ci-results/safety-release-shards
     - name: Require every RELEASE case exactly once and passed
-      run: python3 tools/ci/lifecycle_shards.py ci-results/safety-release-shards --suite safety-release --count 2 --output ci-results/safety-release-complete.json
+      run: python3 tools/ci/lifecycle_shards.py ci-results/safety-release-shards --suite safety-release --count 16 --output ci-results/safety-release-complete.json
     - name: Save complete RELEASE verdict
       if: always()
       uses: actions/upload-artifact@v4
@@ -641,7 +667,7 @@ jobs:
 
   process_replay:
     name: process replay
-    needs: [static_analysis, native_build]
+    needs: [static_analysis, build_host]
     # Still runs, compiling for itself, if the native build failed: a skipped required check would pass.
     # Skipped only when static analysis failed, which is a required check itself and blocks the merge.
     if: ${{ !cancelled() && needs.static_analysis.result == 'success' }}
@@ -655,8 +681,11 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - run: ./tools/op.sh setup
-    - name: Restore the native build
-      uses: ./.github/workflows/restore-native-build
+    - name: Restore the shared native build
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/scons_cache
+        key: scons-host-x64-${{ github.sha }}
     - name: Build openpilot
       run: scons
     - name: Run replay
@@ -697,7 +726,9 @@ jobs:
       continue-on-error: true
       with:
         name: diff_report_${{ github.event.number }}
-        path: openpilot/selfdrive/test/process_replay/diff_report.txt
+        path: |
+          openpilot/selfdrive/test/process_replay/diff_report.txt
+          openpilot/selfdrive/test/process_replay/diff_report.json
     - name: Checkout ci-artifacts
       if: github.repository == 'commaai/openpilot' && github.ref == 'refs/heads/master'
       uses: actions/checkout@v7
@@ -727,7 +758,7 @@ jobs:
 
   create_ui_report:
     name: Create UI Report
-    needs: [static_analysis, native_build]
+    needs: [static_analysis, build_host]
     if: ${{ !cancelled() && needs.static_analysis.result == 'success' && !(github.event_name == 'pull_request' && github.base_ref == 'Honda-PTM-Testing') }}
     runs-on: ${{
       (github.repository == 'commaai/openpilot') &&
@@ -738,8 +769,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./tools/op.sh setup
-      - name: Restore the native build
-        uses: ./.github/workflows/restore-native-build
+      - name: Restore the shared native build
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/scons_cache
+          key: scons-host-x64-${{ github.sha }}
       - name: Build openpilot
         run: scons
       - name: Create UI Report

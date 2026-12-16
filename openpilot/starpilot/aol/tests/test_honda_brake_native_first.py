@@ -21,7 +21,7 @@ class TestHondaBrakeNativeFirst(unittest.TestCase):
     cls.honda_native_origins = cls.enterClassContext(honda_native_pair())
 
   def run_crv(self, **kwargs):
-    self.run_current_caller(candidate=CAR.HONDA_CRV_5G, word=2083, alpha=True, alternate_brake=True, **kwargs)
+    self.run_current_caller(candidate=CAR.HONDA_CRV_5G, word=2083, alpha=True, alternate_brake=True, **kwargs)  # ty: ignore[invalid-argument-type]  # borrowed method
 
   def test_latched_brake_after_both_reads(self):
     self.run_crv(brake_race=True)

@@ -54,7 +54,7 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
     self.params.put('DistanceButtonControl', 6, block=True)
     snapshot = ConditionalSettingsOwner(self.params).refresh(NOW)
     mapping = read_button_map(self.params, include_ioniq_media=True, cp=cp)
-    self.assertIsNotNone(mapping)
+    assert mapping is not None
     event = receipt(settings_fingerprint(snapshot), '' if controller_source else mapping.fingerprint()).as_builder()
     event.slcState.trafficMode.controllerSource = controller_source
     if controller_source:
@@ -75,6 +75,7 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
           with mock.patch('openpilot.starpilot.ui.runtime_snapshot.paired_clocks_ns', return_value=(NOW, BOOT, 0)):
             state = adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad
             self.assertTrue(state.traffic_mode)
+            assert state.traffic_display is not None
             self.assertEqual((state.traffic_display.state, state.traffic_display.label), ('active', 'TRAFFIC'))
             self.assertFalse(adapter.build(ShellMode.ONROAD, now_ns=NOW + 100_000_001).onroad.traffic_mode)
 
@@ -121,7 +122,7 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
       with self.subTest(candidate=candidate):
         cp = params_for(candidate)
         ui = ui_fake()
-        ui.CP = cp
+        ui.CP, ui.params = cp, self.params
         ui.sm['deviceState'].startedMonoTime = DRIVE
         ui.sm['carState'].canValid, ui.sm['carState'].canTimeout = True, False
         event = messaging.new_message('slcState', valid=True, logMonoTime=NOW)
@@ -151,7 +152,7 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
     rows = owner.snapshot('lane', parked=True, system_long=True, lateral_context=True, metric=False).rows
     row = next(row for row in rows if row.key == 'LaneCentering')
     request = row_change(row, 1)
-    self.assertIsNotNone(request)
+    assert request is not None
     assert request is not None
     self.assertTrue(row.available)
     self.assertTrue(owner.apply(request))
@@ -178,7 +179,8 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
     def blendful_row():
       return next(row for row in owner.snapshot('lane', parked=True, system_long=True, lateral_context=True, metric=False).rows
                   if row.key == "Blendful")
-    with mock.patch("openpilot.starpilot.models.manager.preferences", return_value={"small": "rdf43", "big": ""}):
+    from openpilot.starpilot.models.catalog import DEFAULT_SMALL  # 7.1.0's built-in model (ch3; Testing's was rdf43)
+    with mock.patch("openpilot.starpilot.models.manager.preferences", return_value={"small": DEFAULT_SMALL, "big": ""}):
       self.assertFalse(blendful_row().available)
     with mock.patch("openpilot.starpilot.models.manager.preferences", return_value={"small": "custom-small", "big": ""}):
       self.assertTrue(blendful_row().available)
@@ -235,7 +237,7 @@ class TestGlobalFeaturePresentation(unittest.TestCase):
                 # Use this test's drive identifier in the exact original wire checks.
                 sm['deviceState'].startedMonoTime = DRIVE
                 command = WheelConsumer().accept(event, self.params, cp, sm, now_ns=when)
-                self.assertIsNotNone(command)
+                assert command is not None
                 self.assertEqual((command.key, command.action), ('DistanceButtonControl', ACTIONS[option]))
                 self.params.put('DistanceButtonControl', 0, block=True)
                 self.assertIsNone(WheelConsumer().accept(event, self.params, cp, sm, now_ns=when))

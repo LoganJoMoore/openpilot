@@ -74,7 +74,6 @@ class TestLaneFeedback(unittest.TestCase):
     from openpilot.selfdrive.ui.onroad import model_renderer as large
     from openpilot.selfdrive.ui.mici.onroad import model_renderer as compact
     from openpilot.selfdrive.ui.ui_state import UIStatus
-    from openpilot.starpilot.ui import road_colors
 
     for module in (large, compact):
       for sign in (-1, 0, 1):
@@ -90,11 +89,7 @@ class TestLaneFeedback(unittest.TestCase):
         if module is compact:
           self.enterContext(patch.object(renderer, '_visual_status', lambda: UIStatus.ENGAGED, create=True))
           self.enterContext(patch.object(renderer, '_torque_filter', SimpleNamespace(x=0.9), create=True))
-        with (
-          patch.object(module, 'lane_centering_direction', return_value=sign),
-          patch.object(module, 'draw_polygon') as draw,
-          patch.object(road_colors, 'draw_polygon', draw),  # mici lane lines draw through road_colors.draw_state_lane
-        ):
+        with patch.object(module, 'lane_centering_direction', return_value=sign), patch.object(module, 'draw_polygon') as draw:
           renderer._draw_lane_lines()
         colors = [(c.r, c.g, c.b, c.a) for call in draw.call_args_list for c in [call.args[2]]]
         self.assertEqual([i for i, color in enumerate(colors) if color[:3] == BLUE], [1 if sign < 0 else 2] if sign else [])

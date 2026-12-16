@@ -10,10 +10,13 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
-from openpilot.starpilot.ui.large_speed_geometry import LIMIT_RECTS, confirmation_footprint
+from openpilot.starpilot.ui.large_speed_geometry import (
+  CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, HORIZON_CARD_PAD_Y, HORIZON_CENTER_SPEED_X, HORIZON_SIGN_X, HORIZON_SIGN_Y,
+  HORIZON_SPEED_X, HORIZON_SPEED_Y, LEGACY_WIDTH, LIMIT_RECTS, WIDTH, confirmation_footprint,
+  cruise_scale, cruise_size, migrate_legacy_cruise, scaled_dim, sources_extent, valid_cruise_scale,
+)
 from openpilot.starpilot.ui.onroad_stopped_timer import timer_size
 from openpilot.starpilot.ui.onroad_favorites_geometry import shelf_metadata
-from openpilot.starpilot.ui.large_speed_geometry import WIDTH, CARD_HEIGHT, sources_extent
 
 PARAM_KEY = "OnroadCustomizations"
 MAX_BYTES = 16384
@@ -41,6 +44,8 @@ class WidgetPlacement(TypedDict):
   size: NotRequired[int | str]
   width: NotRequired[int]
   height: NotRequired[int]
+  transparency: NotRequired[int]
+  hide_when_no_alert: NotRequired[bool]
   opacity: NotRequired[int]
   bluetooth: NotRequired[bool]
   wifiName: NotRequired[bool]
@@ -101,8 +106,8 @@ PROFILES: dict[str, LayoutProfile] = {
             "bounds": {"x": 30, "y": 30, "width": 1800, "height": 1020},
             "reservedZones": [],
             "widgets": {
-              "current_speed": _widget("Current speed", "current_speed", 580, 300, 640, 30),
-              "cruise_limits": _widget("Cruise and speed limit", "cruise_limits", WIDTH, CARD_HEIGHT, 88, 75),
+              "current_speed": _widget("Speed and MAX", "current_speed", 580, 220, HORIZON_SPEED_X, HORIZON_SPEED_Y),
+              "cruise_limits": _widget("Speed limit", "cruise_limits", WIDTH, CARD_HEIGHT, HORIZON_SIGN_X, HORIZON_SIGN_Y),
               "steering_wheel": _widget("Steering wheel", "steering_wheel", 192, 192, 1588, 75),
               "driver_monitor": _widget("Driver monitoring", "driver_monitor", 128, 128, 270, 840),
               "following_distance": _widget("Following distance", "following_distance", 150, 200, 88, 804)}},
@@ -110,16 +115,23 @@ PROFILES: dict[str, LayoutProfile] = {
               "bounds": {"x": 0, "y": 0, "width": 476, "height": 240},
               "reservedZones": [],
               "widgets": {
-                "max_speed": _widget("Set speed", "max_speed", 146, 162, 0, 0),
+                "max_speed": _widget("Set speed", "max_speed", 146, 162, 6, 6),
                 "speed_limit": _widget("Speed limit", "speed_limit", *LIMIT_RECTS['compact'][2:], *LIMIT_RECTS['compact'][:2]),
-                "steering_wheel": _widget("Steering wheel", "steering_wheel", 50, 50, 21, 176),
-                "driver_monitor": _widget("Driver monitoring", "driver_monitor", 60, 60, 16, 10)}}}
+                "steering_wheel": _widget("Steering wheel", "steering_wheel", 50, 50, 27, 170),
+                "driver_monitor": _widget("Driver monitoring", "driver_monitor", 60, 60, 22, 16)}}}
+
+PROFILES['large']['widgets']['steering_wheel']['rotateToggle'] = True
 
 PROFILES['large']['widgets']['steering_wheel']['rotateToggle'] = True
 
 for _profile in PROFILES:
   _owner = 'cruise_limits' if _profile == 'large' else 'speed_limit'
   PROFILES[_profile]['widgets'][_owner]['confirmation'] = confirmation_footprint(_profile)
+
+_cruise = PROFILES['large']['widgets']['cruise_limits']
+_cruise['default'] = {**_cruise['default'], 'scale': CRUISE_SCALE_RANGE[2], 'opacity': CRUISE_OPACITY_RANGE[2]}
+_cruise['scale'] = dict(zip(('min', 'max', 'default'), CRUISE_SCALE_RANGE, strict=True))
+_cruise['opacity'] = dict(zip(('min', 'max', 'default'), CRUISE_OPACITY_RANGE, strict=True))
 
 SPEED_LAYOUT_V7 = {
   'large': {'cruise_limits': (320, 210, 88, 75)},
@@ -150,13 +162,19 @@ for _index, (_key, _label) in enumerate(zip(RAIL_WIDGETS, ("Model confidence", "
 # Keep layouts saved before camera widgets valid when the registry grows.
 CAMERALESS_WIDGETS = {profile: set(data["widgets"]) for profile, data in PROFILES.items()}
 CAMERA_WIDGETS = ("pip_left", "pip_right")
-for _profile, (_size, _margin) in {"large": (600, 24), "compact": (80, 16)}.items():
+
+
+def camera_widgets(profile):
+  return CAMERA_WIDGETS[:1] if str(profile) == "compact" else CAMERA_WIDGETS
+
+
+for _profile, (_width, _height, _margin) in {"large": (600, 600, 24), "compact": (476, 240, 0)}.items():
   _bounds = PROFILES[_profile]["bounds"]
-  for _side, _key in zip(("left", "right"), CAMERA_WIDGETS, strict=True):
-    _x = _bounds["x"] + (_margin if _side == "left" else _bounds["width"] - _margin - _size)
-    _y = _bounds["y"] + _bounds["height"] - _margin - _size
+  for _side, _key in zip(("left", "right"), camera_widgets(_profile), strict=False):
+    _x = _bounds["x"] + (_margin if _side == "left" else _bounds["width"] - _margin - _width)
+    _y = _bounds["y"] + _bounds["height"] - _margin - _height
     PROFILES[_profile]["widgets"][_key] = {
-      **_widget(f"PiP {_side} side camera", "pip_camera", _size, _size, _x, _y), "layer": "underlay"}
+      **_widget((f"Adj Spot Camera {_side.title()}" if _profile == "large" else "Adj Spot Camera"), "pip_camera", _width, _height, _x, _y), "layer": "underlay"}
 
 MODE_WIDGET = "driving_mode_descriptions"
 for _profile, _geometry in {"large": (580, 68, 640, 344), "compact": (168, 44, 154, 0)}.items():
@@ -196,6 +214,11 @@ PROFILES["large"]["widgets"][NAV_CARD_WIDGET] = _nav_card
 PROFILES["compact"]["widgets"][NAV_CARD_WIDGET] = {
   **_widget("Turn-by-turn", NAV_CARD_WIDGET, 368, 142, 96, 16),
   "note": "The next maneuver on the comma screen. StarPort has its own layout."}
+NAV_CHIP_WIDGET = "nav_chip"
+PROFILES["compact"]["widgets"][NAV_CHIP_WIDGET] = {
+  **_widget("Nav indicator", NAV_CHIP_WIDGET, 72, 72, 244, 18),
+  "note": "Shows that navigation is active while Turn-by-turn is set to Only when needed. Turn it off to show nothing between turns."}
+NAV_POPOUTS = ("card", "pill")
 _nav_map = _widget("Map overlay", NAV_MAP_WIDGET, 560, 420, 1230, 625)
 _nav_map["default"].update(enabled=False, width=560, height=420, opacity=MAP_OPACITY[2])
 _nav_map["box"] = {"minWidth": MAP_MIN_SIZE[0], "maxWidth": 1800, "minHeight": MAP_MIN_SIZE[1], "maxHeight": 1020}
@@ -203,6 +226,31 @@ _nav_map["opacity"] = dict(zip(("min", "max", "default"), MAP_OPACITY, strict=Tr
 _nav_map["note"] = ("Road lines and your route over the camera. Drag the corner to resize; opacity sets how much shows. "
                     + "Turning it on here turns it off in the other screen's layout.")
 PROFILES["large"]["widgets"][NAV_MAP_WIDGET] = _nav_map
+
+UNIDEN_WIDGET = "uniden_alerts"
+UNIDEN_DISPLAY_DEFAULTS = {"transparency": 8, "hide_when_no_alert": True, "scale": 100}
+UNIDEN_DISPLAY_FIELDS = set(UNIDEN_DISPLAY_DEFAULTS)
+UNIDEN_RETIRED_FIELDS = ("hide_quiet_ride", "hide_mute_memory")
+UNIDEN_SCALE_RANGE = (50, 150)  # percent
+
+
+def valid_uniden_display(placement: dict) -> bool:
+  return (type(placement.get("transparency")) is int and 0 <= placement["transparency"] <= 100 and
+          type(placement.get("hide_when_no_alert")) is bool and
+          type(placement.get("scale")) is int and UNIDEN_SCALE_RANGE[0] <= placement["scale"] <= UNIDEN_SCALE_RANGE[1])
+
+
+def uniden_display(placement: dict) -> dict:
+  return {**UNIDEN_DISPLAY_DEFAULTS, **{key: value for key, value in placement.items() if key not in UNIDEN_RETIRED_FIELDS}}
+
+
+def scaled_size(width: float, height: float, scale: int) -> tuple[int, int]:
+  """Rounds half up, like the editor's Math.round."""
+  return math.floor(width * scale / 100 + .5), math.floor(height * scale / 100 + .5)
+_uniden = _widget("Uniden alerts", UNIDEN_WIDGET, 460, 260, 700, 780)
+_uniden["default"].update(cast(WidgetPlacement, {**UNIDEN_DISPLAY_DEFAULTS, "enabled": False}))
+_uniden["note"] = "R4/R8 detector alerts. Pair and select the detector in Galaxy Bluetooth. Tap an alert to mute."
+PROFILES["large"]["widgets"][UNIDEN_WIDGET] = _uniden
 
 JETLINK_WIDGET = "jetlink_status"
 JETLINK_SIZE = (420, 100)
@@ -277,7 +325,7 @@ for _key, _widget_data in PROFILES["large"]["widgets"].items():
   _widget_data["expandable"] = True
 # Older documents retain every saved placement and gain this independent widget.
 OPTIONAL_WIDGETS = frozenset({WEATHER_WIDGET, MODE_WIDGET, CLOCK_WIDGET, STOPPED_TIMER_WIDGET, CEM_GAUGE_WIDGET,
-                              NAV_CARD_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, "rear_fog"})
+                              NAV_CARD_WIDGET, NAV_CHIP_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog"})
 
 # The torque arc grows when the developer sidebar closes; protect both road widths.
 _torque = PROFILES['large']['widgets']['torque_bar']
@@ -291,7 +339,7 @@ _torque['confirmationObstacle'] = {
 
 # These editor sprites use the runtime components and their canonical assets/fonts.
 RUNTIME_PREVIEW_WIDGETS = {
-  "large": (WEATHER_WIDGET, "current_speed", "cruise_limits", CEM_GAUGE_WIDGET, "steering_wheel", "following_distance",
+  "large": (WEATHER_WIDGET, "torque_bar", "current_speed", "cruise_limits", CEM_GAUGE_WIDGET, "steering_wheel", "following_distance",
             "driver_monitor", "rear_fog", MODE_WIDGET, CLOCK_WIDGET),
   "compact": (WEATHER_WIDGET, "max_speed", "speed_limit", "steering_wheel", "conditional_mode", "following_distance",
               "model_confidence", "driver_monitor", "rear_fog", MODE_WIDGET, CLOCK_WIDGET),
@@ -304,6 +352,7 @@ WIDGET_COLORS = {
     CLOCK_WIDGET: {"text": "#FFFFFFFF"},
     WEATHER_WIDGET: {"cardFill": "#0F0D17CC", "cardBorder": "#C7AEF744", "text": "#F5F2FCFF"},
     CEM_GAUGE_WIDGET: {},
+    UNIDEN_WIDGET: {"cardFill": "#10191FFF", "cardBorder": "#9D72FFFF", "text": None},
     "current_speed": {"text": None},
     "cruise_limits": {"cardFill": "#10191FFF", "cardBorder": "#35434DFF", "text": None},
     "steering_wheel": {"cardFill": None, "cardBorder": "#00000000"},
@@ -341,10 +390,10 @@ def _fit_legacy_signal(placement: dict, bounds: Bounds) -> None:
 DEFAULT_WIDGET_ORDER = {
   "large": (NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
             "steering_wheel", "torque_bar", "following_distance", "driver_monitor", MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-            STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, "rear_fog", "pip_left", "pip_right"),
+            STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog", "pip_left", "pip_right"),
   "compact": ("speed_limit", "max_speed", "steering_wheel", "torque_bar",
               "driver_monitor", *RAIL_WIDGETS, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, "rear_fog", "pip_left", "pip_right"),
+              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, "rear_fog", "pip_left"),
 }
 
 
@@ -365,7 +414,7 @@ def widget_bounds(profile, widget):
 
 def customization_metadata():
   profiles = copy.deepcopy(PROFILES)
-  profiles["large"]["widgets"]["driver_monitor"]["defaultAnchor"] = "driver_side"
+  profiles["large"]["widgets"]["driver_monitor"]["note"] = "The default position stays on the left for either driving side."
   profiles["large"]["widgets"]["following_distance"]["defaultAnchor"] = "driver_side"
   # The editor grows the cruise box by these while speed-limit sources are shown.
   profiles["large"]["widgets"]["cruise_limits"]["sourcesExtent"] = {
@@ -399,7 +448,7 @@ def customization_metadata():
 
 
 def default_document():
-  return {"version": 16, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
+  return {"version": 20, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
           "widgetColors": {profile: {} for profile in PROFILES}, "layouts": {
     profile: {key: {**widget["default"], **({"size": WIDGET_SIZES[key][profile][1]} if key in WIDGET_SIZES else {})}
               for key, widget in data["widgets"].items()}
@@ -430,14 +479,28 @@ def migrate_speed_layout(layout, profile, bounds, *, previous=None, widgets=None
       saved[axis] = max(area[axis], min(saved[axis], area[axis] + area[extent] - widget[extent]))
 
 
-def migrate_large_sign_layout(layout, bounds, *, widgets=None, extra_height=0):
-  widgets = PROFILES['large']['widgets'] if widgets is None else widgets
+def migrate_large_sign_layout(layout, bounds, *, extra_height=0):
   card = layout['cruise_limits']
-  card['y'] = min(card['y'], bounds['y'] + bounds['height'] - widgets['cruise_limits']['height'] - extra_height)
+  total_h = scaled_dim(CARD_HEIGHT + extra_height, cruise_scale(card))
+  card['y'] = min(card['y'], bounds['y'] + bounds['height'] - total_h)
 
 
 def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=0):
-  owner = 'cruise_limits' if profile == 'large' else 'speed_limit'
+  if str(profile) == 'large':
+    at = layout['cruise_limits']
+    if not at['enabled']:
+      return True
+    bounds = widgets['cruise_limits'].get('bounds', bounds)
+    scale = cruise_scale(at)
+    left, top = at['x'], at['y']
+    right, bottom = left + scaled_dim(WIDTH, scale), top + scaled_dim(CARD_HEIGHT + extra_height, scale)
+    if left < bounds['x'] or top < bounds['y'] or right > bounds['x'] + bounds['width'] or bottom > bounds['y'] + bounds['height']:
+      return False
+    other, area = layout['torque_bar'], widgets['torque_bar']
+    area = area.get('confirmationObstacle', {'x': 0, 'y': 0, 'width': area['width'], 'height': area['height']})
+    ox, oy = other['x'] + area['x'], other['y'] + area['y']
+    return not (other['enabled'] and left < ox + area['width'] and ox < right and top < oy + area['height'] and oy < bottom)
+  owner = 'speed_limit'
   bounds = widgets[owner].get('bounds', bounds)
   at = layout[owner]
   if not at['enabled']:
@@ -445,12 +508,9 @@ def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=
   area = confirmation_footprint(profile)
   left, top = at['x'] + area['x'], at['y'] + area['y']
   right, bottom = left + area['width'], top + area['height']
-  if extra_height:
-    left, right = min(left, at['x']), max(right, at['x'] + widgets[owner]['width'])
-    bottom = max(bottom, at['y'] + widgets[owner]['height'] + extra_height)
   if left < bounds['x'] or top < bounds['y'] or right > bounds['x'] + bounds['width'] or bottom > bounds['y'] + bounds['height']:
     return False
-  for key in (('torque_bar',) if profile == 'large' else ('max_speed', 'torque_bar')):
+  for key in ('max_speed', 'torque_bar'):
     other, area = layout[key], widgets[key]
     area = area.get('confirmationObstacle', {'x': 0, 'y': 0, 'width': area['width'], 'height': area['height']})
     ox, oy = other['x'] + area['x'], other['y'] + area['y']
@@ -460,7 +520,21 @@ def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=
 
 
 def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_height=0):
-  owner = 'cruise_limits' if profile == 'large' else 'speed_limit'
+  if str(profile) == 'large':
+    bounds = widgets['cruise_limits'].get('bounds', bounds)
+    at = layout['cruise_limits']
+    cw = cruise_size(at)[0]
+    total_h = scaled_dim(CARD_HEIGHT + extra_height, cruise_scale(at))
+    at['x'] = max(math.ceil(bounds['x']), min(at['x'], math.floor(bounds['x'] + bounds['width'] - cw)))
+    at['y'] = max(math.ceil(bounds['y']), min(at['y'], math.floor(bounds['y'] + bounds['height'] - total_h)))
+    if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
+      at.update(x=widgets['cruise_limits']['default']['x'], y=widgets['cruise_limits']['default']['y'])
+      if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
+        at.update(scale=widgets['cruise_limits']['default']['scale'])
+      if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
+        layout['torque_bar'].update(x=widgets['torque_bar']['default']['x'], y=widgets['torque_bar']['default']['y'])
+    return
+  owner = 'speed_limit'
   bounds = widgets[owner].get('bounds', bounds)
   area, at = confirmation_footprint(profile), layout[owner]
   for axis, extent in (('x', 'width'), ('y', 'height')):
@@ -476,12 +550,12 @@ def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_heigh
     # Preserve independently placed guidance; only the speed cluster needs room for the chooser.
     at.update(x=widgets[owner]['default']['x'], y=widgets[owner]['default']['y'])
     if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
-      for key in (('torque_bar',) if profile == 'large' else ('max_speed', 'torque_bar')):
+      for key in ('max_speed', 'torque_bar'):
         layout[key].update(x=widgets[key]['default']['x'], y=widgets[key]['default']['y'])
 
 
 def validate_document(value):
-  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 17):
+  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 21):
     raise ValueError("Invalid customization version")
   if value["version"] < 16:
     # Version 16 folded the separate speed limit actions widget into the speed limit sign.
@@ -493,6 +567,23 @@ def validate_document(value):
     if type(value.get("widgetOrder")) is dict:
       value["widgetOrder"] = {profile: [key for key in order if key != "speed_limit_actions"] if type(order) is list else order
                               for profile, order in value["widgetOrder"].items()}
+  # C4 has one shared camera panel; accept the old pair without changing C3.
+  compact = value.get("layouts", {}).get("compact") if type(value.get("layouts")) is dict else None
+  if type(compact) is dict and "pip_right" in compact:
+    value = copy.deepcopy(value)
+    compact = value["layouts"]["compact"]
+    right = compact.pop("pip_right")
+    left = compact.get("pip_left")
+    if any(type(item) is not dict or set(item) != {"x", "y", "enabled"} or type(item["enabled"]) is not bool or
+           any(type(item[axis]) not in (int, float) or not math.isfinite(item[axis]) for axis in ("x", "y")) for item in (left, right)):
+      raise ValueError("Invalid legacy camera placement")
+    left["enabled"] = left["enabled"] or right["enabled"]
+    colors = value.get("widgetColors", {}).get("compact") if type(value.get("widgetColors")) is dict else None
+    if type(colors) is dict and colors.get("pip_right") == {}:
+      colors.pop("pip_right")
+    order = value.get("widgetOrder", {}).get("compact") if type(value.get("widgetOrder")) is dict else None
+    if type(order) is list:
+      value["widgetOrder"]["compact"] = [key for key in order if key != "pip_right"]
   fields = {"version", "palette", "layouts"} | ({"widgetColors"} if value["version"] >= 2 else set())
   if value["version"] >= 3:
     fields.add("roadColors")
@@ -510,14 +601,39 @@ def validate_document(value):
       raise ValueError('Invalid speed card alignment')
   if value['version'] >= 4 and 'widgetOrder' in value:
     fields.add('widgetOrder')
+  if 'centerSpeedDisplay' in value:
+    fields.add('centerSpeedDisplay')
+    if type(value['centerSpeedDisplay']) is not bool:
+      raise ValueError('Invalid center speed display preference')
+  if 'hideCurrentSpeed' in value:
+    fields.add('hideCurrentSpeed')
+    if type(value['hideCurrentSpeed']) is not bool:
+      raise ValueError('Invalid hide current speed preference')
   if 'clock24Hour' in value:
     fields.add('clock24Hour')
     if type(value['clock24Hour']) is not bool:
       raise ValueError('Invalid clock format preference')
+  if 'borderWidth' in value:
+    fields.add('borderWidth')
+    width = value['borderWidth']
+    if type(width) is not int or not 50 <= width <= 100 or width % 5:
+      raise ValueError('Invalid border width')
   if 'reduceMotion' in value:
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
+  if 'navAutoHide' in value:
+    fields.add('navAutoHide')
+    if type(value['navAutoHide']) is not bool:
+      raise ValueError('Invalid turn-by-turn auto-hide preference')
+  if 'navPopout' in value:
+    fields.add('navPopout')
+    if value['navPopout'] not in NAV_POPOUTS:
+      raise ValueError('Invalid turn-by-turn pop-out preference')
+  if 'blindSpotLaneShading' in value:
+    fields.add('blindSpotLaneShading')
+    if type(value['blindSpotLaneShading']) is not bool:
+      raise ValueError('Invalid blind-spot lane shading preference')
   if 'showMaxSpeed' in value:
     fields.add('showMaxSpeed')
     if type(value['showMaxSpeed']) is not bool:
@@ -563,13 +679,14 @@ def validate_document(value):
                                  type(legacy["enabled"]) is not bool or
                                  any(type(legacy[axis]) not in (int, float) or not math.isfinite(legacy[axis]) for axis in ("x", "y"))):
         raise ValueError("Invalid legacy camera placement")
-      for side, key in enumerate(CAMERA_WIDGETS):
+      for side, key in enumerate(camera_widgets(profile)):
         widget = PROFILES[profile]["widgets"][key]
         position = dict(widget["default"])
         if legacy is not None:
           bounds = widget_bounds(profile, key)
+          shift = side * widget["width"] if profile == "large" else 0
           position.update(enabled=legacy["enabled"],
-                          x=max(bounds["x"], min(legacy["x"], bounds["x"] + bounds["width"] - 2 * widget["width"])) + side * widget["width"],
+                          x=max(bounds["x"], min(legacy["x"], bounds["x"] + bounds["width"] - 2 * widget["width"])) + shift,
                           y=max(bounds["y"], min(legacy["y"], bounds["y"] + bounds["height"] - widget["height"])))
         layouts[profile][key] = position
   layouts = copy.deepcopy(layouts)
@@ -616,7 +733,7 @@ def validate_document(value):
     if type(colors) is not dict or set(colors) != set(PROFILES):
       raise ValueError("Invalid road color profiles")
     for profile, overrides in colors.items():
-      if type(overrides) is not dict or not overrides.keys() <= ROAD_COLORS.keys() | {"pathMode"}:
+      if type(overrides) is not dict or not overrides.keys() <= ROAD_COLORS.keys() | {"pathMode", "leadMarker"}:
         raise ValueError("Invalid road color fields")
       for key, color in overrides.items():
         if key == "pathMode":
@@ -639,11 +756,27 @@ def validate_document(value):
         placement.setdefault('bluetooth', True)
         placement.setdefault('wifiName', False)
         layout[key] = placement
+      if key == UNIDEN_WIDGET and type(placement) is dict:
+        placement = layout[key] = uniden_display(placement)
       bounds = widget_bounds(profile, key)
+      if profile == 'large' and key == 'current_speed' and value['version'] >= 20 and not value.get('centerSpeedDisplay'):
+        bounds = cast(Bounds, {**bounds, 'x': data['bounds']['x']})
       if value['version'] < 8 and key in SPEED_LAYOUT_V7[profile]:
         bounds = data['bounds']
       if legacy_signal:
         _fit_legacy_signal(placement, bounds)
+      if value["version"] < 17 and profile == "compact" and key in CAMERA_WIDGETS and type(placement) is dict:
+        # Move the legacy 80px widget into the shared C4 panel.
+        if any(type(placement.get(axis)) not in (int, float) or not math.isfinite(placement[axis]) for axis in ("x", "y")):
+          raise ValueError("Invalid widget position")
+        if key in value["layouts"][profile] and not (0 <= placement["x"] <= bounds["width"] - 80 and
+                                                    0 <= placement["y"] <= bounds["height"] - 80):
+          raise ValueError("Invalid legacy camera position")
+        placement = layout[key] = {**placement, "x": 0, "y": 0}
+      if profile == 'large' and key == 'cruise_limits' and type(placement) is dict:
+        if placement.get('size') in ('horizontal', 'vertical') or any(field not in placement for field in ('scale', 'opacity')):
+          placement = layout[key] = dict(placement)
+          migrate_legacy_cruise(placement)
       if (key == JETLINK_WIDGET and type(placement) is dict and type(placement.get('y')) in (int, float) and
           math.isfinite(placement['y']) and
           bounds['y'] + bounds['height'] - JETLINK_SIZE[1] < placement['y'] <= bounds['y'] + bounds['height'] - 84):
@@ -659,8 +792,14 @@ def validate_document(value):
         expected.add("opacity")
       if widget.get("sizes"):
         expected.add("size")
+      if widget.get("scale"):
+        expected.add("scale")
       if key == SIGNAL_WIDGET:
-        expected |= {"scale", "bluetooth", "wifiName"}
+        expected |= {"bluetooth", "wifiName"}
+      if key == UNIDEN_WIDGET:
+        expected |= UNIDEN_DISPLAY_FIELDS
+        if type(placement) is not dict or not valid_uniden_display(placement):
+          raise ValueError("Invalid Uniden display settings")
       if type(placement) is not dict or set(placement) != expected or type(placement["enabled"]) is not bool:
         raise ValueError("Invalid widget placement")
       if has_rotation and type(placement['rotate']) is not bool:
@@ -675,6 +814,8 @@ def validate_document(value):
         raise ValueError("Invalid widget style")
       if key == SIGNAL_WIDGET and not valid_signal_scale(placement):
         raise ValueError("Invalid widget scale")
+      if key == "cruise_limits" and not valid_cruise_scale(placement):
+        raise ValueError("Invalid widget scale")
       if key == SIGNAL_WIDGET and type(placement["bluetooth"]) is not bool:
         raise ValueError("Invalid widget bluetooth setting")
       if key == SIGNAL_WIDGET and type(placement["wifiName"]) is not bool:
@@ -682,9 +823,9 @@ def validate_document(value):
       size = WHEEL_SIZES[profile][1]
       if scalable:
         minimum, _, maximum = WIDGET_SIZES[key][profile]
-        if type(placement["size"]) is not int or not minimum <= cast(int, placement["size"]) <= maximum:
+        if type(placement["size"]) is not int or not minimum <= placement["size"] <= maximum:
           raise ValueError("Invalid widget size")
-        size = cast(int, placement["size"])
+        size = placement["size"]
       # Only a gauge the saved layout actually placed moves; one filled in from defaults is already in the new box.
       saved_layout = value.get("layouts", {}).get(profile) if type(value.get("layouts")) is dict else None
       old_gauge = key == CEM_GAUGE_WIDGET and value["version"] < 7 and type(saved_layout) is dict and key in saved_layout
@@ -697,15 +838,16 @@ def validate_document(value):
         if value['version'] == 8 and profile == 'compact':
           dimensions = COMPACT_SPEED_LAYOUT_V8.get(key)
         if dimensions is None and value['version'] < 10 and profile == 'large' and key == 'cruise_limits':
-          dimensions = (WIDTH, 132)
+          dimensions = (LEGACY_WIDTH, 132)
         if dimensions is None and value['version'] < 13:
           if profile == 'large' and key == 'cruise_limits':
-            dimensions = (WIDTH, 168)
+            dimensions = (LEGACY_WIDTH, 168)
           elif profile == 'compact' and key == 'speed_limit':
             dimensions = (118, 132)
         dimension = (dimensions[0 if axis == 'x' else 1] if dimensions else
                      size if key in WIDGET_SIZES else placement[extent] if widget.get("box") else
                      signal_size(placement)[0 if axis == 'x' else 1] if key == SIGNAL_WIDGET else
+                     cruise_size(placement)[0 if axis == 'x' else 1] if key == "cruise_limits" else
                      widget["sizes"][str(placement["size"])][0 if axis == 'x' else 1] if widget.get("sizes") else widget[extent])
         if old_gauge:
           dimension = CEM_GAUGE_FRAME[0 if axis == 'x' else 1]
@@ -736,9 +878,21 @@ def validate_document(value):
     result['speedSourcesCard'] = value['speedSourcesCard']
   if 'speedAlign' in value:
     result['speedAlign'] = value['speedAlign']
+  if value.get('centerSpeedDisplay') is True:
+    result['centerSpeedDisplay'] = True
+  if value.get('hideCurrentSpeed') is True:
+    result['hideCurrentSpeed'] = True
   result['reduceMotion'] = value.get('reduceMotion', False)
+  if 'borderWidth' in value:
+    result['borderWidth'] = value['borderWidth']
   if 'clock24Hour' in value:
     result['clock24Hour'] = value['clock24Hour']
+  if value.get('blindSpotLaneShading') is True:
+    result['blindSpotLaneShading'] = True
+  if value.get('navAutoHide') is True:
+    result['navAutoHide'] = True
+  if value.get('navPopout') == 'pill':
+    result['navPopout'] = 'pill'
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'radarPoints' in value:
@@ -760,7 +914,22 @@ def validate_document(value):
     for profile, data in PROFILES.items():
       migrate_confirmation_layout(result['layouts'][profile], profile, data['widgets'], data['bounds'],
                                   extra_height=sources_extent(result) if profile == 'large' else 0)
+    # The older geometry is normalized. Apply the compact border inset on revalidation.
+    result["version"] = 17
     return validate_document(result)
+  if value['version'] < 20:
+    large = result['layouts']['large']
+    speed = large['current_speed']
+    if result.get('centerSpeedDisplay'):
+      speed.update(x=HORIZON_CENTER_SPEED_X, y=HORIZON_SPEED_Y)
+    elif (speed['x'], speed['y']) == (640, 30):
+      speed.update(x=HORIZON_SPEED_X, y=HORIZON_SPEED_Y)
+    speed['x'] = max(30, speed['x'])
+    sign = large['cruise_limits']
+    if (sign['x'], sign['y']) in ((88, 75), (HORIZON_SIGN_X, HORIZON_SIGN_Y)):
+      scale = cruise_scale(sign)
+      sign.update(x=min(HORIZON_SIGN_X, 2130 - cruise_size(sign)[0]), y=max(30, HORIZON_SIGN_Y + HORIZON_CARD_PAD_Y * (1 - scale)))
+
   for profile, data in PROFILES.items():
     if value['version'] < 13:
       if profile == 'compact':
@@ -773,6 +942,20 @@ def validate_document(value):
     elif not confirmation_layout_valid(result['layouts'][profile], profile, data['widgets'], data['bounds'],
                                        extra_height=sources_extent(result) if profile == 'large' else 0):
       raise ValueError('Speed-limit confirmation overlaps set speed, torque, or screen bounds')
+  if value['version'] < 18:
+    compact = result['layouts']['compact']
+    widgets = PROFILES['compact']['widgets']
+    updated = dict(compact)
+    for key, old in (('max_speed', (0, 0)), ('speed_limit', (320, 16)), ('steering_wheel', (21, 176)),
+                     ('driver_monitor', (16, 10)), ('torque_bar', (widgets['torque_bar']['default']['x'], widgets['torque_bar']['default']['y'] + 6))):
+      saved, default = compact[key], widgets[key]['default']
+      if (saved['x'], saved['y']) == old:
+        updated[key] = {**saved, 'x': default['x'], 'y': default['y']}
+    if confirmation_layout_valid(updated, 'compact', widgets, PROFILES['compact']['bounds']):
+      result['layouts']['compact'] = updated
+  if value['version'] < 19:
+    for layout in result['layouts'].values():
+      layout['following_distance']['enabled'] = True
   if len(json.dumps(result, separators=(",", ":")).encode()) > MAX_BYTES:
     raise ValueError("Customization too large")
   return result
@@ -810,6 +993,12 @@ def placement(document, profile, widget):
   return document['layouts'][str(profile)][widget]
 
 
+def widget_anchor_shift(document, key):
+  if key == "current_speed" and not document.get("centerSpeedDisplay"):
+    return 0
+  return ANCHOR_SHIFT.get(key, 0)
+
+
 def fit_to_road(document, viewport_width):
   """The document with expandable Big-screen widgets kept inside the road that is showing."""
   layout = document["layouts"].get("large")
@@ -820,10 +1009,11 @@ def fit_to_road(document, viewport_width):
     placed = layout.get(key)
     if placed is None or not widget.get("expandable"):
       continue
-    shift = widget.get("anchorShift", 0) * extra
+    shift = widget_anchor_shift(document, key) * extra
     width = widget_size(document, "large", key)[0]
-    if (area := widget.get('confirmation')) and placed['enabled']:
-      width = max(width, area['x'] + area['width'])
+    area = confirmation_footprint("large", placed) if key == "cruise_limits" else widget.get("confirmation")
+    if area and placed["enabled"]:
+      width = max(width, area["x"] + area["width"])
     x = max(30 - shift, min(placed["x"], viewport_width - 30 - width - shift))
     if x != placed["x"]:
       moved[key] = {**placed, "x": x}
@@ -836,7 +1026,9 @@ def widget_size(document, profile, widget):
   default = PROFILES[str(profile)]["widgets"][widget]
   position = placement(document, profile, widget)
   if widget == "cruise_limits":
-    return default["width"], default["height"] + sources_extent(document)
+    return cruise_size(position, document)
+  if widget == UNIDEN_WIDGET and type(position.get("scale")) is int:
+    return scaled_size(default["width"], default["height"], position["scale"])
   if default.get("box"):
     return position["width"], position["height"]
   if widget == SIGNAL_WIDGET:

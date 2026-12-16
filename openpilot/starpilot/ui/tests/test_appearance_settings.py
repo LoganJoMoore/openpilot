@@ -14,10 +14,12 @@ from openpilot.common.params import Params
 from openpilot.starpilot import saved_document
 from openpilot.starpilot.ui import appearance_compact, onroad
 from openpilot.starpilot.ui.appearance_owner import AppearanceOwner
-from openpilot.starpilot.ui.appearance_preferences import RETIRED_DISPLAY_KEYS, OnroadAppearance, onroad_appearance, read_visibility
+from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, RETIRED_DISPLAY_KEYS, OnroadAppearance, onroad_appearance,
+                                                          read_visibility)
 from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
-from openpilot.starpilot.ui.feature_settings_state import FeatureInput, FeatureSettingsRequest, FeatureSettingsState, row_change
+from openpilot.starpilot.ui.feature_settings_state import (FEATURE_ROW_HEIGHT, FeatureInput, FeatureSettingsRequest, FeatureSettingsState,
+                                                           row_change)
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
@@ -52,11 +54,12 @@ class AppearanceSettingsTests(unittest.TestCase):
   def test_absent_defaults_are_read_only_and_match_both_views(self):
     self.assertEqual(onroad_appearance(self.params), OnroadAppearance())
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.LARGE).rows),
-                     ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "BlindSpotMetrics", "SignalMetrics", "ReduceMotion",
-                      "RadarPoints"))
+                     ("CameraView", "DriverCamera", "DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "HideLeadMarker",
+                      "LeadInfo", "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "ReduceMotion", "RadarPoints"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
-                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "RadarPoints"))
+                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact",
+                      "TurnByTurnAutoHide", "TurnByTurnPopout", "RadarPoints"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
       self.assertFalse(set(RETIRED_DISPLAY_KEYS) & {row.key for row in self.owner.snapshot(profile).rows})
@@ -220,6 +223,45 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(repair))
     self.assertEqual(source.read_bytes(), b"1")
 
+  def test_camera_view_is_offered_and_saved_from_both_menus(self):
+    path = Path(self.params.get_param_path("CameraView"))
+    for profile in Profile:
+      with self.subTest(profile=profile):
+        path.unlink(missing_ok=True)
+        row = self.row("CameraView", profile)
+        self.assertEqual((row.label, row.value, row.choices, row.default_value, row.available),
+                         ("Camera View", "Standard", CAMERA_LABELS, "Standard", True))
+        for expected, raw in (("Wide", b"3"), ("None", b"4"), ("Auto", b"0")):
+          request = row_change(self.row("CameraView", profile))
+          assert request is not None
+          self.assertTrue(self.owner.apply(request))
+          self.assertEqual(path.read_bytes(), raw)
+          self.assertEqual(self.row("CameraView", profile).value, expected)
+        self.parked = False
+        self.assertFalse(self.row("CameraView", profile).available)
+        self.assertIsNone(row_change(self.row("CameraView", profile)))
+        self.parked = True
+
+  def test_driver_camera_is_offered_and_saved_from_both_menus(self):
+    path = Path(self.params.get_param_path("DriverCamera"))
+    for profile in Profile:
+      with self.subTest(profile=profile):
+        path.unlink(missing_ok=True)
+        row = self.row("DriverCamera", profile)
+        self.assertEqual((row.label, row.value, row.choices, row.default_value, row.available),
+                         ("Driver Camera on Reverse", "Off", ("Off", "On"), "Off", True))
+        for expected, raw in (("On", b"1"), ("Off", b"0")):
+          request = row_change(self.row("DriverCamera", profile))
+          assert request is not None
+          self.assertTrue(self.owner.apply(request))
+          self.assertEqual(path.read_bytes(), raw)
+          self.assertEqual(self.row("DriverCamera", profile).value, expected)
+          self.assertEqual(onroad_appearance(self.params).driver_camera_on_reverse, expected == "On")
+        self.parked = False
+        self.assertFalse(self.row("DriverCamera", profile).available)
+        self.assertIsNone(row_change(self.row("DriverCamera", profile)))
+        self.parked = True
+
   def test_staged_camera_and_visibility_edits_preserve_competing_values(self):
     actual_fsync = os.fsync
     for key, concurrent in (("CameraView", b"3"), ("HideLeadMarker", b"1")):
@@ -272,7 +314,8 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertFalse(self.owner.apply(request))
 
   def test_lead_indicator_inverts_exact_saved_choice_and_repairs_invalid_bytes(self):
-    self.assertNotIn("HideLeadMarker", (row.key for row in self.owner.snapshot(Profile.LARGE).rows))
+    large_keys = [row.key for row in self.owner.snapshot(Profile.LARGE).rows]
+    self.assertLess(large_keys.index("HideLeadMarker"), large_keys.index("LeadInfo"))
     source = Path(self.params.get_param_path("HideLeadMarker"))
     self.assertIsNone(read_visibility(self.params, "HideLeadMarker").raw)
     self.assertFalse(onroad_appearance(self.params).show_lead_indicator)
@@ -309,7 +352,7 @@ class AppearanceSettingsTests(unittest.TestCase):
     def initialize_defaults():
       with patch.object(manager, "Params", return_value=self.params), \
            patch.object(manager, "prepare_manager_start"), patch.object(manager, "starpilot_storage_root", return_value=self.storage), \
-           patch.object(manager, "save_bootlog"), \
+           patch.object(manager, "save_bootlog"), patch.object(manager, "clear_bookmark_checkpoint"), \
            patch.object(manager, "get_build_metadata", return_value=NS(release_channel=False)), \
            patch.object(manager.Paths, "shm_path", side_effect=AfterDefaults):
         with self.assertRaises(AfterDefaults):
@@ -356,7 +399,7 @@ class AppearanceSettingsTests(unittest.TestCase):
     with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
          patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
          patch.object(onroad.rl, "draw_rectangle"), patch.object(onroad.rl, "draw_texture_ex"), \
-         patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex"), patch.object(onroad, "render_compact_half_borders"), \
+         patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.StatusEdge, "draw"), \
          patch.object(view, "_slc_actions"):
       view.render(base)
       view.stock_confidence_layer.assert_called_once()
@@ -542,6 +585,14 @@ class AppearanceSettingsTests(unittest.TestCase):
     changed.clear()
     large.press(1980, 300, state)
     large.release(1980, 300, state)
+    self.assertEqual(changed[0].row.key, "CameraView")
+    changed.clear()
+    large.press(1980, 300 + FEATURE_ROW_HEIGHT, state)
+    large.release(1980, 300 + FEATURE_ROW_HEIGHT, state)
+    self.assertEqual(changed[0].row.key, "DriverCamera")
+    changed.clear()
+    large.press(1980, 300 + 2 * FEATURE_ROW_HEIGHT, state)
+    large.release(1980, 300 + 2 * FEATURE_ROW_HEIGHT, state)
     self.assertEqual(changed[0].row.key, "DeveloperSidebar")
 
     class Button:
@@ -575,6 +626,9 @@ class AppearanceSettingsTests(unittest.TestCase):
          patch.object(appearance_compact, "NavScroller", Scroller), patch.object(appearance_compact.gui_app, "push_widget", shown.append):
       appearance_compact.AppearanceCompact(Session()).entry_button().click()
       page = shown[0]
+      self.assertEqual(next(item for item in page.items if item.label == "turn-by-turn").value, "on")
+      next(item for item in page.items if item.label == "turn-by-turn").click()
+      self.assertEqual(next(item for item in page.items if item.label == "turn-by-turn").value, "off")
       self.assertEqual(page.items[0].label, "visuals")
       next(item for item in page.items if item.label == "hide personality alerts").click()
       self.assertTrue(read_visibility(self.params, "HidePersonalityAlerts").value)
@@ -621,16 +675,16 @@ class AppearanceSettingsTests(unittest.TestCase):
     fonts.measure.return_value = NS(width=10, height=20)
     fonts.vertical_ink.side_effect = lambda text, role, size: (0., size * .7)
     fonts.horizontal_ink.return_value = (0., 10.)
-    with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, patch.object(rl, "draw_line_ex"):
+    with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, \
+         patch.object(rl, "draw_line_ex"), patch.object(rl, "draw_rectangle"), \
+         patch("openpilot.starpilot.ui.horizon.label") as hlabel:
       UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
       card.assert_not_called()
-      from openpilot.starpilot.ui.tests.test_unified_speed_native import foreground_calls
-      x, y = foreground_calls(fonts.draw)[0].args[3:5]
-      self.assertAlmostEqual(x, 175)
-      self.assertAlmostEqual(y, 125.55, places=2)  # SET centers on the sign beside it
+      self.assertEqual([c.args[0] for c in hlabel.call_args_list[:2]], ['MAX', '37'])
     for profile in (Profile.LARGE, Profile.COMPACT):
       view = onroad.OnroadView.__new__(onroad.OnroadView)
       view._fade = Mock()
+      view.status_edge = Mock()
       view.personality = Mock()
       view.navigation = Mock()
       view.background_layer = None
@@ -687,3 +741,92 @@ class AppearanceSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def test_native_turn_card_switch_uses_layout_and_keeps_other_screen_independent(tmp_path):
+  import copy
+  from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
+  params = Params(str(tmp_path))
+  parked = [True]
+  owner = AppearanceOwner(params, lambda: parked[0])
+  for profile in Profile:
+    before = default_document() if params.get(PARAM_KEY) is None else params.get(PARAM_KEY)
+    row = next(row for row in owner.snapshot(profile).rows if row.key == f'TurnByTurn:{profile}')
+    request = row_change(row)
+    assert request is not None
+    parked[0] = False
+    assert not owner.apply(request)
+    parked[0] = True
+    assert owner.apply(request)
+    assert not owner.apply(request), 'stale native edits must not overwrite Galaxy edits'
+    expected = copy.deepcopy(before)
+    expected['layouts'][str(profile)]['nav_card']['enabled'] = False
+    assert params.get(PARAM_KEY) == expected
+    assert next(row for row in owner.snapshot(profile).rows if row.key == request.key).value == 'Off'
+
+
+def test_native_navigation_hidden_does_not_hide_starport():
+  from openpilot.starpilot.system.starport.projection_layout import default_layout_for_viewport, projection_customization
+  native = default_document()
+  for profile in Profile:
+    native['layouts'][str(profile)]['nav_card']['enabled'] = False
+  projection = default_layout_for_viewport((1920, 1080))
+  combined = projection_customization(projection, native)
+  assert combined['layouts']['large']['nav_card']['enabled'] is True
+  assert all(native['layouts'][str(profile)]['nav_card']['enabled'] is False for profile in Profile)
+
+
+def test_galaxy_uses_widget_editor_instead_of_duplicate_native_switch(tmp_path):
+  owner = AppearanceOwner(Params(str(tmp_path)), lambda: True)
+  assert not any(row.key.startswith('TurnByTurn') for row in owner.snapshot(Profile.COMPACT, include_large=True).rows)
+
+
+def _change(row):
+  request = row_change(row)
+  assert request is not None
+  return request
+
+
+def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path):
+  from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
+  params = Params(str(tmp_path))
+  parked = [True]
+  owner = AppearanceOwner(params, lambda: parked[0])
+  assert not any(row.key == 'TurnByTurnAutoHide' for row in owner.snapshot(Profile.LARGE).rows)
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert (row.value, row.default_value, row.available) == ('Off', 'Off', True)
+  request = _change(row)
+  parked[0] = False
+  assert not owner.apply(request)
+  parked[0] = True
+  assert owner.apply(request)
+  assert not owner.apply(request), 'stale native edits must not overwrite Galaxy edits'
+  assert params.get(PARAM_KEY)['navAutoHide'] is True
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert row.value == 'On'
+  assert owner.apply(_change(row))
+  assert 'navAutoHide' not in params.get(PARAM_KEY)
+  card = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurn:compact')
+  assert owner.apply(_change(card))
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert not row.available and row.reason == 'Turn on Turn-by-turn first'
+  assert not owner.apply(replace(_change(replace(row, available=True)), expected=row.source))
+
+
+def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
+  from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
+  params = Params(str(tmp_path))
+  owner = AppearanceOwner(params, lambda: True)
+
+  def popout():
+    return next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnPopout')
+  assert (popout().value, popout().available, popout().choices) == ('Full card', False, ('Full card', 'Compact'))
+  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert owner.apply(_change(auto))
+  row = popout()
+  assert row.available
+  assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Compact'))
+  assert params.get(PARAM_KEY)['navPopout'] == 'pill' and popout().value == 'Compact'
+  row = popout()
+  assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Full card'))
+  assert 'navPopout' not in params.get(PARAM_KEY)

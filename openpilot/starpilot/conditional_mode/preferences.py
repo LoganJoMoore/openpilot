@@ -58,7 +58,7 @@ class CCMOptions:
 @dataclass(frozen=True)
 class SavedPreferences:
   version: int = SCHEMA_VERSION
-  mode: ModeChoice = ModeChoice.CEM
+  mode: ModeChoice = ModeChoice.STOCK
   cem: CEMOptions = field(default_factory=CEMOptions)
   ccm: CCMOptions = field(default_factory=CCMOptions)
 
@@ -178,7 +178,8 @@ def encode_preferences(preferences: SavedPreferences) -> bytes:
 def saved_selection_for_drive(preferences: SavedPreferences, drive_id: object) -> ModeSelection | None:
   """Bind validated preferences to a drive; live authority is checked by Host."""
   _validate(preferences)
-  return selection_for_drive(preferences.mode, preferences.mode_settings(), drive_id)
+  choice = ModeChoice.CEM if preferences.mode is ModeChoice.CCM else preferences.mode
+  return selection_for_drive(choice, preferences.mode_settings(), drive_id)
 
 
 @dataclass(frozen=True)

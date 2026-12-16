@@ -32,29 +32,40 @@ class TestHomeStatsSource(unittest.TestCase):
       with patch('openpilot.starpilot.galaxy.drive_stats.DriveHistory.snapshot', side_effect=AssertionError('No log scans')):
         imperial = read_home_stats(False, store=path, clock=lambda: NOW)
         metric = read_home_stats(True, store=path, clock=lambda: NOW)
+      assert imperial is not None
       self.assertEqual((imperial.all_time.drives, imperial.all_time.distance, imperial.all_time.hours), (3, 3., 3.))
+      assert imperial is not None
       self.assertEqual((imperial.past_week.drives, imperial.this_week.drives), (2, 1))
+      assert metric is not None
       self.assertAlmostEqual(metric.all_time.distance, 4.828032)
+      assert metric is not None
       self.assertEqual(metric.all_time.unit, 'kilometers')
+      assert imperial is not None
       self.assertEqual(imperial.all_time.unit, 'miles')
+      assert imperial is not None
       self.assertEqual(len(imperial.daily_distance), 7)
+      assert imperial is not None
       self.assertTrue(imperial.daily_distance[0].is_today)
+      assert imperial is not None
       self.assertEqual(imperial.daily_distance[0].distance, 1.)
+      assert imperial is not None
       self.assertTrue(imperial.daily_distance[1].is_future)
+      assert imperial is not None
       self.assertEqual(imperial.records[0].value, '1.0')
+      assert imperial is not None
       self.assertEqual(imperial.records[0].detail, 'miles')
       self.assertEqual(path.read_bytes(), original)
 
-  def test_days_are_the_saved_local_zone_not_utc(self):
+  def test_days_are_the_comma_local_zone_not_utc(self):
     # Route 99: Friday 7:30 PM Eastern is Saturday 00:30 UTC; Home showed it as a Saturday drive.
-    from zoneinfo import ZoneInfo
     saturday_0030_utc = datetime(2026, 11, 7, 0, 30, tzinfo=UTC).timestamp()
     with TemporaryDirectory() as temp:
       path = Path(temp) / 'drive-stats.json'
       path.write_text(json.dumps({'schemaVersion': 1, 'scanned': True,
                                   'routes': {'friday': record('friday', saturday_0030_utc)}}))
-      with patch('openpilot.starpilot.local_timezone.local_zone', return_value=ZoneInfo('America/New_York')):
+      with patch('openpilot.system.timed.current_timezone', return_value='America/New_York'):
         data = read_home_stats(False, store=path, clock=lambda: saturday_0030_utc + 3600)
+    assert data is not None
     today = next(day for day in data.daily_distance if day.is_today)
     self.assertEqual((today.label, today.distance), ('Fri', 1.))
 

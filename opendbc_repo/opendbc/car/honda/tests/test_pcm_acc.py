@@ -129,7 +129,7 @@ def _brake(frame):
 def test_standstill_hold_floor_only_in_the_mode(keep):
   _, ci, cs = _drive(keep, acc_status=1, overrides=STOPPED)
   assert cs.standstill
-  brake, _ = _apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=100)
+  brake, _ = _apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=200)
   floor = int((pcm_acc.STANDSTILL_HOLD_BRAKE - 0.02) * 256)  # less the 0.01 brake hysteresis gap and wind term
   if keep:
     assert _brake(brake[-1]) >= floor
@@ -137,10 +137,29 @@ def test_standstill_hold_floor_only_in_the_mode(keep):
     assert _brake(brake[-1]) < floor
 
 
+def _settle(hold, brake=0.1, standstill=True, v_ego=0.0):
+  """Run the hold for longer than its ramp, return the last output."""
+  for _ in range(int(pcm_acc.STANDSTILL_HOLD_RAMP_S / 0.01) + 5):
+    out = hold.update(brake, standstill, True, v_ego)
+  return out
+
+
+def test_hold_floor_ramps_in_without_a_step():
+  hold, floor = pcm_acc.StandstillHold(), pcm_acc.STANDSTILL_HOLD_BRAKE
+  outs = [hold.update(0.05, True, True) for _ in range(300)]
+  assert outs[0] < 0.06                                 # no step to the floor on the first stopped frame
+  assert all(b - a <= floor * 0.01 / pcm_acc.STANDSTILL_HOLD_RAMP_S + 1e-9 for a, b in zip(outs, outs[1:], strict=False))
+  assert outs[-1] == floor
+  hold.update(0.05, False, False)                       # released: the ramp restarts at the next stop
+  assert hold.update(0.05, True, True) < 0.06
+
+
 def test_standstill_hold_latches_through_standstill_flicker():
   hold, floor = pcm_acc.StandstillHold(), pcm_acc.STANDSTILL_HOLD_BRAKE
   assert hold.update(0.1, False, True) == 0.1          # still rolling while stopping: no hold yet
-  assert hold.update(0.1, True, True) == floor         # stopped
+  assert hold.update(0.1, False, True, 0.6) == 0.1     # 0.6 m/s is still rolling
+  assert hold.update(0.1, True, True) >= 0.1           # stopped: latched, floor ramping in
+  assert _settle(hold) == floor
   for standstill in (False, True, False, False, True):  # carState.standstill flickers at ~2 Hz while stopped
     assert hold.update(0.1, standstill, True) == floor
   assert hold.update(0.6, False, True) == 0.6          # a larger request still wins
@@ -148,9 +167,19 @@ def test_standstill_hold_latches_through_standstill_flicker():
   assert hold.update(0.1, False, True) == 0.1          # and it waits for the next stop
 
 
+def test_hold_latches_while_creeping_without_reaching_standstill():
+  # 00000150--9a29173277--20: stopping at 0.25 m/s with the request faded to ~0, creeping at 0.2 m/s for 12 s
+  hold, floor = pcm_acc.StandstillHold(), pcm_acc.STANDSTILL_HOLD_BRAKE
+  assert hold.update(0.14, False, True, 0.25) < floor
+  assert _settle(hold, 0.14, False, 0.2) == floor
+  assert hold.update(0.14, False, False, 0.2) == 0.14  # not stopping: no hold
+  hold = pcm_acc.StandstillHold()
+  assert hold.update(0.14, False, False, 0.2) == 0.14  # creeping speed alone never latches
+
+
 def test_hold_survives_a_standstill_flicker_on_the_real_interface():
   cp, ci, _ = _drive(True, acc_status=1, overrides=STOPPED)
-  _apply(ci, enabled=True, long_active=True, accel=-0.1, state="stopping", ticks=100)
+  _apply(ci, enabled=True, long_active=True, accel=-0.1, state="stopping", ticks=200)
   rolling = PcmAccPacker(CAR.HONDA_CLARITY, 1, {**STOPPED, "ENGINE_DATA": {"XMISSION_SPEED": 0.1}})
   cs = ci.update([(T0 + 200 * DT, source_frames(cp, rolling, 200))])
   assert not cs.standstill
@@ -168,7 +197,7 @@ def test_gas_override_clears_the_hold():
 
 def test_launch_releases_the_hold():
   _, ci, _ = _drive(True, acc_status=1, overrides=STOPPED)
-  _apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=100)
+  _apply(ci, enabled=True, long_active=True, accel=-0.15, state="stopping", ticks=200)
   brake, _ = _apply(ci, enabled=True, long_active=True, accel=1.0, state="starting", ticks=4)
   assert _brake(brake[-1]) == 0
 

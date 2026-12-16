@@ -12,7 +12,7 @@ def status(fault="", build=0x15, enabled=True):
 
 def test_describe_names_every_interlock_fault():
   assert describe("", 0x15) == ""
-  assert V3_BUILDS == {0x15}
+  assert V3_BUILDS == {0x15, 0x16}
   lowest = min(V3_BUILDS)
   for fault, build in (("unknown_build", 0x0B), ("unknown_build", 0x0D), ("unknown_build", 0x0E), ("unknown_build", 0x14),
                        ("unsupported_build", 0x04), ("unsupported_build", 0x02)):   # v2 / prototype / v1 telemetry builds

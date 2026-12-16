@@ -132,7 +132,7 @@ _PAT_LI_5464 = bytes.fromhex("70820558")
 _PAT_LI_384 = bytes.fromhex("70800180")
 
 # Default Way B probe bases matching openpilot's xcp_radar_logger.py
-WAYB_DEFAULT_T1_BASE = 0x40032AE4
+WAYB_DEFAULT_T1_BASE = 0x40032AEC
 WAYB_DEFAULT_OUT18_BASE = 0x4003681C
 WAYB_DEFAULT_P_BASE = 0x400397FC
 

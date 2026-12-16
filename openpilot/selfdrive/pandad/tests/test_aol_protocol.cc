@@ -1,5 +1,6 @@
 #include "openpilot/starpilot/car/ford/aol_policy.h"
 #include "openpilot/starpilot/car/nissan/aol_policy.h"
+#include "openpilot/starpilot/car/volvo/aol_policy.h"
 #include "selfdrive/pandad/aol_protocol.h"
 #include "openpilot/starpilot/car/honda/aol_policy.h"
 #include "openpilot/starpilot/car/mazda/aol_policy.h"
@@ -28,7 +29,7 @@ constexpr AolSafetyProfile TEST_PROFILES[] = {
   {TEST_MODE, test_param, false}, {TEST_ALT_MODE, test_alt_param, false},
 };
 const AolProfileRegistry TEST_REGISTRY{TEST_PROFILES, std::size(TEST_PROFILES)};
-constexpr AolSafetyProfile VEHICLE_PROFILES[] = {HONDA_AOL_PROFILE, HONDA_STOCK_AOL_PROFILE, HONDA_NIDEC_AOL_PROFILE, HYUNDAI_AOL_PROFILE, HYUNDAI_CLASSIC_AOL_PROFILE, HYUNDAI_LEGACY_AOL_PROFILE, GM_AOL_PROFILE, FORD_AOL_PROFILE, MAZDA_AOL_PROFILE, CHRYSLER_AOL_PROFILE, TESLA_PREAP_AOL_PROFILE, TESLA_SCREEN_AOL_PROFILE, TOYOTA_AOL_PROFILE, NISSAN_AOL_PROFILE, VOLKSWAGEN_STOCK_AOL_PROFILE, VOLKSWAGEN_LONG_AOL_PROFILE, VOLKSWAGEN_MEB_AOL_PROFILE, SUBARU_AOL_PROFILE};
+constexpr AolSafetyProfile VEHICLE_PROFILES[] = {HONDA_AOL_PROFILE, HONDA_STOCK_AOL_PROFILE, HONDA_NIDEC_AOL_PROFILE, HYUNDAI_AOL_PROFILE, HYUNDAI_CLASSIC_AOL_PROFILE, HYUNDAI_LEGACY_AOL_PROFILE, GM_AOL_PROFILE, FORD_AOL_PROFILE, MAZDA_AOL_PROFILE, CHRYSLER_AOL_PROFILE, TESLA_PREAP_AOL_PROFILE, TESLA_SCREEN_AOL_PROFILE, TOYOTA_AOL_PROFILE, NISSAN_AOL_PROFILE, VOLKSWAGEN_STOCK_AOL_PROFILE, VOLKSWAGEN_LONG_AOL_PROFILE, VOLKSWAGEN_MEB_AOL_PROFILE, SUBARU_AOL_PROFILE, VOLVO_AOL_PROFILE};
 const AolProfileRegistry VEHICLE_REGISTRY{VEHICLE_PROFILES, std::size(VEHICLE_PROFILES)};
 
 aol_safety_health_t status(uint8_t request = 0U, uint8_t permission = 0U) {
@@ -88,7 +89,39 @@ void queue(FakeTransport &transport, const aol_safety_health_t &before,
 }
 }  // namespace
 
+static void test_manual_mqb_startup_poll() {
+  const AolWritePlan lat{true, 1U, true};
+  const aol_safety_health_t pending{AOL_SAFETY_PROTOCOL_MAGIC, AOL_SAFETY_PROTOCOL_VERSION,
+                                   1U, 0U, VOLKSWAGEN_LONG_AOL_PROFILE.mode, 25U, 1U};
+  const AolOutcome ready{true, pending, "cold"};
+  for (unsigned refusal = 0; refusal < 11U; ++refusal) {
+    VolkswagenManualAolStartupPoll poll;
+    auto plan = lat;
+    auto outcome = ready;
+    if (refusal == 1U) outcome.status->safety_param = 9U;
+    if (refusal == 2U) outcome.status->safety_mode = 34U;
+    if (refusal == 3U) outcome.status->permission_mask = 1U;
+    if (refusal == 4U) plan.request_mask = 3U;
+    if (refusal == 5U) plan.retain_lateral_arm = false;
+    if (refusal == 6U) outcome.compatible = false;
+    if (refusal == 7U) outcome.session.clear();
+    poll.observe(refusal != 8U, refusal == 9U, refusal != 10U, plan, outcome);
+    for (uint64_t frame = 1U; frame < 10U; ++frame) {
+      assert(poll.due(frame) == (refusal == 0U && frame == 5U));
+    }
+    assert(!poll.due(15U));
+    if (refusal == 0U) {
+      poll.observe(true, false, true, lat, ready);
+      assert(!poll.due(15U));
+    }
+    poll.observe(false, false, true, lat, ready);
+    poll.observe(true, false, true, lat, ready);
+    assert(poll.due(25U));
+  }
+}
+
 int main() {
+  test_manual_mqb_startup_poll();
   for (uint32_t word = 0U; word <= 65535U; word++) {
     auto subaru = status();
     subaru.safety_mode = 11U;
@@ -96,7 +129,7 @@ int main() {
     subaru.capability_flags = 1U;
     const bool expected = (word == 16U) || (word == 0U) || (word == 1U) || (word == 17U) ||
                           (word == 209U) || (word == 465U) || (word == 145U) || (word == 1169U) || (word == 1425U) || (word == 401U) || (word == 177U) || (word == 8U) || (word == 520U) || (word == 512U) || (word == 2225U) ||
-                          (word == 4096U) || (word == 4104U) || (word == 4608U) || (word == 4616U);
+                          (word == 4096U) || (word == 4104U) || (word == 4608U) || (word == 4616U) || (word == 8192U) || (word == 8200U) || (word == 1041U) || (word == 2065U) || (word == 3089U);
     assert(aol_capable(subaru, 11U, VEHICLE_REGISTRY) == expected);
     subaru.capability_flags = 0U;
     assert(!aol_capable(subaru, 11U, VEHICLE_REGISTRY));
@@ -174,7 +207,7 @@ int main() {
     auto chrysler = status();
     chrysler.safety_mode = 9U;
     chrysler.safety_param = static_cast<uint16_t>(word);
-    assert(aol_capable(chrysler, 9U, VEHICLE_REGISTRY) == ((word == 0U) || (word == 1U) || (word == 4U) || (word == 8U)));
+    assert(aol_capable(chrysler, 9U, VEHICLE_REGISTRY) == ((word == 0U) || (word == 1U) || (word == 4U) || (word == 8U) || (word == 16U) || (word == 24U)));
     chrysler.capability_flags = 0U;
     assert(!aol_capable(chrysler, 9U, VEHICLE_REGISTRY));
   }
@@ -262,30 +295,46 @@ int main() {
   }
   constexpr uint16_t tesla_screen_words[] = {512U, 513U, 768U, 769U, 1536U, 1537U, 1792U, 1793U,
                                              2048U, 2049U, 2304U, 2305U, 3072U, 3073U, 3328U, 3329U};
+  // Scroll speed sync (4096) rides on any of those words that carries longitudinal control (bit 1), and on no other.
+  constexpr uint16_t tesla_speed_sync = 4096U;
+  unsigned tesla_capable_words = 0U;
   for (uint32_t word = 0U; word <= 65535U; ++word) {
     bool expected = false;
-    for (const auto exact : tesla_screen_words) expected |= word == exact;
+    for (const auto exact : tesla_screen_words) {
+      expected |= word == exact;
+      expected |= ((exact & 1U) != 0U) && (word == (exact | tesla_speed_sync));
+    }
+    assert(tesla_screen_aol_param(static_cast<uint16_t>(word)) == expected);
     auto tesla = status();
     tesla.safety_mode = 10U;
     tesla.safety_param = static_cast<uint16_t>(word);
     assert(aol_capable(tesla, 10U, VEHICLE_REGISTRY) == expected);
+    tesla_capable_words += expected ? 1U : 0U;
   }
-  for (const auto word : tesla_screen_words) {
-    AolAxisNegotiator negotiator(VEHICLE_REGISTRY);
-    FakeTransport transport;
-    auto tesla = status();
-    tesla.safety_mode = 10U;
-    tesla.safety_param = word;
-    queue(transport, tesla, tesla);
-    auto neutral = run(negotiator, transport, axis("tesla-screen", false, false), NOW, 10U);
-    assert(neutral.plan.capable && neutral.plan.request_mask == 0U && neutral.outcome.compatible);
-    auto active = tesla;
-    active.request_mask = 1U;
-    active.permission_mask = 1U;
-    queue(transport, tesla, active);
-    auto engaged = run(negotiator, transport, axis("tesla-screen", true, false), NOW, 10U);
-    assert(engaged.plan.request_mask == 1U && engaged.outcome.compatible);
-    assert(engaged.outcome.status && engaged.outcome.status->safety_param == word && engaged.outcome.status->permission_mask == 1U);
+  assert(tesla_capable_words == 24U);
+  for (const uint16_t rejected : {uint16_t{4096U}, uint16_t{4097U}, uint16_t{4353U}, uint16_t{4608U}, uint16_t{6144U}, uint16_t{8192U | 513U}}) {
+    assert(!tesla_screen_aol_param(rejected));
+  }
+  for (const auto screen_word : tesla_screen_words) {
+    for (const bool speed_sync : {false, true}) {
+      if (speed_sync && (screen_word & 1U) == 0U) continue;
+      const uint16_t word = speed_sync ? static_cast<uint16_t>(screen_word | tesla_speed_sync) : screen_word;
+      AolAxisNegotiator negotiator(VEHICLE_REGISTRY);
+      FakeTransport transport;
+      auto tesla = status();
+      tesla.safety_mode = 10U;
+      tesla.safety_param = word;
+      queue(transport, tesla, tesla);
+      auto neutral = run(negotiator, transport, axis("tesla-screen", false, false), NOW, 10U);
+      assert(neutral.plan.capable && neutral.plan.request_mask == 0U && neutral.outcome.compatible);
+      auto active = tesla;
+      active.request_mask = 1U;
+      active.permission_mask = 1U;
+      queue(transport, tesla, active);
+      auto engaged = run(negotiator, transport, axis("tesla-screen", true, false), NOW, 10U);
+      assert(engaged.plan.request_mask == 1U && engaged.outcome.compatible);
+      assert(engaged.outcome.status && engaged.outcome.status->safety_param == word && engaged.outcome.status->permission_mask == 1U);
+    }
   }
   AolAxisNegotiator ford_pause(VEHICLE_REGISTRY);
   FakeTransport ford_transport;
@@ -338,8 +387,12 @@ int main() {
         }
       }
     }
-    const bool expected = word == 0x2000U || word == 0x2004U || word == 0x2010U || word == 0x2014U || word == 0x0500U || word == 0x0D00U || long_expected || scc_expected || word == 0x1400U || word == 0x1C00U || word == 0x1440U || word == 0x1C40U ||
-                          word == 0x1402U || word == 0x1C02U || word == 0x1441U || word == 0x1C41U;
+    bool button_expected = false;
+    for (const uint16_t old_word : {0x1400U, 0x1C00U, 0x1440U, 0x1C40U, 0x1402U, 0x1C02U, 0x1441U, 0x1C41U, 0x1451U, 0x1C51U}) {
+      button_expected |= word == (old_word | 0x20U);
+    }
+    const bool expected = button_expected || word == 0x2000U || word == 0x2004U || word == 0x2010U || word == 0x2014U || word == 0x0500U || word == 0x0D00U || long_expected || scc_expected || word == 0x1400U || word == 0x1C00U || word == 0x1440U || word == 0x1C40U ||
+                          word == 0x1402U || word == 0x1C02U || word == 0x1441U || word == 0x1C41U || word == 0x1451U || word == 0x1C51U;
     assert(aol_capable(forte, HYUNDAI_CLASSIC_AOL_PROFILE.mode, VEHICLE_REGISTRY) == expected);
     assert(aol_runtime_enabled(false, forte, VEHICLE_REGISTRY) == expected);
     forte.capability_flags = 0U;
@@ -366,7 +419,7 @@ int main() {
     forte.safety_mode = HYUNDAI_AOL_PROFILE.mode;
     assert(!aol_capable(forte, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
   }
-  for (const uint16_t word : {0U, 16U, 0xC161U, 0xC162U, 0xC163U, 0x80U,
+  for (const uint16_t word : {0U, 16U, 0xC161U, 0xC162U, 0xC163U, 0xC164U, 0x80U,
                             0xE100U, 0xE101U, 0xE102U, 0xE103U,
                             0xE110U, 0xE111U, 0xE112U, 0xE113U,
                             0xE200U, 0xE201U, 0xE202U, 0xE203U,
@@ -454,7 +507,7 @@ int main() {
   // both require the native capability; adjacent unqualified words stay denied.
   auto pe = status();
   pe.safety_mode = HYUNDAI_AOL_PROFILE.mode;
-  for (uint16_t admitted : {0x5491U, 0x5495U}) {
+  for (uint16_t admitted : {0x5491U, 0x5495U, 0xD491U, 0xD495U}) {
     pe.safety_param = admitted;
     assert(aol_capable(pe, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, pe, VEHICLE_REGISTRY));
@@ -470,7 +523,7 @@ int main() {
   auto ev9 = status();
   ev9.safety_mode = HYUNDAI_AOL_PROFILE.mode;
   // Stock and the separately qualified paired LONG profile are both published.
-  for (uint16_t admitted : {0x5C91U, 0x5C95U}) {
+  for (uint16_t admitted : {0x5C91U, 0x5C95U, 0xDC91U, 0xDC95U}) {
     ev9.safety_param = admitted;
     assert(aol_capable(ev9, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, ev9, VEHICLE_REGISTRY));
@@ -490,6 +543,8 @@ int main() {
     0x0C08U, 0x0C09U, 0x0C0AU, 0x0C28U, 0x0C29U, 0x0C2AU,
     0x2820U, 0x2822U, 0x2828U, 0x282AU, 0x2830U, 0x2832U,
     0x28B0U, 0x28B2U, 0x2C28U, 0x2C2AU,
+    0x1800U, 0x1801U, 0x1802U, 0x1808U, 0x1809U, 0x180AU,
+    0x1810U, 0x1811U, 0x1812U, 0x1890U, 0x1891U, 0x1892U,
   };
   constexpr uint16_t stock_angle_words[] = {
     0x4008U, 0x4010U, 0x4028U, 0x4090U, 0x4208U, 0x4228U, 0x4408U, 0x440AU,
@@ -501,12 +556,13 @@ int main() {
     0x6090U, 0x6092U, 0x6208U, 0x620AU, 0x6228U, 0x622AU, 0x6808U, 0x680AU,
     0x6810U, 0x6812U, 0x6828U, 0x682AU, 0x6890U, 0x6892U, 0x6A08U, 0x6A0AU,
     0x6A28U, 0x6A2AU, 0x7008U, 0x700AU, 0x7010U, 0x7012U, 0x7028U, 0x702AU,
-    0x7090U, 0x7092U, 0x7208U, 0x720AU, 0x7228U, 0x722AU, 0x7809U, 0x7829U,
+    0x7090U, 0x7092U, 0x7208U, 0x720AU, 0x7228U, 0x722AU, 0x7809U, 0x7829U, 0x7891U,
   };
   constexpr uint16_t sportage_long_words[] = {0x0804U, 0x0806U, 0x080CU, 0x080EU, 0x0814U, 0x0816U,
                                               0x0894U, 0x0896U, 0x0824U, 0x0826U, 0x082CU, 0x082EU};
   for (uint32_t word = 0U; word <= 0xFFFFU; ++word) {
-    bool expected = word == 0x28B4U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
+    bool expected = word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
+    expected = expected || word == 0xD491U || word == 0xD495U || word == 0xDC91U || word == 0xDC95U;
     for (uint16_t stock_word : stock_canfd_words) {
       expected = expected || word == stock_word;
     }
@@ -554,12 +610,15 @@ int main() {
   unsupported.safety_param ^= 0x1U;
   assert(!aol_capable(unsupported, TEST_MODE, TEST_REGISTRY));
 
+  // Words without the angle bit. StarPilot 7.1.0 ran this loop to 8192 and listed its Accord angle words (4096, 4097, 6178,
+  // 6179) here; our policy masks the angle bit and profile (honda_param_without_angle), so every word | 4096 is judged as
+  // the word itself, on Nidec too. That range is covered by the angle-bit loop below, and the four Accord words just after.
   for (uint16_t word = 0U; word < 4096U; ++word) {
     auto stock_honda = status();
     stock_honda.safety_mode = 20U;
     stock_honda.safety_param = word;
-    const bool classic = word == 34U || word == 35U || word == 163U;
-    const bool stock = word == 0U || word == 1U || word == 8U || word == 9U || word == 10U || word == 11U || word == 16U || word == 17U || word == 80U || word == 81U || word == 512U || word == 513U || word == 1058U || word == 1059U || word == 1570U || word == 1571U || word == 2082U || word == 2083U || word == 2211U;
+    const bool classic = word == 34U || word == 35U || word == 39U || word == 163U;
+    const bool stock = word == 0U || word == 1U || word == 8U || word == 9U || word == 10U || word == 11U || word == 16U || word == 17U || word == 80U || word == 81U || word == 512U || word == 513U || word == 1058U || word == 1059U || word == 1062U || word == 1063U || word == 1570U || word == 1571U || word == 2082U || word == 2083U || word == 2211U;
     assert(aol_capable(stock_honda, 20U, VEHICLE_REGISTRY) == (classic || stock));
     assert(aol_runtime_enabled(false, stock_honda, VEHICLE_REGISTRY) == stock);
     stock_honda.safety_mode = 1U;
@@ -569,9 +628,16 @@ int main() {
     stock_honda.capability_flags = 0U;
     assert(!aol_capable(stock_honda, 1U, VEHICLE_REGISTRY));
   }
+  // StarPilot 7.1.0's Accord angle-loop words (no angle profile): stock ACC 4096 / 4097 and 6178 / 6179 = 2082 / 2083 | 4096.
+  for (const uint16_t accord : {4096U, 4097U, 6178U, 6179U}) {
+    auto accord_angle = status();
+    accord_angle.safety_mode = 20U;
+    accord_angle.safety_param = accord;
+    assert(aol_capable(accord_angle, 20U, VEHICLE_REGISTRY) && aol_runtime_enabled(false, accord_angle, VEHICLE_REGISTRY));
+  }
 
-  // Clarity angle mode adds the panda angle-rule bit (4096) to the Nidec word: 544 | 4096 = 4640 (the owner's pedal
-  // Clarity). Nidec accepts word | 4096 exactly when it accepts word. A Bosch angle car adds 4096 and its profile in bits
+  // Clarity angle mode adds the panda angle bit (4096) and its row 11 (3 << 13 | bit 8) to the Nidec word: 544 | 4096 |
+  // 0x6000 | 256 = 29472 (the owner's pedal Clarity; 4640 before the row). Nidec accepts word | 4096 exactly when it accepts word. A Bosch angle car adds 4096 and its profile in bits
   // 15:13 (11-24: the CR-V A220/A040 testers' 0x3001 / 0x3823); Bosch accepts those exactly when it accepts the word.
   // With the angle bit set, param bit 8 is profile bit 3 (rows 8..15: the 10th-gen Accord's row 8, the 9th-gen Accord's
   // row 9), so both brands judge the word without it (honda_param_without_angle); without the angle bit it stays (above).
@@ -591,7 +657,8 @@ int main() {
     }
     const bool bosch = base == 0U || base == 1U || base == 8U || base == 9U || base == 10U || base == 11U || base == 16U ||
                        base == 17U || base == 80U || base == 81U || base == 512U || base == 513U || base == 1058U ||
-                       base == 1059U || base == 1570U || base == 1571U || base == 2082U || base == 2083U || base == 2211U;
+                       base == 1059U || base == 1062U || base == 1063U || base == 1570U || base == 1571U || base == 2082U ||
+                       base == 2083U || base == 2211U;
     for (uint16_t profile = 0U; profile < 8U; ++profile) {
       angle_honda.safety_mode = 20U;
       angle_honda.safety_param = static_cast<uint16_t>(word | 4096U | (profile << 13));
@@ -620,7 +687,7 @@ int main() {
     assert(aol_capable(fit, 1U, VEHICLE_REGISTRY) && aol_runtime_enabled(false, fit, VEHICLE_REGISTRY));
   }
 
-  for (const uint16_t word : {1058U, 1059U, 1570U, 1571U, 2082U, 2083U, 2211U}) {
+  for (const uint16_t word : {1058U, 1059U, 1062U, 1063U, 1570U, 1571U, 2082U, 2083U, 2211U}) {
     auto marked_alt_honda = status();
     marked_alt_honda.safety_mode = 20U;
     marked_alt_honda.safety_param = word;
@@ -643,7 +710,7 @@ int main() {
   assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
   ioniq.safety_param = 0x8895U;
   assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
-  for (uint16_t raw : {0x0811U, 0x0891U}) {
+  for (uint16_t raw : {0x0811U, 0x0891U, 0x1811U, 0x1891U}) {
     ioniq.safety_param = raw;
     assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, ioniq, VEHICLE_REGISTRY));

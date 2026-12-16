@@ -16,7 +16,9 @@ def long_withdrawal_lateral_current(self, sm, cp, cs, axis, now_ns, *, latched, 
 
   if (not qualified(cp, marked_only=True) or not latched or self.failed or self.paused or self.pending_event or
     not self.session or str(axis.sessionId) != self.session or
-    not self.healthy_feedback_ns or not 0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS or
+    # StarPilot 537f76118a: once the handoff has started, healthy feedback may be as old as the safety limit
+    not self.healthy_feedback_ns or
+    not 0 <= now_ns - self.healthy_feedback_ns <= (SAFETY_MAX_AGE_NS if started else AXIS_MAX_AGE_NS) or
     not 0 < source_ns <= now_ns or now_ns - source_ns > SAFETY_MAX_AGE_NS or
     (not started and now_ns - source_ns > AXIS_MAX_AGE_NS) or
     cs.accFaulted or cs.seatbeltUnlatched or

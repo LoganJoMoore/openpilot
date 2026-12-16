@@ -246,7 +246,7 @@ class XcpFwSurvey:
     CP,
     *,
     sender=None,
-    sender_lock_path: Path | None | object = _DEFAULT_SENDER_LOCK_PATH,
+    sender_lock_path: Path | object | None = _DEFAULT_SENDER_LOCK_PATH,
     pages_to_scan: Iterable[int] | None = None,
     survey_out_path: Path | None = None,
   ) -> None:

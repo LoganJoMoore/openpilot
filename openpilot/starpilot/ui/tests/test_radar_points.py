@@ -1,4 +1,4 @@
-"""Radar Point Display: projection, the per-renderer dots, the saved choice and its settings row."""
+"""Camera & Radar Points: projection, the per-renderer dots, the saved choice and its settings row."""
 
 import json
 import math
@@ -178,7 +178,7 @@ def test_settings_row_saves_only_while_parked_and_keeps_the_layout(tmp_path, pro
   def row():
     return next(row for row in owner.snapshot(profile).rows if row.key == "RadarPoints")
 
-  assert (row().label, row().value, row().default_value, row().available) == ("Radar Point Display", "Off", "Off", True)
+  assert (row().label, row().value, row().default_value, row().available) == ("Camera & Radar Points", "Off", "Off", True)
   request = row_change(row(), 1)
   assert request is not None and owner.apply(request)
   saved = decode_document(path.read_bytes())
@@ -414,3 +414,103 @@ def test_two_frame_entry_option(monkeypatch):
   assert _track(tr, 50, {1: (30.0, 0.0)}, {}) == (set(), {1}, set())  # the streak resets
   assert _track(tr, 100, {1: (30.0, 0.0)}, {9: (30.5, 0.0)})[0] == set()
   assert _track(tr, 150, {1: (30.0, 0.0)}, {9: (30.5, 0.0)})[0] == {1}
+
+
+def test_radar_points_reads_xcp_radar_capnp_from_sm_extrapolates_fuses_and_expires(tmp_path, monkeypatch):
+  import sys
+  from openpilot.starpilot.car.honda.xcp_radar_logger import XcpRadarLogger
+
+  calls = []
+  rl = NS(Color=lambda *c: tuple(c), Vector2=lambda x, y: (x, y), draw_circle_v=lambda c, r, col: calls.append((c, r, col)))
+  monkeypatch.setitem(sys.modules, "openpilot.starpilot.ui.raylib", NS(rl=rl))
+
+  mono0 = 10_000_000_000
+  targets = [
+    {
+      "slot": 3, "radar_track_id": 31, "dRel_m": 20.0, "vRel_mps": -5.0, "yRel_m": 0.0, "vyRel_mps": 0.0,
+      "ax_mps2": 0.0, "flags": 0xE0C0, "subflags": 0x0400, "age": 12, "qual": 25, "cls_conf": 80,
+      "stage": "measured", "fw_stage": "measured", "measured": True, "conf_band": "high", "ghost": False,
+      "in_path": True, "trust_accel": True, "kin_age_ms": 200.0, "op_track_id": None, "op_dRel": None,
+      "op_match_dist_m": None, "kin_updated_ns": mono0 - 200_000_000, "kin_changed_ns": mono0 - 200_000_000,
+      "kin_value_changes": 4, "lat_updated_ns": mono0 - 100_000_000, "age_updated_ns": mono0,
+      "flags_updated_ns": mono0, "updated_ns": mono0, "last_rtt_ms": 10.0,
+    },
+    {
+      "slot": 4, "radar_track_id": 0, "dRel_m": 50.0, "vRel_mps": 0.0, "yRel_m": -50.0, "vyRel_mps": 0.0,
+      "ax_mps2": 0.0, "flags": 0xE0C0, "subflags": 0x0400, "age": 10, "qual": 25, "cls_conf": 80,
+      "stage": "measured", "fw_stage": "measured", "measured": True, "conf_band": "high", "ghost": False,
+      "in_path": False, "trust_accel": True, "kin_age_ms": 20.0, "op_track_id": None, "op_dRel": None,
+      "op_match_dist_m": None, "kin_updated_ns": mono0, "kin_changed_ns": mono0,
+      "kin_value_changes": 2, "lat_updated_ns": mono0, "age_updated_ns": mono0,
+      "flags_updated_ns": mono0, "updated_ns": mono0, "last_rtt_ms": 10.0,
+    },
+    # Filtered out: ghost, age < 3, and uninitialized lateral (lat_updated_ns == 0)
+    {
+      "slot": 5, "radar_track_id": 51, "dRel_m": 15.0, "vRel_mps": 0.0, "yRel_m": 1.0, "vyRel_mps": 0.0,
+      "ax_mps2": 0.0, "flags": 0xE0E0, "subflags": 0x0400, "age": 10, "qual": 25, "cls_conf": 80,
+      "stage": "measured", "fw_stage": "measured", "measured": True, "conf_band": "high", "ghost": True,
+      "in_path": True, "trust_accel": False, "kin_age_ms": 10.0, "op_track_id": None, "op_dRel": None,
+      "op_match_dist_m": None, "kin_updated_ns": mono0, "kin_changed_ns": mono0,
+      "kin_value_changes": 1, "lat_updated_ns": mono0, "age_updated_ns": mono0,
+      "flags_updated_ns": mono0, "updated_ns": mono0, "last_rtt_ms": 10.0,
+    },
+    {
+      "slot": 6, "radar_track_id": 61, "dRel_m": 16.0, "vRel_mps": 0.0, "yRel_m": 2.0, "vyRel_mps": 0.0,
+      "ax_mps2": 0.0, "flags": 0xE0C0, "subflags": 0x0400, "age": 2, "qual": 25, "cls_conf": 80,
+      "stage": "birth", "fw_stage": "birth", "measured": True, "conf_band": "med", "ghost": False,
+      "in_path": False, "trust_accel": False, "kin_age_ms": 10.0, "op_track_id": None, "op_dRel": None,
+      "op_match_dist_m": None, "kin_updated_ns": mono0, "kin_changed_ns": mono0,
+      "kin_value_changes": 1, "lat_updated_ns": mono0, "age_updated_ns": mono0,
+      "flags_updated_ns": mono0, "updated_ns": mono0, "last_rtt_ms": 10.0,
+    },
+    {
+      "slot": 7, "radar_track_id": 71, "dRel_m": 17.0, "vRel_mps": 0.0, "yRel_m": 0.0, "vyRel_mps": 0.0,
+      "ax_mps2": 0.0, "flags": 0xE0C0, "subflags": 0x0400, "age": 10, "qual": 25, "cls_conf": 80,
+      "stage": "measured", "fw_stage": "measured", "measured": True, "conf_band": "high", "ghost": False,
+      "in_path": True, "trust_accel": False, "kin_age_ms": 10.0, "op_track_id": None, "op_dRel": None,
+      "op_match_dist_m": None, "kin_updated_ns": mono0, "kin_changed_ns": mono0,
+      "kin_value_changes": 1, "lat_updated_ns": 0, "age_updated_ns": mono0,
+      "flags_updated_ns": mono0, "updated_ns": mono0, "last_rtt_ms": 10.0,
+    },
+  ]
+  expected_ui = XcpRadarLogger._ui_points(mono0, 15.0, targets)
+  msg = XcpRadarLogger._build_xcp_radar_msg({
+    "mono_ns": mono0, "v_ego": 15.0, "targets": targets, "op_tracks": [],
+    "consecutive_f4_timeouts": 0, "f4_timeouts": 0, "wayb_timeouts": 0,
+    "handshake_timeouts": 0, "drain_discards": 0,
+  })
+
+  unused_path = tmp_path / "unused_points.json"
+  view, sm, rect = _renderer_inputs()
+  sm[SERVICE].points[:] = [NS(dRel=19.0, yRel=0.0)]  # matches extrapolated slot 3 at d_ui=19.0 -> purple
+  sm["xcpRadar"] = msg.xcpRadar
+  sm.recv_frame["xcpRadar"] = 0
+
+  dots = RadarPointsRenderer(7.0, 9.0, rect_relative=True, xcp_path=unused_path)
+  dots.enabled = True
+  # Write invalid JSON at unused_path? Leave missing; _read_xcp_snapshot must not fall back to disk when xcpRadar is in recv_frame.
+  assert dots.xcp_screen_points(sm, view, rect, now_ns=mono0 + 100_000_000).shape == (0, 2)
+
+  sm.recv_frame["xcpRadar"] = 1
+  sig, raw_pts = dots._read_xcp_snapshot(mono0 + 100_000_000, sm=sm)
+  assert sig == ("sm", 1)
+  assert list(raw_pts[0]) == expected_ui[0]  # extrapolated position, age, and rtid match logger._ui_points
+  assert raw_pts == [(19.0, 0.0, 0.2, 0.1, 31), (50.0, -50.0, 0.0, 0.0, 4)]  # rtid=0 falls back to slot id 4
+
+  np.testing.assert_allclose(
+    dots.xcp_screen_points(sm, view, rect, now_ns=mono0 + 100_000_000),
+    [[24.0, 7.0], [55.0, 57.0]],
+  )
+
+  # Fusion: slot 3 (19.0, 0.0) confirms camera object -> purple; slot 4 stays blue.
+  dots.draw(sm, view, rect, now_ns=mono0 + 100_000_000)
+  fills = [c[2] for c in calls if c[2] in (FILL_COLOR, XCP_FILL_COLOR, FUSED_FILL_COLOR)]
+  assert fills.count(FUSED_FILL_COLOR) == 1
+  assert fills.count(XCP_FILL_COLOR) == 1
+  assert fills.count(FILL_COLOR) == 0
+
+  # Expired after XCP_STALE_NS + FUSE_GRACE_NS: screen points empty, camera object reverts to red.
+  assert dots.xcp_screen_points(sm, view, rect, now_ns=mono0 + 1_200_000_000).shape == (0, 2)
+  calls.clear()
+  dots.draw(sm, view, rect, now_ns=mono0 + 1_200_000_000 + FUSE_GRACE_NS)
+  assert [c[2] for c in calls if c[2] in (FILL_COLOR, XCP_FILL_COLOR, FUSED_FILL_COLOR)] == [FILL_COLOR]

@@ -1,10 +1,14 @@
 """Confirmation text for parked vehicle preferences."""
 
-VEHICLE_BOOL_KEYS = frozenset(("AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG", "SubaruRedneckCruise",
+from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
+
+VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
+                              "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
-                              "TeslaCoopSteering", "TeslaAOLScreenTap", "TeslaAOLDisengageOnBrake",
+                              "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN",
-                              "HondaBcanTurnSignals", "HondaAngleUndersteerCorrection", "HondaBoschLaunchTune"))
+                              "HondaBcanTurnSignals", "HondaAngleUndersteerCorrection", "HondaBoschLaunchTune", "HondaBoschCoast",
+                              "HondaClearDashFaults"))
 
 
 def confirmation_question(request):
@@ -14,9 +18,16 @@ def confirmation_question(request):
   from openpilot.starpilot.ui.panda_wake_feature import LABELS
   if request.key in LABELS:
     return f"{verb} {LABELS[request.key][0].lower()}? This changes Panda firmware after the next device restart."
+  if request.key == "KonaRadarTesting":
+    if request.vehicle_fingerprint == "KIA_EV6_2025":
+      return f"{verb} the parked Alpha Long startup test? Keep the car in Park and out of READY until the test finishes."
+    return f"{verb} Radar Testing after restart? StarPilot steering and speed control will be off for the entire drive."
   if request.key == "AlphaLongitudinalEnabled":
     return (f"{verb} Alpha Longitudinal after the next startup? StarPilot will request speed control instead of factory ACC. " +
             "Automatic Emergency Braking may be disabled; exact startup checks still apply.")
+  if request.key == MUTE_CLUSTER_TAKEOVER:
+    return ("Mute the cluster takeover chime and message after the next startup?" if request.value == "On" else
+            "Restore the cluster takeover chime and message after the next startup?")
   if request.key == "GMPedalLongitudinal":
     return (f"{verb} Pedal Speed Control after the next startup? " +
             "A compatible connected interceptor must be detected before StarPilot can control it.")
@@ -29,8 +40,16 @@ def confirmation_question(request):
     return f"{verb} Stop/Start OFF at the next startup? A bounded request runs once while stationary in Park or Neutral."
   if request.key == "SubaruSNG":
     return f"{verb} Subaru stop-and-go assistance after the next startup? Factory ACC retains speed control."
+  if request.key == "SLCCruiseAdjustments":
+    return f"{verb} SLC Cruise Adjustments after the next startup? Factory ACC keeps control of the pedals."
+  if request.key == "RedneckCruise":
+    return f"{verb} Redneck Cruise after the next startup? Factory cruise keeps control of the pedals."
   if request.key == "SubaruRedneckCruise":
     return f"{verb} software cruise after the next startup? Stock ACC keeps pedal control."
+  if request.key == "ToyotaDashDistanceSync":
+    return f"{verb} matching StarPilot personality to the Toyota dash distance after the next startup?"
+  if request.key == "ToyotaEnhancedBsm":
+    return f"{verb} Enhanced Blind Spot Monitoring after the next startup?"
   if request.key == "SNGHack":
     return f"{verb} Toyota stop-and-go assistance after the next startup?"
   if request.key == "VoltSNG":
@@ -45,16 +64,23 @@ def confirmation_question(request):
     return f"{verb} compensation for road grade? This refreshes during the drive."
   if request.key == "TeslaCoopSteering":
     return f"{verb} Tesla cooperative steering after the next startup? Light steering input adjusts the assisted steering angle within its limits."
-  if request.key == "TeslaAOLScreenTap":
-    return f"{verb} three-finger screen taps for Always On Lateral after the next startup? Cruise control stays independent."
   if request.key == "TeslaAOLDisengageOnBrake":
     return f"{verb} disarming Always On Lateral with the brake after the next startup? This applies with either Tesla harness."
+  if request.key == "TeslaSpeedSync":
+    return (f"{verb} Comma can set speed on Tesla dashboard? While it is on, StarPilot keeps its own set speed and scrolls the " +
+            "Tesla's set speed to match it.")
   if request.key == "HondaBcanTurnSignals":
     return f"{verb} B-CAN turn signals? The body BCM holds the lamp for the lane change and cancels it after. This refreshes during the drive."
+  if request.key == "HondaClearDashFaults":
+    return (f"{verb} clearing the dashboard fault lamps? This hides the collision-mitigation and brake-system lamps " +
+            "openpilot passes on from the radar. It does not repair the camera or clear its stored faults.")
   if request.key == "HondaAngleUndersteerCorrection":
     return (f"{verb} understeer correction above 300° after the next startup? " +
             "Only needed if the car turns less than openpilot asks in tight turns; racks differ.")
   if request.key == "HondaBoschLaunchTune":
     return (f"{verb} the smoother launch after the next startup? " +
             "The gas no longer builds up while the car is still held at a stop.")
+  if request.key == "HondaBoschCoast":
+    return (f"{verb} coasting before braking after the next startup? The car coasts with the gas off before it uses the brakes, " +
+            "with a buffer so it does not flip between gas and coasting. Experimental: tested only in replay.")
   raise ValueError("Unsupported vehicle preference")

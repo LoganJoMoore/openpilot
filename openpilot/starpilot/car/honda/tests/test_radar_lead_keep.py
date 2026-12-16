@@ -51,8 +51,10 @@ def test_left_lane_track_is_not_kept():
 
 def test_non_closing_track_is_not_kept():
   track = make_track(39, d_rel=28.1, y_rel=-0.86, v_rel=0.5, cnt=342, v_ego=V_EGO)
-  tracks = {39: track}
-  assert match_vision_to_track(V_EGO, NINE_E_LEAD, tracks, preferred_track_id=39) is None
+  # the in-path keep needs a closing track. StarPilot 7.1.0's moving-lead keep (kept alongside it in the sync) still
+  # rides an in-lane moving lead through this farther vision reading, bounded by the policy's grace.
+  assert not in_path_radar_keep(track, NINE_E_LEAD)
+  assert match_vision_to_track(V_EGO, NINE_E_LEAD, {39: track}, preferred_track_id=39) is track
 
 
 def test_track_farther_than_vision_lead_is_not_kept():

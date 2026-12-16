@@ -161,12 +161,12 @@ def test_angle_image_selects_angle_mode_with_profile_10():
   ci = rdx()
   assert ci.CP.flags & HondaFlags.MEPS_ANGLE_MODE and ci.CP.steerControlType == structs.CarParams.SteerControlType.angle
   param = ci.CP.safetyConfigs[-1].safetyParam
-  assert PROFILE.index == 10 and param & HondaSafetyFlags.MEPS_ANGLE
+  assert PROFILE.index == 10 and param & HondaSafetyFlags.ANGLE
   assert (param & PROFILE_BITS) == safety_param_bits(PROFILE) == (2 << 13) | (1 << 8)   # profile bit 3 = safety param bit 8
   assert ci.CP.steerRatio == pytest.approx(OWN_GEOMETRY[CAR.ACURA_RDX_3G].steer_ratio) == pytest.approx(16.79)         # paramsd starts at the on-center ratio, not 11.95
   assert ci.CP.maxLateralAccel == 3.0                               # the torque bar's angle-mode scale (ISO)
-  assert ci.CC.angle_sender.profile is PROFILE and ci.CC.angle_sender.linear
-  assert ci.CS.eps_cal_status.enabled and ci.CS.linear_angle.required
+  assert ci.CC.angle_sender.profile is PROFILE
+  assert ci.CS.eps_cal_status.enabled
   assert ci.CS.eps_cal_status.carry and ci.CS.linear_angle.from_carry and not ci.CS.linear_angle.from_14a
 
 
@@ -175,7 +175,7 @@ def test_angle_image_selects_angle_mode_with_profile_10():
 def test_other_images_and_setting_off_keep_torque_mode(fw, angle):
   ci = rdx(fw, angle)
   assert not ci.CP.flags & HondaFlags.MEPS_ANGLE_MODE and ci.CP.steerControlType == structs.CarParams.SteerControlType.torque
-  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.MEPS_ANGLE | 0xE000)
+  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.ANGLE | 0xE000)
   assert not ci.CS.linear_angle.from_carry
   assert ci.CC.angle_sender is None
   assert not ci.CS.eps_cal_status.enabled and not ci.CS.linear_angle.enabled

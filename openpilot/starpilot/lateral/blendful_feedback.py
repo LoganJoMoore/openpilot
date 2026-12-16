@@ -13,7 +13,7 @@ SERVICE = 'starpilotBlendfulState'
 VERSION = 1
 
 
-def feedback_message(blendful, *, model_valid: bool, model_mono_time: int):
+def feedback_message(blendful, *, model_valid: bool, model_mono_time: int, enabled: bool = False):
   event = messaging.new_message(SERVICE, valid=model_valid)
   state = event.starpilotBlendfulState
   state.version = VERSION
@@ -25,6 +25,7 @@ def feedback_message(blendful, *, model_valid: bool, model_mono_time: int):
   state.rightProb = float(blendful.r_prob)
   state.laneWidth = float(blendful.lane_width.x)
   state.modelMonoTime = model_mono_time
+  state.enabled = bool(enabled)
   return event
 
 

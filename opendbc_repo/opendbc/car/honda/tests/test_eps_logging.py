@@ -39,8 +39,12 @@ def test_mixed_nonlogging_eps_still_refuses_modified_profile(other):
   assert not cp.flags & HondaFlags.EPS_MODIFIED
 
 
-def test_angle_loop_eps_ignores_logged_diagnostic_response():
+def test_recorded_custom_angle_eps_steers_by_angle():
   cp = params(CAR.HONDA_ACCORD, [eps(ANGLE), eps(SERIAL, logging=True)])
+  assert not cp.dashcamOnly
+  assert cp.flags & HondaFlags.EPS_ANGLE_LOOP_FW
+  assert cp.steerControlType == structs.CarParams.SteerControlType.angle
+  assert not cp.flags & HondaFlags.EPS_MODIFIED
   assert cp.flags & HondaFlags.EPS_ANGLE_LOOP_FW and not cp.dashcamOnly
   assert cp.to_dict() == params(CAR.HONDA_ACCORD, [eps(ANGLE)]).to_dict()
 

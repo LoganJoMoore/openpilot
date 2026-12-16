@@ -132,6 +132,8 @@ enum class EventName_91f1992a1f77fb03: uint16_t {
   BIG_MODEL_FAILED,
   CAR_NOT_READY,
   USER_BOOKMARK_NOT_PAIRED,
+  STARTUP_CRUISE_CANCELED,
+  SLEEP_WARNING,
 };
 CAPNP_DECLARE_ENUM(EventName, 91f1992a1f77fb03);
 CAPNP_DECLARE_SCHEMA(d692e23d1a247d99);
@@ -623,6 +625,7 @@ enum class MonitoringPolicy_fc59c1779c0b5d25: uint16_t {
 };
 CAPNP_DECLARE_ENUM(MonitoringPolicy, fc59c1779c0b5d25);
 CAPNP_DECLARE_SCHEMA(e00d55cd16ef95ac);
+CAPNP_DECLARE_SCHEMA(82aa055a81ecaf04);
 CAPNP_DECLARE_SCHEMA(fea3f4cb7265dd75);
 CAPNP_DECLARE_SCHEMA(d33df88c8626ec40);
 CAPNP_DECLARE_SCHEMA(f35f5f0c8b6ed5fc);
@@ -686,6 +689,9 @@ CAPNP_DECLARE_SCHEMA(dc24138990726023);
 CAPNP_DECLARE_SCHEMA(ef0efc1e7e7ead89);
 CAPNP_DECLARE_SCHEMA(a4e671db37b8ade5);
 CAPNP_DECLARE_SCHEMA(8795cd2944faeab6);
+CAPNP_DECLARE_SCHEMA(b1ae0e686d484918);
+CAPNP_DECLARE_SCHEMA(8f74fef482a60e39);
+CAPNP_DECLARE_SCHEMA(c9374ce5fa5bdfef);
 CAPNP_DECLARE_SCHEMA(d314cfd957229c11);
 
 }  // namespace schemas
@@ -2675,11 +2681,27 @@ struct DriverMonitoringState::VisionPolicyState {
   class Reader;
   class Builder;
   class Pipeline;
+  struct AlwaysOnSleep;
   struct DistractedTypes;
   struct Pose;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(e00d55cd16ef95ac, 1, 2)
+    CAPNP_DECLARE_STRUCT_HEADER(e00d55cd16ef95ac, 1, 3)
+    #if !CAPNP_LITE
+    static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
+    #endif  // !CAPNP_LITE
+  };
+};
+
+struct DriverMonitoringState::VisionPolicyState::AlwaysOnSleep {
+  AlwaysOnSleep() = delete;
+
+  class Reader;
+  class Builder;
+  class Pipeline;
+
+  struct _capnpPrivate {
+    CAPNP_DECLARE_STRUCT_HEADER(82aa055a81ecaf04, 2, 0)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -3182,6 +3204,53 @@ struct Touch {
   };
 };
 
+struct XcpRadar {
+  XcpRadar() = delete;
+
+  class Reader;
+  class Builder;
+  class Pipeline;
+  struct OpTrack;
+  struct Slot;
+
+  struct _capnpPrivate {
+    CAPNP_DECLARE_STRUCT_HEADER(b1ae0e686d484918, 5, 3)
+    #if !CAPNP_LITE
+    static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
+    #endif  // !CAPNP_LITE
+  };
+};
+
+struct XcpRadar::OpTrack {
+  OpTrack() = delete;
+
+  class Reader;
+  class Builder;
+  class Pipeline;
+
+  struct _capnpPrivate {
+    CAPNP_DECLARE_STRUCT_HEADER(8f74fef482a60e39, 2, 0)
+    #if !CAPNP_LITE
+    static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
+    #endif  // !CAPNP_LITE
+  };
+};
+
+struct XcpRadar::Slot {
+  Slot() = delete;
+
+  class Reader;
+  class Builder;
+  class Pipeline;
+
+  struct _capnpPrivate {
+    CAPNP_DECLARE_STRUCT_HEADER(c9374ce5fa5bdfef, 15, 3)
+    #if !CAPNP_LITE
+    static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
+    #endif  // !CAPNP_LITE
+  };
+};
+
 struct Event {
   Event() = delete;
 
@@ -3342,6 +3411,7 @@ struct Event {
     CHESTNUT_STATE,
     CHESTNUT_GPU_STATE,
     STARPILOT_BLENDFUL_STATE,
+    XCP_RADAR,
   };
 
   struct _capnpPrivate {
@@ -19205,6 +19275,10 @@ public:
 
   inline  ::int8_t getLockoutCount() const;
 
+  inline bool getLockoutUntilRestart() const;
+
+  inline  ::int8_t getSleepAlert1Count() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -19290,6 +19364,12 @@ public:
   inline  ::int8_t getLockoutCount();
   inline void setLockoutCount( ::int8_t value);
 
+  inline bool getLockoutUntilRestart();
+  inline void setLockoutUntilRestart(bool value);
+
+  inline  ::int8_t getSleepAlert1Count();
+  inline void setSleepAlert1Count( ::int8_t value);
+
 private:
   ::capnp::_::StructBuilder _builder;
   template <typename, ::capnp::Kind>
@@ -19355,6 +19435,9 @@ public:
 
   inline  ::int8_t getUncertainOffroadAlertPercent() const;
 
+  inline bool hasAlwaysOnSleep() const;
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader getAlwaysOnSleep() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -19415,6 +19498,13 @@ public:
   inline  ::int8_t getUncertainOffroadAlertPercent();
   inline void setUncertainOffroadAlertPercent( ::int8_t value);
 
+  inline bool hasAlwaysOnSleep();
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder getAlwaysOnSleep();
+  inline void setAlwaysOnSleep( ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader value);
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder initAlwaysOnSleep();
+  inline void adoptAlwaysOnSleep(::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>&& value);
+  inline ::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep> disownAlwaysOnSleep();
+
 private:
   ::capnp::_::StructBuilder _builder;
   template <typename, ::capnp::Kind>
@@ -19435,6 +19525,93 @@ public:
 
   inline  ::cereal::DriverMonitoringState::VisionPolicyState::DistractedTypes::Pipeline getDistractedTypes();
   inline  ::cereal::DriverMonitoringState::VisionPolicyState::Pose::Pipeline getPose();
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline getAlwaysOnSleep();
+private:
+  ::capnp::AnyPointer::Pipeline _typeless;
+  friend class ::capnp::PipelineHook;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+};
+#endif  // !CAPNP_LITE
+
+class DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader {
+public:
+  typedef AlwaysOnSleep Reads;
+
+  Reader() = default;
+  inline explicit Reader(::capnp::_::StructReader base): _reader(base) {}
+
+  inline ::capnp::MessageSize totalSize() const {
+    return _reader.totalSize().asPublic();
+  }
+
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const {
+    return ::capnp::_::structString(_reader, *_capnpPrivate::brand());
+  }
+#endif  // !CAPNP_LITE
+
+  inline bool getWarning() const;
+
+  inline  ::uint32_t getValidCount() const;
+
+  inline  ::uint32_t getCooldownCount() const;
+
+private:
+  ::capnp::_::StructReader _reader;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::List;
+  friend class ::capnp::MessageBuilder;
+  friend class ::capnp::Orphanage;
+};
+
+class DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder {
+public:
+  typedef AlwaysOnSleep Builds;
+
+  Builder() = delete;  // Deleted to discourage incorrect usage.
+                       // You can explicitly initialize to nullptr instead.
+  inline Builder(decltype(nullptr)) {}
+  inline explicit Builder(::capnp::_::StructBuilder base): _builder(base) {}
+  inline operator Reader() const { return Reader(_builder.asReader()); }
+  inline Reader asReader() const { return *this; }
+
+  inline ::capnp::MessageSize totalSize() const { return asReader().totalSize(); }
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const { return asReader().toString(); }
+#endif  // !CAPNP_LITE
+
+  inline bool getWarning();
+  inline void setWarning(bool value);
+
+  inline  ::uint32_t getValidCount();
+  inline void setValidCount( ::uint32_t value);
+
+  inline  ::uint32_t getCooldownCount();
+  inline void setCooldownCount( ::uint32_t value);
+
+private:
+  ::capnp::_::StructBuilder _builder;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  friend class ::capnp::Orphanage;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+};
+
+#if !CAPNP_LITE
+class DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline {
+public:
+  typedef AlwaysOnSleep Pipelines;
+
+  inline Pipeline(decltype(nullptr)): _typeless(nullptr) {}
+  inline explicit Pipeline(::capnp::AnyPointer::Pipeline&& typeless)
+      : _typeless(kj::mv(typeless)) {}
+
 private:
   ::capnp::AnyPointer::Pipeline _typeless;
   friend class ::capnp::PipelineHook;
@@ -22763,6 +22940,479 @@ private:
 };
 #endif  // !CAPNP_LITE
 
+class XcpRadar::Reader {
+public:
+  typedef XcpRadar Reads;
+
+  Reader() = default;
+  inline explicit Reader(::capnp::_::StructReader base): _reader(base) {}
+
+  inline ::capnp::MessageSize totalSize() const {
+    return _reader.totalSize().asPublic();
+  }
+
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const {
+    return ::capnp::_::structString(_reader, *_capnpPrivate::brand());
+  }
+#endif  // !CAPNP_LITE
+
+  inline  ::uint64_t getMonoNs() const;
+
+  inline float getVEgo() const;
+
+  inline  ::int8_t getLeadSlot() const;
+
+  inline bool hasLeadSource() const;
+  inline  ::capnp::Text::Reader getLeadSource() const;
+
+  inline bool hasTargets() const;
+  inline  ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Reader getTargets() const;
+
+  inline bool hasOpTracks() const;
+  inline  ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Reader getOpTracks() const;
+
+  inline  ::uint32_t getConsecutiveF4Timeouts() const;
+
+  inline  ::uint32_t getF4Timeouts() const;
+
+  inline  ::uint32_t getWaybTimeouts() const;
+
+  inline  ::uint32_t getHandshakeTimeouts() const;
+
+  inline  ::uint32_t getDrainDiscards() const;
+
+private:
+  ::capnp::_::StructReader _reader;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::List;
+  friend class ::capnp::MessageBuilder;
+  friend class ::capnp::Orphanage;
+};
+
+class XcpRadar::Builder {
+public:
+  typedef XcpRadar Builds;
+
+  Builder() = delete;  // Deleted to discourage incorrect usage.
+                       // You can explicitly initialize to nullptr instead.
+  inline Builder(decltype(nullptr)) {}
+  inline explicit Builder(::capnp::_::StructBuilder base): _builder(base) {}
+  inline operator Reader() const { return Reader(_builder.asReader()); }
+  inline Reader asReader() const { return *this; }
+
+  inline ::capnp::MessageSize totalSize() const { return asReader().totalSize(); }
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const { return asReader().toString(); }
+#endif  // !CAPNP_LITE
+
+  inline  ::uint64_t getMonoNs();
+  inline void setMonoNs( ::uint64_t value);
+
+  inline float getVEgo();
+  inline void setVEgo(float value);
+
+  inline  ::int8_t getLeadSlot();
+  inline void setLeadSlot( ::int8_t value);
+
+  inline bool hasLeadSource();
+  inline  ::capnp::Text::Builder getLeadSource();
+  inline void setLeadSource( ::capnp::Text::Reader value);
+  inline  ::capnp::Text::Builder initLeadSource(unsigned int size);
+  inline void adoptLeadSource(::capnp::Orphan< ::capnp::Text>&& value);
+  inline ::capnp::Orphan< ::capnp::Text> disownLeadSource();
+
+  inline bool hasTargets();
+  inline  ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Builder getTargets();
+  inline void setTargets( ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Reader value);
+  inline  ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Builder initTargets(unsigned int size);
+  inline void adoptTargets(::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>&& value);
+  inline ::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>> disownTargets();
+
+  inline bool hasOpTracks();
+  inline  ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Builder getOpTracks();
+  inline void setOpTracks( ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Reader value);
+  inline  ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Builder initOpTracks(unsigned int size);
+  inline void adoptOpTracks(::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>&& value);
+  inline ::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>> disownOpTracks();
+
+  inline  ::uint32_t getConsecutiveF4Timeouts();
+  inline void setConsecutiveF4Timeouts( ::uint32_t value);
+
+  inline  ::uint32_t getF4Timeouts();
+  inline void setF4Timeouts( ::uint32_t value);
+
+  inline  ::uint32_t getWaybTimeouts();
+  inline void setWaybTimeouts( ::uint32_t value);
+
+  inline  ::uint32_t getHandshakeTimeouts();
+  inline void setHandshakeTimeouts( ::uint32_t value);
+
+  inline  ::uint32_t getDrainDiscards();
+  inline void setDrainDiscards( ::uint32_t value);
+
+private:
+  ::capnp::_::StructBuilder _builder;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  friend class ::capnp::Orphanage;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+};
+
+#if !CAPNP_LITE
+class XcpRadar::Pipeline {
+public:
+  typedef XcpRadar Pipelines;
+
+  inline Pipeline(decltype(nullptr)): _typeless(nullptr) {}
+  inline explicit Pipeline(::capnp::AnyPointer::Pipeline&& typeless)
+      : _typeless(kj::mv(typeless)) {}
+
+private:
+  ::capnp::AnyPointer::Pipeline _typeless;
+  friend class ::capnp::PipelineHook;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+};
+#endif  // !CAPNP_LITE
+
+class XcpRadar::OpTrack::Reader {
+public:
+  typedef OpTrack Reads;
+
+  Reader() = default;
+  inline explicit Reader(::capnp::_::StructReader base): _reader(base) {}
+
+  inline ::capnp::MessageSize totalSize() const {
+    return _reader.totalSize().asPublic();
+  }
+
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const {
+    return ::capnp::_::structString(_reader, *_capnpPrivate::brand());
+  }
+#endif  // !CAPNP_LITE
+
+  inline  ::int32_t getTid() const;
+
+  inline float getDRel() const;
+
+  inline float getYRel() const;
+
+  inline float getVRel() const;
+
+private:
+  ::capnp::_::StructReader _reader;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::List;
+  friend class ::capnp::MessageBuilder;
+  friend class ::capnp::Orphanage;
+};
+
+class XcpRadar::OpTrack::Builder {
+public:
+  typedef OpTrack Builds;
+
+  Builder() = delete;  // Deleted to discourage incorrect usage.
+                       // You can explicitly initialize to nullptr instead.
+  inline Builder(decltype(nullptr)) {}
+  inline explicit Builder(::capnp::_::StructBuilder base): _builder(base) {}
+  inline operator Reader() const { return Reader(_builder.asReader()); }
+  inline Reader asReader() const { return *this; }
+
+  inline ::capnp::MessageSize totalSize() const { return asReader().totalSize(); }
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const { return asReader().toString(); }
+#endif  // !CAPNP_LITE
+
+  inline  ::int32_t getTid();
+  inline void setTid( ::int32_t value);
+
+  inline float getDRel();
+  inline void setDRel(float value);
+
+  inline float getYRel();
+  inline void setYRel(float value);
+
+  inline float getVRel();
+  inline void setVRel(float value);
+
+private:
+  ::capnp::_::StructBuilder _builder;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  friend class ::capnp::Orphanage;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+};
+
+#if !CAPNP_LITE
+class XcpRadar::OpTrack::Pipeline {
+public:
+  typedef OpTrack Pipelines;
+
+  inline Pipeline(decltype(nullptr)): _typeless(nullptr) {}
+  inline explicit Pipeline(::capnp::AnyPointer::Pipeline&& typeless)
+      : _typeless(kj::mv(typeless)) {}
+
+private:
+  ::capnp::AnyPointer::Pipeline _typeless;
+  friend class ::capnp::PipelineHook;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+};
+#endif  // !CAPNP_LITE
+
+class XcpRadar::Slot::Reader {
+public:
+  typedef Slot Reads;
+
+  Reader() = default;
+  inline explicit Reader(::capnp::_::StructReader base): _reader(base) {}
+
+  inline ::capnp::MessageSize totalSize() const {
+    return _reader.totalSize().asPublic();
+  }
+
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const {
+    return ::capnp::_::structString(_reader, *_capnpPrivate::brand());
+  }
+#endif  // !CAPNP_LITE
+
+  inline  ::uint8_t getSlot() const;
+
+  inline  ::uint32_t getRadarTrackId() const;
+
+  inline float getDRelM() const;
+
+  inline float getVRelMps() const;
+
+  inline float getYRelM() const;
+
+  inline float getVyRelMps() const;
+
+  inline float getAxMps2() const;
+
+  inline  ::uint32_t getFlags() const;
+
+  inline  ::uint32_t getSubflags() const;
+
+  inline  ::uint32_t getAge() const;
+
+  inline  ::uint32_t getQual() const;
+
+  inline  ::uint32_t getClsConf() const;
+
+  inline bool hasStage() const;
+  inline  ::capnp::Text::Reader getStage() const;
+
+  inline bool hasFwStage() const;
+  inline  ::capnp::Text::Reader getFwStage() const;
+
+  inline bool getMeasured() const;
+
+  inline bool hasConfBand() const;
+  inline  ::capnp::Text::Reader getConfBand() const;
+
+  inline bool getGhost() const;
+
+  inline bool getInPath() const;
+
+  inline bool getTrustAccel() const;
+
+  inline float getKinAgeMs() const;
+
+  inline  ::int32_t getOpTrackId() const;
+
+  inline float getOpDRel() const;
+
+  inline float getOpMatchDistM() const;
+
+  inline  ::uint64_t getKinUpdatedNs() const;
+
+  inline  ::uint64_t getKinChangedNs() const;
+
+  inline  ::uint32_t getKinValueChanges() const;
+
+  inline  ::uint64_t getLatUpdatedNs() const;
+
+  inline  ::uint64_t getAgeUpdatedNs() const;
+
+  inline  ::uint64_t getFlagsUpdatedNs() const;
+
+  inline  ::uint64_t getUpdatedNs() const;
+
+  inline float getLastRttMs() const;
+
+private:
+  ::capnp::_::StructReader _reader;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::List;
+  friend class ::capnp::MessageBuilder;
+  friend class ::capnp::Orphanage;
+};
+
+class XcpRadar::Slot::Builder {
+public:
+  typedef Slot Builds;
+
+  Builder() = delete;  // Deleted to discourage incorrect usage.
+                       // You can explicitly initialize to nullptr instead.
+  inline Builder(decltype(nullptr)) {}
+  inline explicit Builder(::capnp::_::StructBuilder base): _builder(base) {}
+  inline operator Reader() const { return Reader(_builder.asReader()); }
+  inline Reader asReader() const { return *this; }
+
+  inline ::capnp::MessageSize totalSize() const { return asReader().totalSize(); }
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const { return asReader().toString(); }
+#endif  // !CAPNP_LITE
+
+  inline  ::uint8_t getSlot();
+  inline void setSlot( ::uint8_t value);
+
+  inline  ::uint32_t getRadarTrackId();
+  inline void setRadarTrackId( ::uint32_t value);
+
+  inline float getDRelM();
+  inline void setDRelM(float value);
+
+  inline float getVRelMps();
+  inline void setVRelMps(float value);
+
+  inline float getYRelM();
+  inline void setYRelM(float value);
+
+  inline float getVyRelMps();
+  inline void setVyRelMps(float value);
+
+  inline float getAxMps2();
+  inline void setAxMps2(float value);
+
+  inline  ::uint32_t getFlags();
+  inline void setFlags( ::uint32_t value);
+
+  inline  ::uint32_t getSubflags();
+  inline void setSubflags( ::uint32_t value);
+
+  inline  ::uint32_t getAge();
+  inline void setAge( ::uint32_t value);
+
+  inline  ::uint32_t getQual();
+  inline void setQual( ::uint32_t value);
+
+  inline  ::uint32_t getClsConf();
+  inline void setClsConf( ::uint32_t value);
+
+  inline bool hasStage();
+  inline  ::capnp::Text::Builder getStage();
+  inline void setStage( ::capnp::Text::Reader value);
+  inline  ::capnp::Text::Builder initStage(unsigned int size);
+  inline void adoptStage(::capnp::Orphan< ::capnp::Text>&& value);
+  inline ::capnp::Orphan< ::capnp::Text> disownStage();
+
+  inline bool hasFwStage();
+  inline  ::capnp::Text::Builder getFwStage();
+  inline void setFwStage( ::capnp::Text::Reader value);
+  inline  ::capnp::Text::Builder initFwStage(unsigned int size);
+  inline void adoptFwStage(::capnp::Orphan< ::capnp::Text>&& value);
+  inline ::capnp::Orphan< ::capnp::Text> disownFwStage();
+
+  inline bool getMeasured();
+  inline void setMeasured(bool value);
+
+  inline bool hasConfBand();
+  inline  ::capnp::Text::Builder getConfBand();
+  inline void setConfBand( ::capnp::Text::Reader value);
+  inline  ::capnp::Text::Builder initConfBand(unsigned int size);
+  inline void adoptConfBand(::capnp::Orphan< ::capnp::Text>&& value);
+  inline ::capnp::Orphan< ::capnp::Text> disownConfBand();
+
+  inline bool getGhost();
+  inline void setGhost(bool value);
+
+  inline bool getInPath();
+  inline void setInPath(bool value);
+
+  inline bool getTrustAccel();
+  inline void setTrustAccel(bool value);
+
+  inline float getKinAgeMs();
+  inline void setKinAgeMs(float value);
+
+  inline  ::int32_t getOpTrackId();
+  inline void setOpTrackId( ::int32_t value);
+
+  inline float getOpDRel();
+  inline void setOpDRel(float value);
+
+  inline float getOpMatchDistM();
+  inline void setOpMatchDistM(float value);
+
+  inline  ::uint64_t getKinUpdatedNs();
+  inline void setKinUpdatedNs( ::uint64_t value);
+
+  inline  ::uint64_t getKinChangedNs();
+  inline void setKinChangedNs( ::uint64_t value);
+
+  inline  ::uint32_t getKinValueChanges();
+  inline void setKinValueChanges( ::uint32_t value);
+
+  inline  ::uint64_t getLatUpdatedNs();
+  inline void setLatUpdatedNs( ::uint64_t value);
+
+  inline  ::uint64_t getAgeUpdatedNs();
+  inline void setAgeUpdatedNs( ::uint64_t value);
+
+  inline  ::uint64_t getFlagsUpdatedNs();
+  inline void setFlagsUpdatedNs( ::uint64_t value);
+
+  inline  ::uint64_t getUpdatedNs();
+  inline void setUpdatedNs( ::uint64_t value);
+
+  inline float getLastRttMs();
+  inline void setLastRttMs(float value);
+
+private:
+  ::capnp::_::StructBuilder _builder;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  friend class ::capnp::Orphanage;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+};
+
+#if !CAPNP_LITE
+class XcpRadar::Slot::Pipeline {
+public:
+  typedef Slot Pipelines;
+
+  inline Pipeline(decltype(nullptr)): _typeless(nullptr) {}
+  inline explicit Pipeline(::capnp::AnyPointer::Pipeline&& typeless)
+      : _typeless(kj::mv(typeless)) {}
+
+private:
+  ::capnp::AnyPointer::Pipeline _typeless;
+  friend class ::capnp::PipelineHook;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+};
+#endif  // !CAPNP_LITE
+
 class Event::Reader {
 public:
   typedef Event Reads;
@@ -23396,6 +24046,10 @@ public:
   inline bool isStarpilotBlendfulState() const;
   inline bool hasStarpilotBlendfulState() const;
   inline  ::cereal::StarPilotBlendfulState::Reader getStarpilotBlendfulState() const;
+
+  inline bool isXcpRadar() const;
+  inline bool hasXcpRadar() const;
+  inline  ::cereal::XcpRadar::Reader getXcpRadar() const;
 
 private:
   ::capnp::_::StructReader _reader;
@@ -24655,6 +25309,14 @@ public:
   inline  ::cereal::StarPilotBlendfulState::Builder initStarpilotBlendfulState();
   inline void adoptStarpilotBlendfulState(::capnp::Orphan< ::cereal::StarPilotBlendfulState>&& value);
   inline ::capnp::Orphan< ::cereal::StarPilotBlendfulState> disownStarpilotBlendfulState();
+
+  inline bool isXcpRadar();
+  inline bool hasXcpRadar();
+  inline  ::cereal::XcpRadar::Builder getXcpRadar();
+  inline void setXcpRadar( ::cereal::XcpRadar::Reader value);
+  inline  ::cereal::XcpRadar::Builder initXcpRadar();
+  inline void adoptXcpRadar(::capnp::Orphan< ::cereal::XcpRadar>&& value);
+  inline ::capnp::Orphan< ::cereal::XcpRadar> disownXcpRadar();
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -48365,6 +49027,34 @@ inline void DriverMonitoringState::Builder::setLockoutCount( ::int8_t value) {
       ::capnp::bounded<10>() * ::capnp::ELEMENTS, value);
 }
 
+inline bool DriverMonitoringState::Reader::getLockoutUntilRestart() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline bool DriverMonitoringState::Builder::getLockoutUntilRestart() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::Builder::setLockoutUntilRestart(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::int8_t DriverMonitoringState::Reader::getSleepAlert1Count() const {
+  return _reader.getDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+
+inline  ::int8_t DriverMonitoringState::Builder::getSleepAlert1Count() {
+  return _builder.getDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::Builder::setSleepAlert1Count( ::int8_t value) {
+  _builder.setDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value);
+}
+
 inline  ::int8_t DriverMonitoringState::VisionPolicyState::Reader::getAwarenessPercent() const {
   return _reader.getDataField< ::int8_t>(
       ::capnp::bounded<0>() * ::capnp::ELEMENTS);
@@ -48525,6 +49215,87 @@ inline  ::int8_t DriverMonitoringState::VisionPolicyState::Builder::getUncertain
 inline void DriverMonitoringState::VisionPolicyState::Builder::setUncertainOffroadAlertPercent( ::int8_t value) {
   _builder.setDataField< ::int8_t>(
       ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool DriverMonitoringState::VisionPolicyState::Reader::hasAlwaysOnSleep() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline bool DriverMonitoringState::VisionPolicyState::Builder::hasAlwaysOnSleep() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader DriverMonitoringState::VisionPolicyState::Reader::getAlwaysOnSleep() const {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::get(_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder DriverMonitoringState::VisionPolicyState::Builder::getAlwaysOnSleep() {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::get(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+#if !CAPNP_LITE
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline DriverMonitoringState::VisionPolicyState::Pipeline::getAlwaysOnSleep() {
+  return  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline(_typeless.getPointerField(2));
+}
+#endif  // !CAPNP_LITE
+inline void DriverMonitoringState::VisionPolicyState::Builder::setAlwaysOnSleep( ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader value) {
+  ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::set(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), value);
+}
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder DriverMonitoringState::VisionPolicyState::Builder::initAlwaysOnSleep() {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::init(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline void DriverMonitoringState::VisionPolicyState::Builder::adoptAlwaysOnSleep(
+    ::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>&& value) {
+  ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::adopt(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep> DriverMonitoringState::VisionPolicyState::Builder::disownAlwaysOnSleep() {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::disown(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+
+inline bool DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader::getWarning() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline bool DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::getWarning() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::setWarning(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader::getValidCount() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::getValidCount() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::setValidCount( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader::getCooldownCount() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::getCooldownCount() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::setCooldownCount( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
 }
 
 inline bool DriverMonitoringState::VisionPolicyState::DistractedTypes::Reader::getPose() const {
@@ -51764,6 +52535,770 @@ inline  ::int32_t Touch::Builder::getValue() {
 inline void Touch::Builder::setValue( ::int32_t value) {
   _builder.setDataField< ::int32_t>(
       ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t XcpRadar::Reader::getMonoNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Builder::getMonoNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setMonoNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Reader::getVEgo() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Builder::getVEgo() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setVEgo(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::int8_t XcpRadar::Reader::getLeadSlot() const {
+  return _reader.getDataField< ::int8_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, -1);
+}
+
+inline  ::int8_t XcpRadar::Builder::getLeadSlot() {
+  return _builder.getDataField< ::int8_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, -1);
+}
+inline void XcpRadar::Builder::setLeadSlot( ::int8_t value) {
+  _builder.setDataField< ::int8_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, value, -1);
+}
+
+inline bool XcpRadar::Reader::hasLeadSource() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline bool XcpRadar::Builder::hasLeadSource() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::Text::Reader XcpRadar::Reader::getLeadSource() const {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline  ::capnp::Text::Builder XcpRadar::Builder::getLeadSource() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline void XcpRadar::Builder::setLeadSource( ::capnp::Text::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::set(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::Text::Builder XcpRadar::Builder::initLeadSource(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::init(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), size);
+}
+inline void XcpRadar::Builder::adoptLeadSource(
+    ::capnp::Orphan< ::capnp::Text>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::adopt(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::Text> XcpRadar::Builder::disownLeadSource() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::disown(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+
+inline bool XcpRadar::Reader::hasTargets() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS).isNull();
+}
+inline bool XcpRadar::Builder::hasTargets() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Reader XcpRadar::Reader::getTargets() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>::get(_reader.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Builder XcpRadar::Builder::getTargets() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>::get(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS));
+}
+inline void XcpRadar::Builder::setTargets( ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>::set(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>::Builder XcpRadar::Builder::initTargets(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>::init(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS), size);
+}
+inline void XcpRadar::Builder::adoptTargets(
+    ::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>> XcpRadar::Builder::disownTargets() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::Slot,  ::capnp::Kind::STRUCT>>::disown(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS));
+}
+
+inline bool XcpRadar::Reader::hasOpTracks() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline bool XcpRadar::Builder::hasOpTracks() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Reader XcpRadar::Reader::getOpTracks() const {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>::get(_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline  ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Builder XcpRadar::Builder::getOpTracks() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>::get(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline void XcpRadar::Builder::setOpTracks( ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>::set(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>::Builder XcpRadar::Builder::initOpTracks(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>::init(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), size);
+}
+inline void XcpRadar::Builder::adoptOpTracks(
+    ::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>::adopt(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>> XcpRadar::Builder::disownOpTracks() {
+  return ::capnp::_::PointerHelpers< ::capnp::List< ::cereal::XcpRadar::OpTrack,  ::capnp::Kind::STRUCT>>::disown(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+
+inline  ::uint32_t XcpRadar::Reader::getConsecutiveF4Timeouts() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Builder::getConsecutiveF4Timeouts() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setConsecutiveF4Timeouts( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Reader::getF4Timeouts() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Builder::getF4Timeouts() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setF4Timeouts( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Reader::getWaybTimeouts() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Builder::getWaybTimeouts() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setWaybTimeouts( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Reader::getHandshakeTimeouts() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Builder::getHandshakeTimeouts() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setHandshakeTimeouts( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Reader::getDrainDiscards() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Builder::getDrainDiscards() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Builder::setDrainDiscards( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::int32_t XcpRadar::OpTrack::Reader::getTid() const {
+  return _reader.getDataField< ::int32_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline  ::int32_t XcpRadar::OpTrack::Builder::getTid() {
+  return _builder.getDataField< ::int32_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::OpTrack::Builder::setTid( ::int32_t value) {
+  _builder.setDataField< ::int32_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::OpTrack::Reader::getDRel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::OpTrack::Builder::getDRel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::OpTrack::Builder::setDRel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::OpTrack::Reader::getYRel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::OpTrack::Builder::getYRel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::OpTrack::Builder::setYRel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::OpTrack::Reader::getVRel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::OpTrack::Builder::getVRel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::OpTrack::Builder::setVRel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t XcpRadar::Slot::Reader::getSlot() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t XcpRadar::Slot::Builder::getSlot() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setSlot( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getRadarTrackId() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getRadarTrackId() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setRadarTrackId( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getDRelM() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getDRelM() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setDRelM(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getVRelMps() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getVRelMps() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setVRelMps(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getYRelM() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getYRelM() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setYRelM(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getVyRelMps() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getVyRelMps() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setVyRelMps(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getAxMps2() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getAxMps2() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setAxMps2(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<6>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getFlags() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getFlags() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setFlags( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<7>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getSubflags() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getSubflags() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setSubflags( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getAge() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getAge() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setAge( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getQual() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getQual() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setQual( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getClsConf() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getClsConf() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setClsConf( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool XcpRadar::Slot::Reader::hasStage() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline bool XcpRadar::Slot::Builder::hasStage() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::Text::Reader XcpRadar::Slot::Reader::getStage() const {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline  ::capnp::Text::Builder XcpRadar::Slot::Builder::getStage() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline void XcpRadar::Slot::Builder::setStage( ::capnp::Text::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::set(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::Text::Builder XcpRadar::Slot::Builder::initStage(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::init(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), size);
+}
+inline void XcpRadar::Slot::Builder::adoptStage(
+    ::capnp::Orphan< ::capnp::Text>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::adopt(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::Text> XcpRadar::Slot::Builder::disownStage() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::disown(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+
+inline bool XcpRadar::Slot::Reader::hasFwStage() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS).isNull();
+}
+inline bool XcpRadar::Slot::Builder::hasFwStage() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::Text::Reader XcpRadar::Slot::Reader::getFwStage() const {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_reader.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS));
+}
+inline  ::capnp::Text::Builder XcpRadar::Slot::Builder::getFwStage() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS));
+}
+inline void XcpRadar::Slot::Builder::setFwStage( ::capnp::Text::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::set(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::Text::Builder XcpRadar::Slot::Builder::initFwStage(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::init(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS), size);
+}
+inline void XcpRadar::Slot::Builder::adoptFwStage(
+    ::capnp::Orphan< ::capnp::Text>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::adopt(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::Text> XcpRadar::Slot::Builder::disownFwStage() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::disown(_builder.getPointerField(
+      ::capnp::bounded<1>() * ::capnp::POINTERS));
+}
+
+inline bool XcpRadar::Slot::Reader::getMeasured() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+
+inline bool XcpRadar::Slot::Builder::getMeasured() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setMeasured(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool XcpRadar::Slot::Reader::hasConfBand() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline bool XcpRadar::Slot::Builder::hasConfBand() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline  ::capnp::Text::Reader XcpRadar::Slot::Reader::getConfBand() const {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline  ::capnp::Text::Builder XcpRadar::Slot::Builder::getConfBand() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::get(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline void XcpRadar::Slot::Builder::setConfBand( ::capnp::Text::Reader value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::set(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), value);
+}
+inline  ::capnp::Text::Builder XcpRadar::Slot::Builder::initConfBand(unsigned int size) {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::init(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), size);
+}
+inline void XcpRadar::Slot::Builder::adoptConfBand(
+    ::capnp::Orphan< ::capnp::Text>&& value) {
+  ::capnp::_::PointerHelpers< ::capnp::Text>::adopt(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::capnp::Text> XcpRadar::Slot::Builder::disownConfBand() {
+  return ::capnp::_::PointerHelpers< ::capnp::Text>::disown(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+
+inline bool XcpRadar::Slot::Reader::getGhost() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+
+inline bool XcpRadar::Slot::Builder::getGhost() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setGhost(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool XcpRadar::Slot::Reader::getInPath() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS);
+}
+
+inline bool XcpRadar::Slot::Builder::getInPath() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setInPath(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<10>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool XcpRadar::Slot::Reader::getTrustAccel() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+
+inline bool XcpRadar::Slot::Builder::getTrustAccel() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setTrustAccel(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getKinAgeMs() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getKinAgeMs() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setKinAgeMs(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::int32_t XcpRadar::Slot::Reader::getOpTrackId() const {
+  return _reader.getDataField< ::int32_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS, -1);
+}
+
+inline  ::int32_t XcpRadar::Slot::Builder::getOpTrackId() {
+  return _builder.getDataField< ::int32_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS, -1);
+}
+inline void XcpRadar::Slot::Builder::setOpTrackId( ::int32_t value) {
+  _builder.setDataField< ::int32_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS, value, -1);
+}
+
+inline float XcpRadar::Slot::Reader::getOpDRel() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS, 2143289344u);
+}
+
+inline float XcpRadar::Slot::Builder::getOpDRel() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS, 2143289344u);
+}
+inline void XcpRadar::Slot::Builder::setOpDRel(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS, value, 2143289344u);
+}
+
+inline float XcpRadar::Slot::Reader::getOpMatchDistM() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<15>() * ::capnp::ELEMENTS, 2143289344u);
+}
+
+inline float XcpRadar::Slot::Builder::getOpMatchDistM() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<15>() * ::capnp::ELEMENTS, 2143289344u);
+}
+inline void XcpRadar::Slot::Builder::setOpMatchDistM(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<15>() * ::capnp::ELEMENTS, value, 2143289344u);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Reader::getKinUpdatedNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Builder::getKinUpdatedNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setKinUpdatedNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<8>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Reader::getKinChangedNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Builder::getKinChangedNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setKinChangedNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Reader::getKinValueChanges() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<20>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t XcpRadar::Slot::Builder::getKinValueChanges() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<20>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setKinValueChanges( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<20>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Reader::getLatUpdatedNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Builder::getLatUpdatedNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setLatUpdatedNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Reader::getAgeUpdatedNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Builder::getAgeUpdatedNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setAgeUpdatedNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<12>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Reader::getFlagsUpdatedNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Builder::getFlagsUpdatedNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setFlagsUpdatedNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<13>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Reader::getUpdatedNs() const {
+  return _reader.getDataField< ::uint64_t>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint64_t XcpRadar::Slot::Builder::getUpdatedNs() {
+  return _builder.getDataField< ::uint64_t>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setUpdatedNs( ::uint64_t value) {
+  _builder.setDataField< ::uint64_t>(
+      ::capnp::bounded<14>() * ::capnp::ELEMENTS, value);
+}
+
+inline float XcpRadar::Slot::Reader::getLastRttMs() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS);
+}
+
+inline float XcpRadar::Slot::Builder::getLastRttMs() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS);
+}
+inline void XcpRadar::Slot::Builder::setLastRttMs(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<21>() * ::capnp::ELEMENTS, value);
 }
 
 inline  ::cereal::Event::Which Event::Reader::which() const {
@@ -60062,6 +61597,60 @@ inline ::capnp::Orphan< ::cereal::StarPilotBlendfulState> Event::Builder::disown
   KJ_IREQUIRE((which() == Event::STARPILOT_BLENDFUL_STATE),
               "Must check which() before get()ing a union member.");
   return ::capnp::_::PointerHelpers< ::cereal::StarPilotBlendfulState>::disown(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+
+inline bool Event::Reader::isXcpRadar() const {
+  return which() == Event::XCP_RADAR;
+}
+inline bool Event::Builder::isXcpRadar() {
+  return which() == Event::XCP_RADAR;
+}
+inline bool Event::Reader::hasXcpRadar() const {
+  if (which() != Event::XCP_RADAR) return false;
+  return !_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline bool Event::Builder::hasXcpRadar() {
+  if (which() != Event::XCP_RADAR) return false;
+  return !_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS).isNull();
+}
+inline  ::cereal::XcpRadar::Reader Event::Reader::getXcpRadar() const {
+  KJ_IREQUIRE((which() == Event::XCP_RADAR),
+              "Must check which() before get()ing a union member.");
+  return ::capnp::_::PointerHelpers< ::cereal::XcpRadar>::get(_reader.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline  ::cereal::XcpRadar::Builder Event::Builder::getXcpRadar() {
+  KJ_IREQUIRE((which() == Event::XCP_RADAR),
+              "Must check which() before get()ing a union member.");
+  return ::capnp::_::PointerHelpers< ::cereal::XcpRadar>::get(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline void Event::Builder::setXcpRadar( ::cereal::XcpRadar::Reader value) {
+  _builder.setDataField<Event::Which>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::XCP_RADAR);
+  ::capnp::_::PointerHelpers< ::cereal::XcpRadar>::set(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), value);
+}
+inline  ::cereal::XcpRadar::Builder Event::Builder::initXcpRadar() {
+  _builder.setDataField<Event::Which>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::XCP_RADAR);
+  return ::capnp::_::PointerHelpers< ::cereal::XcpRadar>::init(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS));
+}
+inline void Event::Builder::adoptXcpRadar(
+    ::capnp::Orphan< ::cereal::XcpRadar>&& value) {
+  _builder.setDataField<Event::Which>(
+      ::capnp::bounded<4>() * ::capnp::ELEMENTS, Event::XCP_RADAR);
+  ::capnp::_::PointerHelpers< ::cereal::XcpRadar>::adopt(_builder.getPointerField(
+      ::capnp::bounded<0>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::cereal::XcpRadar> Event::Builder::disownXcpRadar() {
+  KJ_IREQUIRE((which() == Event::XCP_RADAR),
+              "Must check which() before get()ing a union member.");
+  return ::capnp::_::PointerHelpers< ::cereal::XcpRadar>::disown(_builder.getPointerField(
       ::capnp::bounded<0>() * ::capnp::POINTERS));
 }
 

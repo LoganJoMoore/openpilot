@@ -8,7 +8,7 @@ What it adds over the shared star7 learner in bosch_longitudinal.py:
   - the gas factor scales the flat-road request only, anchored at the gas-on threshold, and the hill term is added
     on top with a 1.1 gain about the mount's 0.013 rad pitch bias.
 
-Tuned on ns against the Civic gas table [0, 2] -> [0, 1600]. star7 keeps its own Civic table [-0.2, 2] -> [0, 750]
+Tuned on ns against the Civic gas table [0, 2] -> [0, 1600]. star7 keeps its own Civic table [-0.2, 2] -> [0, 1200] (750 until 2026-12-13)
 (Peter's call, 2026-10-22). That pairing has never been driven. Evidence here: static and unit tests only.
 The CR-V 5G also uses it, with its own calibration (CRV_CALIB: owner-archive pitch bias, other fields placeholders; see there).
 Not ported: the starpilotCarState.gasLearner* log fields (they need cereal changes).
@@ -70,6 +70,16 @@ CIVIC_CALIB = GasLearnerCalib(CIVIC_PITCH_BIAS, CIVIC_HILL_GAS_GAIN, CIVIC_GAS_L
 # Evidence: static + open-loop replay only.
 CRV_PITCH_BIAS = 0.021  # rad
 CRV_CALIB = GasLearnerCalib(CRV_PITCH_BIAS, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.6)
+# Odyssey 5G MMR: on the shared learner (learn speed 50, clip 0.1-3.0) the factor wound up from 0.14 to 2.95 in about
+# 16 s during the car's response lag, and the gas it then sent implied 2-6x the accel command (overshoot at 50-57 mph,
+# no driver gas; owner reported a gas slam at highway speed). pitch_bias 0.002 rad is the median device pitch on
+# |grade| < 0.5% frames of that one drive (range 0.002-0.004; GPS grade noise caveat, one route only). Open-loop replay of
+# this calibration (start 0.5, floor 0.3, saturation guard on, hill_gain 1.0, learn speed 150) kept the effective factor at
+# 0.32-0.50 and cut the frames where implied gas exceeded the command by > 0.5 m/s^2 from 14.5% to 2.7%. Open risk: the same
+# replay under-delivers by 0.35-1.0 m/s^2 in one hard-accel window, so acceleration may feel weaker. Replay only, open
+# loop; not road-validated. gas_max 2000 is deliberately unchanged.
+ODYSSEY_PITCH_BIAS = 0.002  # rad
+ODYSSEY_CALIB = GasLearnerCalib(ODYSSEY_PITCH_BIAS, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.5)
 
 
 def safe_clamp(v: float, lo: float = HARD_LO) -> float:
@@ -101,6 +111,8 @@ class CivicGasLearner:
     self._was_engaged = False
     self.learning = False
     self.last_gas_error = 0.0
+    # False freezes every learned and applied factor (an outer loop owns the gas error); the caller sets it.
+    self.learn_enabled = True
 
   def load(self, gasfactor: float, windfactor: float):
     """Saved values start both the learned and the applied factor, so there is no startup transient."""
@@ -117,6 +129,9 @@ class CivicGasLearner:
   def update(self, accel_cmd: float, a_ego: float, gas_pedal_force: float, wind_brake_ms2: float, engaged: bool,
              gas_pressed: bool, brake_pressed: bool, v_ego: float, pitch: float, at_accel_max: bool):
     self.learning = False
+    if not self.learn_enabled:
+      self._was_engaged = False  # re-enabling starts from a fresh delay buffer
+      return self.gasfactor, self.windfactor
     if (engaged and not self._was_engaged) or gas_pressed:
       self._reset_deque(accel_cmd)
     self._was_engaged = engaged

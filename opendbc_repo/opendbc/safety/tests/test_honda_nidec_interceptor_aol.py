@@ -1,7 +1,8 @@
 import unittest
 
 from opendbc.car import structs
-from opendbc.car.honda.values import HondaSafetyFlags
+from opendbc.car.honda.angle_profiles import ANGLE_PROFILES, safety_param_bits
+from opendbc.car.honda.values import CAR, HondaSafetyFlags
 from opendbc.safety.tests.test_honda_interceptor import TestHondaInterceptor
 
 AOL_WORD = int(HondaSafetyFlags.GAS_INTERCEPTOR | HondaSafetyFlags.NIDEC_PEDAL_AOL)
@@ -145,13 +146,14 @@ class TestHondaNidecInterceptorAol(TestHondaInterceptor):
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)
 
 
-ANGLE_AOL_WORD = AOL_WORD | int(HondaSafetyFlags.MEPS_ANGLE)
+ANGLE_BITS = int(HondaSafetyFlags.ANGLE) | safety_param_bits(ANGLE_PROFILES[CAR.HONDA_CLARITY])   # the angle bit + row 11
+ANGLE_AOL_WORD = AOL_WORD | ANGLE_BITS
 
 
 class TestHondaNidecInterceptorAolClarityAngle(TestHondaNidecInterceptorAol):
   """The owner's Clarity (11-21 parity drive had no lateral): pedal interceptor + stock AOL + angle mode = hondaNidec
-  544 | 4096 with alternativeExperience 32. Panda installs 7 RX checks (baseline 5, 0x14A, interceptor) plus the AOL
-  EPS/gear pair. Every pedal-AOL case runs on that word; steering frames are angle frames at the measured wheel."""
+  544 | the angle bits (4096 | row 11) with alternativeExperience 32. Panda installs 7 RX checks (baseline 5, 0x6A2,
+  interceptor) plus the AOL EPS/gear pair. Every pedal-AOL case runs on that word; steering frames are angle frames at the measured wheel."""
 
   def setup_aol(self, word=ANGLE_AOL_WORD, ticks=20):
     super().setup_aol(word, ticks)
@@ -164,19 +166,19 @@ class TestHondaNidecInterceptorAolClarityAngle(TestHondaNidecInterceptorAol):
   def feed(self, tick, angle=True, **kw):
     super().feed(tick, **kw)
     if angle:
-      self.rx("STEERING_SENSORS", 0, {"STEER_ANGLE": 0})
+      self.rx("EPS_LINEAR_ANGLE", 0, {"LINEAR_ANGLE": 0, "PUBLISHED_ANGLE": 0})
       self.safety.safety_tick()
 
   def steer(self, torque=0x100):
     # a v3 angle frame (DRIVE, 0x4C) at the measured wheel (0); with the angle bit a torque frame (request) is refused.
     # Words without the angle bit keep the parent's torque frame (a target of 0 is "no torque" to the torque rule).
-    if not self.safety_word & int(HondaSafetyFlags.MEPS_ANGLE):
+    if not self.safety_word & int(HondaSafetyFlags.ANGLE):
       return super().steer(torque)
     values = {"STEER_TORQUE": 0, "STEER_TORQUE_REQUEST": 0, "SET_ME_X00": 0x4C, "SET_ME_X00_2": 0}
     return self.tx(self.packer.make_can_msg("STEERING_CONTROL", 0, values))
 
   def test_plain_interceptor_word_has_no_aol(self):
-    self.setup_aol(word=32 | int(HondaSafetyFlags.MEPS_ANGLE))
+    self.setup_aol(word=32 | ANGLE_BITS)
     self.safety.aol_set_host_request(3)
     self.assertEqual(self.safety.aol_get_permission_mask(), 0)
     self.assertFalse(self.steer())
@@ -197,7 +199,7 @@ class TestHondaNidecInterceptorAolClarityAngle(TestHondaNidecInterceptorAol):
     torque = {"STEER_TORQUE": 0x100, "STEER_TORQUE_REQUEST": 1}
     self.assertFalse(self.tx(self.packer.make_can_msg("STEERING_CONTROL", 0, torque)))
 
-  def test_angle_word_without_steering_sensors_never_steers(self):
+  def test_angle_word_without_the_linear_angle_never_steers(self):
     self.init(ANGLE_AOL_WORD)
     self.safety.set_aol_test_heartbeat(True)
     for tick in range(20):

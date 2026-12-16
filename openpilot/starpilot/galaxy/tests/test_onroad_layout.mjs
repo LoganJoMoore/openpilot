@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { compile } from "../web/vendor/vue/vue.esm-browser.js"
 import * as documentHelpers from "../web/js/onroad-layout-document.js"
 import * as layoutModule from "../web/js/onroad-layout.js"
 import { ONROAD_LAYOUT_TEMPLATE } from "../web/js/onroad-layout-template.js"
@@ -54,7 +55,7 @@ export function snapshot() {
   metadata.roadColorFields = [{ id: 'path', label: 'Path', default: '#30FF9CFF' },
     { id: 'pathEdge', label: 'Path edges', default: '#00FF40FF' }, { id: 'laneLines', label: 'Lane lines', default: '#FFFFFFFF' }]
   metadata.profiles.compact.widgets.speed_limit.visualInsetTop = 32
-  const document = { version: 16, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
+  const document = { version: 20, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
     layouts: Object.fromEntries(Object.entries(metadata.profiles).map(([id, profile]) => [id,
       Object.fromEntries(Object.entries(profile.widgets).map(([key, definition]) => [key,
         { ...definition.default, ...(definition.resizable ? { size: definition.resizable.default } : {}) }]))])) }
@@ -66,6 +67,17 @@ for (const name of ["layoutDocument", "previewDocument", "withDisplay", "ordered
   assert.equal(layoutModule[name], documentHelpers[name], name)
 
 const data = snapshot()
+for (const width of [50, 65, 100])
+  assert.equal(validDocument({ ...data.document, borderWidth: width }, data.metadata), true)
+for (const width of [0, 49, 51, 102, null, "60"])
+  assert.equal(validDocument({ ...data.document, borderWidth: width }, data.metadata), false)
+const borderEditor = { state: { draft: copy(data.document), notice: "" }, editable: true, projection: false,
+  recordChange: (before, group) => assert.equal(group, "borderWidth") }
+OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 55)
+assert.equal(previewDocument(borderEditor.state.draft).borderWidth, 55)
+OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 100)
+assert.deepEqual(borderEditor.state.draft, { ...data.document, borderWidth: 100 })
+assert.ok(ONROAD_LAYOUT_TEMPLATE.includes('aria-label="Edit Screen Border"'))
 const restoredCompact = copy(data)
 for (const [id, width, height, x, y] of [["max_speed", 162, 162, 0, 0], ["speed_limit", 118, 132, 330, 20]]) {
   Object.assign(restoredCompact.metadata.profiles.compact.widgets[id], { width, height, default: {x, y, enabled:true} })
@@ -134,6 +146,10 @@ for (const mutate of [
   const invalid = copy(data); mutate(invalid); assert.equal(validSnapshot(invalid), false)
 }
 assert.equal(validDocument({ ...data.document, arbitrary: 1 }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, navAutoHide: true }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, navAutoHide: "true" }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, navPopout: "pill" }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, navPopout: "tiny" }, data.metadata), false)
 assert.deepEqual(clampPlacement(data.metadata.profiles.compact, "max_speed", 999, 999), { x: 314, y: 78 })
 const resizedWheel = copy(data.document)
 resizedWheel.layouts.compact.steering_wheel.size = 70
@@ -364,6 +380,11 @@ try {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
     getItem: key => preferences.get(key) ?? null, setItem: (key, value) => preferences.set(key, value)
   } })
+  assert.equal(editor().vm.state.hiddenPreviewWidgets.compact.pip_left, true)
+  assert.equal(OnroadLayoutPage.setup({ projection: true }).state.hiddenPreviewWidgets.compact.pip_left, undefined)
+  preferences.set("gx-layout-preview-visibility-v2:comma", JSON.stringify({ compact: { pip_left: false } }))
+  assert.equal(editor().vm.state.hiddenPreviewWidgets.compact.pip_left, false)
+  preferences.delete("gx-layout-preview-visibility-v2:comma")
   const preference = editor().vm
   assert.equal(preference.state.snapEnabled, true)
   preference.toggleSnap()
@@ -621,7 +642,7 @@ assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
 assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
 // One scene dropdown, grouped, with every scene exactly once.
-assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Conditional experimental", "Speed limit"])
+assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Automatic End to End", "Speed limit"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())
 // Compact exposes its pedal and display-only states just like the large screen.
 vm.state.scene = "slc_display"
@@ -1161,8 +1182,8 @@ const displayRows = [
   { key: "DeveloperSidebar", label: "Developer Sidebar", group: "Big layout", choices: ["Off", "On"], available: true, reason: "", requires: "" },
   { key: "ShowBrakeStatus", label: "Wheel brake and acceleration colors", group: "widget", choices: ["Off", "On"], available: true, reason: "", requires: "" },
   { key: "HideLeadMarker", label: "Lead Indicator", group: "Lead car", choices: ["Off", "On"], available: true, reason: "", requires: "" },
-  { key: "LeadInfo", label: "Lead Info", group: "Lead car", choices: ["Off", "Distance", "Speed"], available: true, reason: "", requires: "HideLeadMarker" },
-  { key: "SignalMetrics", label: "C4 amber signal border", group: "Alerts and borders", choices: ["Off", "On"], available: true, reason: "", requires: "" },
+  { key: "LeadInfo", label: "Lead Info", group: "Lead car", choices: ["Off", "Distance", "Speed", "Relative speed"], available: true, reason: "", requires: "HideLeadMarker" },
+  { key: "SignalMetrics", label: "C4 turn signal animation", group: "Alerts and borders", choices: ["Off", "On"], available: true, reason: "", requires: "" },
 ]
 const withDisplayData = () => ({ ...snapshot(), display: { rows: copy(displayRows),
   values: { DeveloperSidebar: "On", ShowBrakeStatus: "Off", HideLeadMarker: "Off", LeadInfo: "Off", SignalMetrics: "Off" },
@@ -1179,7 +1200,7 @@ assert.equal(validDocument({ ...merged.document, showMaxSpeed: "no" }, merged.me
 const display = editor()
 display.vm.state.data = merged; display.vm.state.draft = copy(merged.document)
 assert.deepEqual(display.vm.displayGroups.map(group => [group.name, group.rows.map(row => row.key)]),
-  [["Big layout", ["DeveloperSidebar"]], ["Lead car", ["HideLeadMarker", "LeadInfo"]], ["Alerts and borders", ["SignalMetrics"]]])
+  [["Big layout", ["DeveloperSidebar"]], ["Alerts and borders", ["SignalMetrics"]]])
 display.vm.setDisplay("DeveloperSidebar", "Off")
 assert.equal(display.vm.displaySettingRow(display.vm.displayRow("DeveloperSidebar")).value, "Off")
 assert.equal(display.vm.dirty, true)
@@ -1188,10 +1209,10 @@ assert.equal(display.backdropCalls.at(-1)[1].developerSidebar, false, "the draft
 assert.deepEqual(layoutDocument(display.vm.state.draft), snapshot().document, "preview changes never rewrite widget positions")
 assert.equal(display.vm.roadBounds.width, 2100)
 assert.equal(display.vm.previewX("steering_wheel"), 1888)
-assert.equal(display.vm.previewX("current_speed"), 790)
+assert.equal(display.vm.previewX("current_speed"), 640)
 assert.equal(display.vm.previewX("cruise_limits"), 88)
 assert.ok(display.vm.previewSnapTargets("steering_wheel").some(target =>
-  target.axis === "x" && target.label === "Current speed" && target.line === "center" && target.value === 780))
+  target.axis === "x" && target.label === "Current speed" && target.line === "center" && target.value === 630))
 const wheelPoint = x => ({ ...display.event(100 + x / 2, 150), pointerType: "mouse", altKey: true })
 display.vm.startDrag("steering_wheel", wheelPoint(1900))
 display.vm.moveDrag(wheelPoint(1920))
@@ -1263,7 +1284,27 @@ assert.equal(display.vm.displayValue("LeadInfo"), "Distance")
 assert.equal(display.vm.dirty, true)
 display.vm.undo(); display.vm.undo()
 assert.equal(display.vm.dirty, false)
-display.vm.state.selected = "cruise_limits"
+display.vm.openLeadEditor()
+assert.equal(display.vm.state.inspectorPanel, "lead")
+assert.equal(display.vm.leadRows.length, 2)
+display.vm.setDisplay("HideLeadMarker", "On")
+display.vm.setDisplay("LeadInfo", "Relative speed")
+assert.equal(display.vm.leadPreviewLabel, "+4 mph")
+display.vm.roadColor("leadMarker", "#22CCFFFF")
+assert.equal(display.vm.leadColor, "#22CCFFFF")
+assert.equal(validDocument(display.vm.state.draft, display.vm.state.data.metadata), true)
+display.vm.resetRoad()
+assert.equal(display.vm.leadColor, "#22CCFFFF")
+display.vm.state.data.supportedProfiles = ["large", "compact"]
+display.vm.selectProfile("compact")
+assert.equal(display.vm.leadColor, "#FFFFFFFF")
+display.vm.selectProfile("large")
+display.vm.resetLeadColor()
+assert.equal(display.vm.leadColor, "#FFFFFFFF")
+display.vm.undo()
+assert.equal(display.vm.leadColor, "#22CCFFFF")
+display.vm.resetToStock()
+display.vm.state.selected = "current_speed"
 display.vm.setShowMaxSpeed({ target: { checked: false } })
 assert.equal(display.vm.state.draft.showMaxSpeed, false)
 assert.equal(validDocument(display.vm.state.draft, display.vm.state.data.metadata), true)
@@ -1324,8 +1365,8 @@ console.log('Display options, target switching and reload during polling passed'
   assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 535, sample.document.layouts.large), true)
   delete profile.widgets.torque_bar.confirmationObstacle
   assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 535, sample.document.layouts.large), false)
-  profile.widgets.cruise_limits.height = 276
-  assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 500, sample.document.layouts.large), true)
+  profile.widgets.cruise_limits.height = 252
+  assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 520, sample.document.layouts.large), true)
 }
 
 
@@ -1366,11 +1407,11 @@ console.log("Ford rear fog: make visibility, saved placement and strict metadata
   assert.equal(clampPlacement(profile, 'speed_limit', 330, 16, sample.document.layouts.compact).x, 320)
 }
 
-// The device writes version 16 once the speed limit actions widget is folded into the sign.
+// The device writes version 17 with full-panel C4 side cameras.
 {
   const sample = snapshot()
   assert.equal(validDocument(sample.document, sample.metadata), true)
-  sample.document.version = 15
+  sample.document.version = 16
   assert.equal(validDocument(sample.document, sample.metadata), false)
 }
 
@@ -1382,4 +1423,72 @@ for (const invalidOffset of [true, null, "1", NaN, Infinity, -5.1, 5.1]) {
   const document = { ...speedAdjustment.document, speedDisplayOffset: invalidOffset }
   assert.equal(validDocument(document, speedAdjustment.metadata), false)
 }
-assert.ok(SETTINGS_SECTIONS.find(section => section.id === "developer").pages.includes("developer"))
+assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.includes("developer"))
+
+
+// C4 has one locked camera widget covering the road panel.
+{
+  const sample = snapshot()
+  const profile = sample.metadata.profiles.compact
+  for (const side of ["left"]) {
+    const id = `pip_${side}`
+    profile.widgets[id] = widget("Adj Spot Camera", "pip_camera", 476, 240, 0, 0)
+    sample.document.layouts.compact[id] = { x: 0, y: 0, enabled: side === "left" }
+    assert.deepEqual(clampPlacement(profile, id, 300, 100, sample.document.layouts.compact), { x: 0, y: 0 })
+    assert.deepEqual(documentHelpers.widgetSize(profile.widgets[id], sample.document.layouts.compact[id]), [476, 240])
+  }
+  assert.equal(validDocument(sample.document, sample.metadata), true)
+  const vm = editor().vm
+  vm.state.data = sample; vm.state.draft = copy(sample.document); vm.state.profile = "compact"
+  assert.deepEqual(vm.cameraIds, ["pip_left"])
+  assert.deepEqual(vm.lockedCameraIds, ["pip_left"])
+  const original = copy(vm.state.draft)
+  assert.equal(vm.previewHidden("pip_left"), true)
+  assert.equal(vm.renderWidgets.some(widget => widget.id === "pip_left"), false)
+  vm.togglePreviewVisibility("pip_left")
+  assert.equal(vm.previewHidden("pip_left"), false)
+  assert.equal(vm.renderWidgets.some(widget => widget.id === "pip_left"), true)
+  assert.deepEqual(vm.state.draft, original)
+  assert.equal(vm.dirty, false)
+}
+
+
+// The actual Vue preview uses the same device-specific silhouettes as onroad.
+{
+  const render = compile(LayoutWidgetPreview.template, { decodeEntities: value => value.replaceAll("&amp;", "&") })
+  const nodes = vnode => [vnode, ...(Array.isArray(vnode.children) ? vnode.children.flatMap(nodes) : [])]
+  for (const [profile, width, height, shape] of [["large", 600, 600, "circle"], ["compact", 476, 240, "rect"]]) {
+    const tree = render({ widget: widget("Adj Spot Camera", "pip_camera", width, height, 0, 0),
+      palette: {}, sprite: null, native: false, profile }, [])
+    const camera = nodes(tree).find(node => node.type === shape)
+    assert.ok(camera, `${profile} renders a ${shape}`)
+    assert.equal(nodes(tree).some(node => node.type === (shape === "rect" ? "circle" : "rect")), false)
+    if (shape === "rect") assert.deepEqual([camera.props.width, camera.props.height, camera.props.rx], [476, 240, 52.8])
+  }
+}
+
+// Horizon's speed cluster and sign use their visible positions even when a wide-screen sign is clamped.
+{
+  const { vm, event } = editor()
+  const meta = vm.state.data.metadata.profiles.large.widgets
+  Object.assign(meta.current_speed, { width: 580, height: 220 })
+  Object.assign(meta.cruise_limits, { width: 240, height: 252, scale: { min: 50, max: 150, default: 100 } })
+  const cluster = vm.layout.current_speed, sign = vm.layout.cruise_limits
+  Object.assign(cluster, { x: 88, y: 85 })
+  Object.assign(sign, { x: 1868, y: 60, scale: 100 })
+  vm.state.snapEnabled = false
+  const point = (x, y) => ({ ...event(100 + x / 2, 100 + y / 2), pointerType: "mouse" })
+  assert.equal(vm.previewX("cruise_limits"), 1590)
+  vm.startDrag("cruise_limits", point(1630, 80))
+  vm.moveDrag(point(1610, 80))
+  assert.equal(sign.x, 1570, "First movement tracks the rendered sign, including the sidebar clamp")
+  vm.moveDrag(point(490, 80))
+  assert.equal(sign.x, 1570, "An overlapping drop keeps the last valid placement")
+  vm.moveDrag(point(720, 80))
+  vm.endDrag(point(720, 80))
+  assert.equal(sign.x, 680, "The sign sits directly beside the speed cluster at the upper left")
+  assert.deepEqual({ ...cluster }, { x: 88, y: 85, enabled: true })
+  vm.changePosition("current_speed", 100, 400)
+  assert.equal(cluster.y, 400)
+  assert.equal(sign.x, 680)
+}

@@ -38,12 +38,12 @@ def test_declared_image_selects_angle_mode_with_profile_8():
   assert ci.CP.flags & HondaFlags.EPS_DECLARED
   param = ci.CP.safetyConfigs[-1].safetyParam
   assert PROFILE.index == 9 and safety_param_bits(PROFILE) == ANGLE_PROFILE_HI_BIT | (1 << 13) == 8448
-  assert param & HondaSafetyFlags.MEPS_ANGLE and param & ANGLE_PROFILE_HI_BIT and param & 0xE000 == 1 << 13
+  assert param & HondaSafetyFlags.ANGLE and param & ANGLE_PROFILE_HI_BIT and param & 0xE000 == 1 << 13
   assert param & HondaSafetyFlags.NIDEC_ALT                                                 # Nidec, alt SCM messages
   assert ci.CP.steerRatio == pytest.approx(OWN_GEOMETRY[CAR.HONDA_ACCORD_9G].steer_ratio)
   assert ci.CP.minSteerSpeed == -1.0 and ci.CP.steerAtStandstill
-  assert ci.CC.angle_sender.profile == PROFILE and ci.CC.angle_sender.linear
-  assert ci.CS.eps_cal_status.enabled and ci.CS.linear_angle.required
+  assert ci.CC.angle_sender.profile == PROFILE
+  assert ci.CS.eps_cal_status.enabled
 
 
 @pytest.mark.parametrize("declared,angle", [(False, True), (True, False)], ids=["not_declared", "setting_off"])
@@ -52,7 +52,7 @@ def test_undeclared_or_setting_off_is_stock_torque_mode(declared, angle):
   ci = accord(declared, angle)
   assert ci.CP.steerControlType == structs.CarParams.SteerControlType.torque
   assert not ci.CP.flags & (HondaFlags.MEPS_ANGLE_MODE | HondaFlags.EPS_MODIFIED | HondaFlags.EPS_DECLARED)
-  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.MEPS_ANGLE | 0xE000 | ANGLE_PROFILE_HI_BIT)
+  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.ANGLE | 0xE000 | ANGLE_PROFILE_HI_BIT)
   assert ci.CC.angle_sender is None
 
 
@@ -62,7 +62,7 @@ def test_declaration_only_applies_to_cars_that_cannot_be_queried():
 
 
 def test_profile_bit_8_is_an_angle_bit_only_with_the_angle_bit():
-  angle = int(HondaSafetyFlags.MEPS_ANGLE)
+  angle = int(HondaSafetyFlags.ANGLE)
   assert angle_param_mask(4 | angle | 256) == angle | 0xE000 | 256
   assert angle_param_mask(260) == angle | 0xE000           # the Odyssey TWN word keeps its 256
   assert 260 & ~angle_param_mask(260) == 260 and 804 & ~angle_param_mask(804) == 804

@@ -14,6 +14,7 @@ from openpilot.starpilot.aol.intent import independent_axis_requested, read_sett
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.feature_capabilities import display_supported, longitudinal_supported
 from openpilot.starpilot.longitudinal.profile_runtime import read_settings as read_profile_settings, selected_profiles_requested, read_global_powertrain_preset
+from openpilot.starpilot.longitudinal.drive_mode import KEY as DRIVE_MODE_KEY
 from openpilot.starpilot.longitudinal.profile_preferences import read_document_value
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.speed_limits.runtime_settings import Settings as SlcSettings, read_params as read_slc_settings
@@ -28,7 +29,7 @@ def _read(params, key: str, limit: int = 4096) -> tuple[bytes | None, bool]:
 
 
 def requested(params, feature: str, *, include_auxiliary: bool = False, saved_slc: SlcSettings | None = None) -> bool:
-  """Read one feature request, including the readable factory CEM default."""
+  """Read one feature request, including the default Stock mode lifecycle."""
   if feature == 'vision_stop':
     return (_read(params, 'ForceStops', 8) == (b'1', True) and
             _read(params, 'SafeMode', 8) in ((None, True), (b'0', True)))
@@ -38,7 +39,7 @@ def requested(params, feature: str, *, include_auxiliary: bool = False, saved_sl
     if not document_readable or not safe_readable or safe not in (None, b'0'):
       return False
     if raw is None:
-      return True  # Readable absence selects the factory CEM choice.
+      return True  # Stock still owns its optional wheel/session lifecycle.
     try:
       decode_preferences(raw)
       return True  # Stock still owns its optional wheel/session lifecycle.
@@ -55,7 +56,8 @@ def requested(params, feature: str, *, include_auxiliary: bool = False, saved_sl
     document = read_document_value(params)
     return (read_profile_settings(params) is not None or
             (document.valid and isinstance(document.value, dict) and
-             selected_profiles_requested(document.value)))
+             selected_profiles_requested(document.value)) or
+            (document.valid and _read(params, DRIVE_MODE_KEY, 8) == (b'1', True)))
   if feature in ('slc', 'vision'):
     settings = read_slc_settings(params) if saved_slc is None else saved_slc
     return (settings.enabled or settings.display) if feature == 'slc' else (
@@ -100,7 +102,9 @@ def slc_transport_capable(cp, environment: Mapping[str, str]) -> bool:
 def slc_runtime_settings(params, cp, environment: Mapping[str, str], *, saved_slc: SlcSettings | None = None):
   """Stock display startup cannot inherit a saved speed-control request."""
   settings = read_slc_settings(params) if saved_slc is None else saved_slc
-  if environment.get('SLC_REPLAY_RUNTIME') != '1' and not longitudinal_supported(cp):
+  from opendbc.car.hyundai.software_cruise import selected as button_cruise_selected
+  from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
+  if environment.get('SLC_REPLAY_RUNTIME') != '1' and not (longitudinal_supported(cp) or button_cruise_selected(cp) or stock_slc_selected(cp)):
     return replace(settings, enabled=False, display=settings.display or settings.enabled, acceptance=replace(settings.acceptance, display_only=True))
   return settings
 
@@ -108,5 +112,6 @@ def slc_runtime_settings(params, cp, environment: Mapping[str, str], *, saved_sl
 def vision_control_enabled(params, cp, *, saved_slc: SlcSettings | None = None) -> bool:
   """Source selection never turns stock-cruise or display-only sessions into control."""
   settings = read_slc_settings(params) if saved_slc is None else saved_slc
-  return bool(longitudinal_supported(cp) and
+  from opendbc.car.hyundai.software_cruise import selected as button_cruise_selected
+  return bool((longitudinal_supported(cp) or button_cruise_selected(cp)) and
               settings.enabled and Source.VISION in settings.selection.slots)

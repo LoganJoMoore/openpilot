@@ -233,6 +233,9 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
   feedbackPublication @37 :FeedbackPublication;
   steeringLimitInfo @39 :StarPilotCarControl.SteeringLimitInfo;
   toyotaCruise @38 :ToyotaCruise;
+  gmRegenGear @40 :Bool;
+  toyotaDashGap @41 :UInt8;  # 0 unavailable, 1 far, 2 medium, 3 close
+  toyotaRadarBrakeHold @42 :Bool;  # paired carState is in the brake-only Prius radar hold
 
   struct ToyotaCruise {
     version @0 :UInt16;
@@ -247,9 +250,9 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
 
   # Honda Bosch-A: the F0 STATUS nibble of each point of one radarTracks message (7 confirmed; 9 on route 34's
   # phantom lead). car.capnp's RadarPoint is upstream-owned, so card carries it here. Empty for other radars.
-  radarPointStatus @40 :List(RadarPointStatus);  # @39 is upstream steeringLimitInfo
-  radarTracksMonoTime @41 :UInt64;  # logMonoTime of that radarTracks message; 0 = no radar point status
-  steeringAngleLinear @42 :Bool;  # carState.steeringAngleDeg is the EPS's rack-linear (pre-VSR) angle (Honda MEPS 0x6A2)
+  radarPointStatus @43 :List(RadarPointStatus);  # @40-@42 are upstream gmRegenGear, toyotaDashGap, toyotaRadarBrakeHold
+  radarTracksMonoTime @44 :UInt64;  # logMonoTime of that radarTracks message; 0 = no radar point status
+  steeringAngleLinear @45 :Bool;  # carState.steeringAngleDeg is the EPS's rack-linear (pre-VSR) angle (Honda MEPS 0x6A2)
 
   struct RadarPointStatus {
     trackId @0 :UInt64;
@@ -301,8 +304,11 @@ struct StarPilotLongitudinalPlan @0xda96579883444c35 {
   forceStopHolding @4 :Bool;
   forceStopBraking @5 :Bool;
   forceStopEpisodeMonoTime @6 :UInt64;
-  plannerCruiseSpeed @7 :Float32;  # m/s: planner final cruise target after every speed controller (vCruise incl. SLC, cruise ceiling, force stop, curve, navigation, coast; 0 on forceDecel)
-  plannerCruiseSpeedValid @8 :Bool;  # false from producers that do not fill @7 (old logs, other planners)
+  departureAlertKind @7 :UInt8; # 0: none, 1: green-light advisory, 2: lead departing
+  departureAlertMonoTime @8 :UInt64; # Original advisory model-source timestamp, ns
+  extraBoostMps2 @9 :Float32;
+  plannerCruiseSpeed @10 :Float32;  # m/s: planner final cruise target after every speed controller (vCruise incl. SLC, cruise ceiling, force stop, curve, navigation, coast; 0 on forceDecel)
+  plannerCruiseSpeedValid @11 :Bool;  # false from producers that do not fill @10 (old logs, other planners)
 }
 
 struct SlcState @0xa1680744031fdb2d {
@@ -354,7 +360,7 @@ struct SlcState @0xa1680744031fdb2d {
   pendingSource @36 :Text;
   effectiveClusterTarget @37 :Float32; # m/s in the selected-cruise cluster coordinate
   hasEffectiveClusterTarget @38 :Bool;
-  isLimitingMaxSet @39 :Bool; # qualified raw ceiling below selected raw cruise
+  isLimitingMaxSet @39 :Bool; # adjusted limit at or below SET, in displayed units
   driverOverrideActive @40 :Bool;
   # Presentation only. Qualified source observations from this publisher cycle;
   # consumers use the outer session and frame freshness, never these rows for control.
@@ -465,6 +471,8 @@ struct SlcState @0xa1680744031fdb2d {
     status @13 :Text;
     reason @14 :Text;
     statusCode @15 :UInt16;
+    # Informational CEM stop scene, not a mode request or braking authority.
+    perceivedStop @16 :Bool;
 
     enum Choice {
       stock @0;
@@ -499,6 +507,21 @@ struct SlcAction @0x9ccdc8676701b412 {
     sourceCarStateMonoTime @10 :UInt64;
     carParamsFingerprint @11 :Text;
     targetSpeedMps @12 :Float32;
+    stepUnits @13 :Int8; # Tesla scroll: +-1 display unit, or +-5 to the next multiple of five
+    sourceTeslaGesture @14 :TeslaGesture; # optional Tesla wheel-gesture provenance; never an action
+  }
+
+  struct TeslaGesture {
+    version @0 :UInt16;
+    workerSession @1 :Text;
+    sequence @2 :UInt64;
+    sourceCanBootTime @3 :UInt64;
+    sourceCanFrameIndex @4 :UInt16;
+    name @5 :Text;
+    fast @6 :Bool;
+    assignmentsHash @7 :Text;
+    vehicleHash @8 :Text;
+    driveStartMonoTime @9 :UInt64;
   }
 
   struct ConditionalManualAction {
@@ -531,6 +554,7 @@ struct SlcAction @0x9ccdc8676701b412 {
     forceCoastToggle @10;
     pulseGlideToggle @11;
     disengageRequest @12;
+    cruiseStep @13;
   }
 }
 
@@ -907,6 +931,16 @@ struct StarPilotLateralState @0xc2243c65e0340384 {
   learningApplication @10 :LearningApplication;
   feedbackConsumption @11 :FeedbackConsumption;
   trackingApplication @12 :LiveTrackingApplication;
+  torqueTuning @13 :TorqueTuning;
+
+  struct TorqueTuning {
+    version @0 :UInt16;
+    factor @1 :Float64;
+    friction @2 :Float64;
+    manualFactor @3 :Bool;
+    manualFriction @4 :Bool;
+    learned @5 :Bool;
+  }
 
   struct LaneCentering {
     version @0 :UInt16;
@@ -918,18 +952,6 @@ struct StarPilotLateralState @0xc2243c65e0340384 {
     reason @6 :Text;
   }
 
-  # Honda modified-EPS firmware controller (selfdrive/controls/lib/latcontrol_honda_eps.py). The feedforward inverts the
-  # EPS firmware law; see selfdrive/controls/lib/honda_eps_firmware_ff.py. On vfn these were @8-@16; 7.0 uses
-  # @8-@12, so they moved up. Tools read them by name.
-  epsFfActive @13 :Bool;
-  epsFfFeedforward @14 :Float32;   # lateral output ([-1, 1]) of the feedforward at full weight
-  epsFfR5 @15 :Float32;            # EPS firmware target counts it asks for
-  epsFfLoad @16 :Float32;          # firmware output counts the column load model says the motion needs
-  epsFfDesiredRate @17 :Float32;   # deg/s, filtered desired steering-wheel rate it used
-  epsFfWeight @18 :Float32;        # 0..1 fade-in; the command carries epsFfWeight * epsFfFeedforward
-  epsCalibration @19 :Text;        # the EPS image calibration it steers with (EpsFirmwareCalibration.name)
-  epsCommandDelay @20 :Float32;    # s, command delay applied this frame (the calibration's, faded with speed)
-  epsModelDelay @21 :Float32;      # s, lateral delay controlsd handed over (the delay told to the model + smoothing)
   struct FeedbackConsumption {
     version @0 :UInt16;
     controlMonoTime @1 :UInt64;
@@ -1626,5 +1648,6 @@ struct StarPilotBlendfulState @0xf7b1a9d3e5c2f486 {
  rightProb @6 :Float32;
  laneWidth @7 :Float32;
  modelMonoTime @8 :UInt64;
+ enabled @9 :Bool;
 }
 

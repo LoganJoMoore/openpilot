@@ -2608,3 +2608,25 @@ def test_crv_tla_depth2_widens_18_and_24_and_does_not_mutate_civic_globals(monke
   lg_civic = XcpRadarLogger(cp_civic)
   assert (lg_civic._array_b_base, lg_civic._rec0, lg_civic._kin_offset, lg_civic._lat_offset) == (0x400371A4, 0x400371B4, 16, 22)
   lg_civic.close()
+
+
+def test_dto_frames_returns_only_xcp_dto_payloads():
+  """Reader fast path: only bus-XCP_BUS/XCP_DTO payloads survive, order preserved, others skipped."""
+  from openpilot.cereal import log
+
+  def _event(frames):
+    msg = log.Event.new_message()
+    can = msg.init("can", len(frames))
+    for i, (addr, src, dat) in enumerate(frames):
+      can[i].address = addr
+      can[i].src = src
+      can[i].dat = dat
+    return msg.to_bytes()
+
+  evs = [
+    _event([(XCP_DTO, XCP_BUS, b"\x01\x02"), (XCP_DTO, XCP_BUS + 1, b"\xff"), (0x123, XCP_BUS, b"\xee")]),
+    _event([]),
+    _event([(XCP_DTO, XCP_BUS, b"\x03")]),
+  ]
+  assert xcp_mod._dto_frames(evs) == [b"\x01\x02", b"\x03"]
+  assert xcp_mod._dto_frames([]) == []

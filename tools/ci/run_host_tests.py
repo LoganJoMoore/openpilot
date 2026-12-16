@@ -17,6 +17,9 @@ from tools.ci.supported_vehicles import supported
 
 RUNNER = ROOT / 'tools/test_runner.py'
 EXTRA_PYTEST_FILES = (
+  'openpilot/selfdrive/pandad/tests/test_spi_retry.py',
+  'msgq_repo/msgq/tests/test_receive_gil.py',
+  'openpilot/selfdrive/car/tests/test_ford_settings_worker.py',
   'openpilot/system/tests/test_sentry.py',
   'openpilot/system/ui/lib/tests/test_text_caches.py',
   'openpilot/system/ui/widgets/tests/test_label_cache.py',
@@ -38,7 +41,7 @@ def pytest_files(root=ROOT):
            (isinstance(node, ast.ClassDef) and node.name.startswith('Test') and not node.bases)
            for node in module.body):
       files.append(path.relative_to(root).as_posix())
-  return files + [path for path in EXTRA_PYTEST_FILES if (root / path).is_file()]
+  return files + [path for path in EXTRA_PYTEST_FILES if (root / path).is_file() and supported(path)]
 
 
 def main(arguments=None):

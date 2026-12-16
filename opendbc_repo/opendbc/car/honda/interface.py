@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from opendbc.car import ACCEL_MAX_TAKEOFF
 from opendbc.car.pedal import supported_pedal_detected
 import numpy as np
 from opendbc.can.dbc import DBC as CANDBC
@@ -8,12 +9,12 @@ from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.honda.hondacan import CanBus
 from opendbc.car.honda.values import CarControllerParams, HondaFlags, CAR, HondaSafetyFlags, MANUAL_TRANS_CARS, MODIFIED_EPS_FW, DBC, \
                                      is_accord_eps_angle_loop_fw
-from opendbc.car.honda.steer_ratio import get_honda_vgr_profile, HONDA_VGR_PROFILE_FLAGS, ACCORD_ANGLE_LOOP_STEER_RATIO
+from opendbc.car.honda.steer_ratio import ACCORD_ANGLE_LOOP_STEER_RATIO
+from opendbc.car.lateral import MAX_LATERAL_ACCEL
 from opendbc.car.honda.carcontroller import CarController
 from opendbc.car.honda.carstate import CarState
 from opendbc.car.honda.radar_interface import RadarInterface
 from opendbc.car.interfaces import CarInterfaceBase
-from opendbc.car.lateral import MAX_LATERAL_ACCEL
 
 TransmissionType = structs.CarParams.TransmissionType
 RADARLESS_PORTS = frozenset((CAR.HONDA_FIT_4G, CAR.ACURA_INTEGRA, CAR.ACURA_ADX))
@@ -27,15 +28,15 @@ class CarInterface(CarInterfaceBase):
   DRIVABLE_GEARS = (structs.CarState.GearShifter.sport,)
 
   @staticmethod
-  def get_pid_accel_limits(CP, current_speed, cruise_speed):
+  def get_pid_accel_limits(CP, current_speed, cruise_speed, *, faster_takeoffs=False):
     if CP.flags & HondaFlags.BOSCH:
-      return CarControllerParams.BOSCH_ACCEL_MIN, CarControllerParams.BOSCH_ACCEL_MAX
+      return CarControllerParams.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF if faster_takeoffs else CarControllerParams.BOSCH_ACCEL_MAX
     elif CP.flags & HondaFlags.GAS_INTERCEPTOR:
-      return CarControllerParams.NIDEC_ACCEL_MIN, CarControllerParams.NIDEC_ACCEL_MAX
+      return CarControllerParams.NIDEC_ACCEL_MIN, ACCEL_MAX_TAKEOFF if faster_takeoffs else CarControllerParams.NIDEC_ACCEL_MAX
     else:
       # NIDECs don't allow acceleration near cruise_speed,
       # so limit limits of pid to prevent windup
-      ACCEL_MAX_VALS = [CarControllerParams.NIDEC_ACCEL_MAX, 0.2]
+      ACCEL_MAX_VALS = [ACCEL_MAX_TAKEOFF if faster_takeoffs else CarControllerParams.NIDEC_ACCEL_MAX, 0.2]
       ACCEL_MAX_BP = [cruise_speed - 2., cruise_speed - .2]
       return CarControllerParams.NIDEC_ACCEL_MIN, np.interp(current_speed, ACCEL_MAX_BP, ACCEL_MAX_VALS)
 
@@ -125,12 +126,6 @@ class CarInterface(CarInterfaceBase):
     # No torque-PTM tune on this branch: an angle image runs the STOCK firmware in its torque mode, and with the angle setting
     # off the startup hook clears EPS_MODIFIED (honda_meps_angle_mode.apply_angle_mode), so torque mode is stock end to end
 
-    # VGR is selected by the exact EPS image, not by vehicle family. Unknown firmware gets no VGR override and
-    # keeps the normal fixed steer ratio.
-    vgr_profile = get_honda_vgr_profile(car_fw)
-    if vgr_profile is not None:
-      ret.flags |= int(HONDA_VGR_PROFILE_FLAGS[vgr_profile])
-
     if candidate == CAR.HONDA_CIVIC:
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[1.1], [0.33]]
 
@@ -146,11 +141,19 @@ class CarInterface(CarInterfaceBase):
       if eps_angle_loop:
         # the EPS closes the angle loop, openpilot sends the setpoint
         ret.flags |= HondaFlags.EPS_ANGLE_LOOP_FW.value
+        # panda checks every angle frame against the lateral accel/jerk limits (honda.h, HONDA_PARAM_ACCORD_ANGLE)
+        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.ANGLE.value
         ret.steerControlType = structs.CarParams.SteerControlType.angle
         ret.steerActuatorDelay = CarControllerParams.ANGLE_STEER_ACTUATOR_DELAY
+        # the rack map's on-centre ratio (steer_ratio.py): VehicleModel steers in its linear angle. The carcontroller
+        # limiter keeps panda's CarSpecs ratio (carcontroller.ACCORD_ANGLE_LIMIT_STEER_RATIO)
         ret.steerRatio = ACCORD_ANGLE_LOOP_STEER_RATIO
         # the onroad torque bar divides by this; the torque fit's 0.32 m/s^2 means nothing to an angle setpoint
         ret.maxLateralAccel = MAX_LATERAL_ACCEL
+      elif not docs and not eps_observations:
+        # EPS fw unread: an angle-loop EPS would ignore torque frames (engaged, no steering, no alert), so fault instead.
+        # Note: upstream lists this EPS as non-essential (lost without comma power); such an Accord faults here too.
+        ret.flags |= HondaFlags.EPS_FW_UNREAD.value
 
     elif candidate == CAR.HONDA_ACCORD_11G:
       ret.longitudinalActuatorDelay = 0.05
@@ -206,7 +209,10 @@ class CarInterface(CarInterfaceBase):
     elif candidate == CAR.HONDA_CLARITY:
       # angle mode, if chosen, is applied after this by card's startup hook (honda_meps_angle_mode.py)
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
-      ret.stopAccel = 0.0
+      # upstream's stopAccel -2.0 (nrdr's Clarity runs it too): the stopping brake keeps building from the last request
+      # instead of holding it flat, which was only the ~33 creep term when a stop began with a faded request
+      # (00000150--9a29173277--20). StarPilot's snapshot had 0.0 here.
+      ret.stopAccel = -2.0
 
     elif candidate == CAR.ACURA_RDX:
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.8], [0.24]]
@@ -264,6 +270,8 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.BOSCH_LONG.value
       if candidate == CAR.ACURA_RDX_3G:
         ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RDX_HIGH_GAS.value
+      if candidate == CAR.HONDA_ODYSSEY_5G_MMR:
+        ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.ODYSSEY_LONG.value
     if ret.flags & HondaFlags.BOSCH_RADARLESS:
       ret.safetyConfigs[-1].safetyParam |= HondaSafetyFlags.RADARLESS.value
     if ret.flags & HondaFlags.BOSCH_CANFD:

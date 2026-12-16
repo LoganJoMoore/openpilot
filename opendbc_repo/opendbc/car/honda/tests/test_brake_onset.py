@@ -4,7 +4,7 @@ import pytest
 
 from opendbc.car import DT_CTRL, gen_empty_fingerprint, structs
 from opendbc.car.honda.bosch_longitudinal import BoschLongitudinal
-from opendbc.car.honda.brake_onset import (BrakeOnsetCompensation, FADE_END_MPS2, MAX_RELIEF_MPS2,
+from opendbc.car.honda.brake_onset import (BRAKE_ONSET_CALIB, BrakeOnsetCompensation, FADE_END_MPS2, MAX_RELIEF_MPS2,
                                            OVERSHOOT_GAIN, OVERSHOOT_TAU_S)
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR, CarControllerParams
@@ -123,3 +123,32 @@ def test_other_bosch_cars_are_unchanged():
   cc, cs = frame()
   other.update(cc, cs, 0.0)
   assert other.update(cc, cs, -1.5)[0] == -1.5
+
+
+def test_odyssey_uses_per_car_brake_onset_calib_and_keeps_cap_and_fade():
+  ody = bosch(CAR.HONDA_ODYSSEY_5G_MMR)
+  civic = bosch(CAR.HONDA_CIVIC_BOSCH)
+  accord = bosch(CAR.HONDA_ACCORD)
+  crv = bosch(CAR.HONDA_CRV_5G)
+  assert ody.brake_onset is not None
+  assert (ody.brake_onset.gain, ody.brake_onset.alpha) == (
+    BRAKE_ONSET_CALIB[CAR.HONDA_ODYSSEY_5G_MMR][0],
+    pytest.approx(DT / (BRAKE_ONSET_CALIB[CAR.HONDA_ODYSSEY_5G_MMR][1] + DT)),
+  )
+  for c in (civic, accord, crv):
+    assert c.brake_onset is not None
+    assert c.brake_onset.gain == OVERSHOOT_GAIN
+    assert c.brake_onset.alpha == pytest.approx(DT / (OVERSHOOT_TAU_S + DT))
+
+  cc, cs = frame()
+  ody.update(cc, cs, 0.0)
+  civic.update(cc, cs, 0.0)
+  ody_out = ody.update(cc, cs, -1.5)[0]
+  civic_out = civic.update(cc, cs, -1.5)[0]
+  assert ody_out > civic_out > -1.5
+  assert ody_out - (-1.5) <= MAX_RELIEF_MPS2 + 1e-9
+
+  # Full brake request (-3.5) still fades relief to zero.
+  ody_full = bosch(CAR.HONDA_ODYSSEY_5G_MMR)
+  ody_full.update(cc, cs, 0.0)
+  assert ody_full.update(cc, cs, FADE_END_MPS2)[0] == FADE_END_MPS2

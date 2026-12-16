@@ -11,11 +11,12 @@ from openpilot.selfdrive.ui.ui_state import ChestnutState, UIState
 
 @pytest.mark.parametrize('raw, expected', [(True, True), (False, False), (b'1', True), (b'0', False),
                                           ('1', True), ('0', False), (None, None), (b'invalid', None)])
-def test_native_chestnut_status_accepts_typed_params(raw, expected):
+def test_native_chestnut_status_accepts_typed_params(raw, expected, tmp_path):
   params = Mock()
+  params.get_param_path.side_effect = lambda key: str(tmp_path / key)
   params.get.return_value = raw
   params.get_bool.return_value = False
-  state = Mock(spec=UIState, params=params, started=True, chestnut_compiled=True, usb_connected=False)
+  state = Mock(spec=UIState, params=params, started=True, chestnut_compiled=True, usb_connected=False, _gpu_artifacts=None)
   with patch('openpilot.selfdrive.ui.ui_state.get_cache', return_value=None), \
        patch('openpilot.selfdrive.ui.ui_state.cable_connected', return_value=False):
     UIState.update_params(state)
@@ -84,8 +85,9 @@ def test_offroad_status_uses_selected_download(detected, installed, checking, ex
   assert state.chestnut_state == expected
 
 
-def test_offroad_selection_rechecks_without_a_ui_restart():
+def test_offroad_selection_rechecks_without_a_ui_restart(tmp_path):
   params = Mock()
+  params.get_param_path.side_effect = lambda key: str(tmp_path / key)
   params.get.return_value = None
   params.get_bool.return_value = False
   artifacts = Mock()
@@ -318,6 +320,19 @@ def test_gpu_output_without_chestnut_does_not_show_live_fallback(source, active)
   source.draw.assert_not_called()
 
 
+@pytest.mark.parametrize('width', [1860, 2160])
+def test_large_gpu_layer_uses_centered_right_inset(width):
+  from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView as LargeRoadView
+  from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
+
+  hud = HudRenderer.__new__(HudRenderer)
+  hud._model_source = Mock()
+  view = Mock(spec=LargeRoadView, _hud_renderer=hud)
+  LargeRoadView.render_model_source_layer(view, rl.Rectangle(30, 30, width - 60, 1020))
+  rect = hud._model_source.render.call_args.args[0]
+  assert (rect.x + rect.width, rect.y + rect.height / 2) == (width - 60, 540)
+
+
 def test_compact_gpu_layer_keeps_original_position():
   from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 
@@ -365,76 +380,6 @@ def test_initial_valid_small_output_is_failed_despite_loaded_big_marker():
   assert state.chestnut_state == ChestnutState.FAILED
 
 
-@pytest.mark.parametrize('state,small_engaged,texture', [
-  (ChestnutState.LOADING, False, 'white'),
-  (ChestnutState.ACTIVE, False, 'green'),
-  (ChestnutState.FAILED, False, 'orange'),
-  (ChestnutState.UNCOMPILED, False, 'orange'),
-  (ChestnutState.FAILED, True, 'crossed'),
-  (ChestnutState.ACTIVE, True, 'green'),
-])
-def test_large_hud_gpu_icons_match_mici_states(state, small_engaged, texture):
-  # the 3X (LARGE) HUD carries the mici Chestnut icon, at the physical size of vfn's Big UI GPU widget
-  from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
-
-  icons = {key: SimpleNamespace(name=key, width=240, height=176) for key in ('white', 'green', 'orange', 'crossed')}
-  renderer = Mock(spec=HudRenderer, _small_model_engaged=small_engaged,
-                  _txt_chestnut=icons['white'], _txt_chestnut_green=icons['green'],
-                  _txt_chestnut_orange=icons['orange'], _txt_chestnut_crossed=icons['crossed'])
-  renderer._chestnut_alpha_filter = Mock()
-  renderer._chestnut_alpha_filter.update.return_value = 1.
-  renderer._chestnut_drive_frame = None
-  box = rl.Rectangle(1942, 285, 144, 144)  # under the default 192 px wheel
-  for now in (10., 1000.):  # steady: no fade-out however long the state holds
-    with patch('openpilot.selfdrive.ui.onroad.hud_renderer.ui_state', SimpleNamespace(chestnut_state=state, chestnut_present=True, replay_clock=None,
-                                                                                    chestnut_output_seen=False, started_frame=1)), \
-         patch('openpilot.selfdrive.ui.onroad.hud_renderer.rl.get_time', return_value=now), \
-         patch('openpilot.selfdrive.ui.onroad.hud_renderer.rl.draw_texture_ex') as draw:
-      HudRenderer._draw_model_source(renderer, rl.Rectangle(0, 0, 2160, 1080))
-      assert draw.call_args.args[0] is icons[texture]
-      assert draw.call_args.args[1].x == 2160 - 30 - 240 and draw.call_args.args[1].y == 1080 - 30 - 176
-      HudRenderer._draw_model_source(renderer, rl.Rectangle(0, 0, 2160, 1080), box)
-      icon, pos, _, scale = draw.call_args.args[:4]
-      assert icon is icons[texture] and scale == pytest.approx(0.6)
-      assert pos.x == pytest.approx(1942) and pos.y == pytest.approx(285 + (144 - 176 * 0.6) / 2)
-      if state != ChestnutState.LOADING and not (small_engaged and state == ChestnutState.FAILED):
-        assert draw.call_args.args[4].a == 255
-
-
-def test_large_hud_draws_nothing_without_chestnut():
-  from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
-  renderer = Mock(spec=HudRenderer, _small_model_engaged=False, _chestnut_drive_frame=None)
-  renderer._chestnut_alpha_filter = Mock()
-  with patch('openpilot.selfdrive.ui.onroad.hud_renderer.ui_state', SimpleNamespace(
-         chestnut_state=ChestnutState.DISCONNECTED, chestnut_present=False, replay_clock=None, chestnut_output_seen=False,
-         started_frame=1)), \
-       patch('openpilot.selfdrive.ui.onroad.hud_renderer.rl.draw_texture_ex') as draw:
-    HudRenderer._draw_model_source(renderer, rl.Rectangle(0, 0, 2160, 1080))
-  draw.assert_not_called()
-
-
-def test_large_model_source_layer_uses_hud_icon():
-  from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView as LargeRoadView
-  view = Mock(spec=LargeRoadView, _hud_renderer=Mock())
-  rect = rl.Rectangle(0, 0, 2160, 1080)
-  box = rl.Rectangle(1942, 285, 144, 144)
-  LargeRoadView.render_model_source_layer(view, rect, box)
-  view._hud_renderer._update_state.assert_called_once_with()
-  view._hud_renderer._draw_model_source.assert_called_once_with(rect, box)
-
-
-def test_model_source_box_sits_under_the_wheel_glyph_and_follows_the_layout():
-  from openpilot.starpilot.ui import onroad_large_widgets as widgets
-  state = SimpleNamespace(customization={})
-  content = rl.Rectangle(0, 0, 2160, 1080)
-  with patch.object(widgets, 'offset', return_value=(0, 0)), patch.object(widgets, 'widget_size', return_value=(192, 192)):
-    wheel = widgets.wheel_box(content, state)  # ty: ignore[invalid-argument-type]
-    box = widgets.model_source_box(content, state)  # ty: ignore[invalid-argument-type]
-  assert (wheel.x, wheel.y, wheel.width) == (2160 - 146 - 96, 45, 192)
-  assert (box.x, box.y, box.width, box.height) == (wheel.x + 24, 45 + 192 + 24, 144, 144)
-  with patch.object(widgets, 'offset', return_value=(-40, 10)), patch.object(widgets, 'widget_size', return_value=(160, 160)):
-    moved = widgets.model_source_box(content, state)  # ty: ignore[invalid-argument-type]
-  assert (moved.x, moved.y, moved.width) == (2160 - 146 - 96 - 40 + 20, 55 + 160 + 24, 120)
 @pytest.mark.parametrize('phase,started,expected', [
   ('connecting', False, ChestnutState.LOADING),
   ('connected', False, ChestnutState.LOADING),

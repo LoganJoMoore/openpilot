@@ -301,7 +301,7 @@ def test_navigation_runtime_merges_the_road_limit_only_without_a_destination(tmp
   from openpilot.starpilot.navigation.runtime import RouteRuntime
   owner = NavigationOwner(tmp_path)
   settings = {**owner.read(), 'enabled': True, 'token': 'pk.test'}
-  owner.read_routing = lambda: dict(settings)  # ty: ignore[invalid-assignment]
+  owner.read_routing = lambda: dict(settings)
   assert settings['roadSpeedLimit'] is True  # on by default
   matcher = Matcher()
   from openpilot.starpilot.navigation.road_limit import RoadLimit

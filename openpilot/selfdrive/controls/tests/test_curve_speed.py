@@ -52,4 +52,7 @@ def test_only_the_stock_planner_uses_it():
   src = inspect.getsource(stock.LongitudinalPlanner.update)
   assert "output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset" in src
   assert 'self.curve_speed.reset()' in src
-  assert 'CurveSpeed' not in inspect.getsource(starpilot)
+  # StarPilot 7.1.0 runs Curve Speed in its own planner too (taken in the 7.1.0 sync); there it is applied after
+  # the model target, never inside a_model
+  starpilot_src = inspect.getsource(starpilot.LongitudinalPlanner.update)
+  assert 'curve_offset = self.curve_speed.update(' in starpilot_src and 'curve_offset=0.0)' in starpilot_src

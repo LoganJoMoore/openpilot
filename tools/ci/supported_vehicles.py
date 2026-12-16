@@ -19,7 +19,7 @@ SUPPORTED_WORDS = frozenset({"honda", "acura"})
 
 # Directory names under opendbc/car and starpilot/car. "body" and "mock" are not vehicles a user drives.
 UNSUPPORTED_BRAND_DIRECTORIES = frozenset({
-  "body", "byd", "chrysler", "ford", "gm", "hyundai", "mazda", "mg", "nissan", "psa", "rivian", "subaru", "tesla",
+  "body", "byd", "chrysler", "ford", "gm", "hyundai", "leapmotor", "mazda", "mg", "nissan", "psa", "rivian", "subaru", "tesla",
   "toyota", "volkswagen", "volvo",
 })
 
@@ -35,7 +35,7 @@ UNSUPPORTED_WORDS = frozenset({
   "preap", "tesla",
   "corolla", "lexus", "prius", "rav4", "rav4h", "sdsu", "toyota", "tss2",
   "meb", "mqb", "volkswagen", "vw",
-  "byd", "polestar", "psa", "volvo",
+  "byd", "leapmotor", "polestar", "psa", "volvo",
 })
 
 

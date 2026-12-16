@@ -33,11 +33,11 @@ def test_angle_image_selects_angle_mode_with_profile_4():
   assert ci.CP.flags & HondaFlags.MEPS_ANGLE_MODE and ci.CP.steerControlType == structs.CarParams.SteerControlType.angle
   param = ci.CP.safetyConfigs[-1].safetyParam
   assert PROFILE.index == 4 and (param & 0xE000) == safety_param_bits(PROFILE) == 4 << 13
-  assert param & HondaSafetyFlags.MEPS_ANGLE and not param & HondaSafetyFlags.NIDEC_ALT
+  assert param & HondaSafetyFlags.ANGLE and not param & HondaSafetyFlags.NIDEC_ALT
   assert ci.CP.steerRatio == pytest.approx(OWN_GEOMETRY[CAR.HONDA_ODYSSEY].steer_ratio)
   assert ci.CP.maxLateralAccel == 3.0
-  assert ci.CC.angle_sender.profile == PROFILE and ci.CC.angle_sender.linear
-  assert ci.CS.eps_cal_status.enabled and ci.CS.linear_angle.required
+  assert ci.CC.angle_sender.profile == PROFILE
+  assert ci.CS.eps_cal_status.enabled
 
 
 @pytest.mark.parametrize("fw,angle", [(ANGLE_FW, False), (STOCK_FW, True)], ids=["setting_off", "stock"])
@@ -45,7 +45,7 @@ def test_setting_off_or_stock_image_is_stock_torque_mode(fw, angle):
   ci = odyssey(fw, angle)
   assert ci.CP.steerControlType == structs.CarParams.SteerControlType.torque
   assert not ci.CP.flags & (HondaFlags.MEPS_ANGLE_MODE | HondaFlags.EPS_MODIFIED)
-  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.MEPS_ANGLE | 0xE000)
+  assert not ci.CP.safetyConfigs[-1].safetyParam & (HondaSafetyFlags.ANGLE | 0xE000)
   assert ci.CC.angle_sender is None
 
 

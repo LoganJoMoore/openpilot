@@ -1,8 +1,8 @@
-"""Timing the Honda angle mode keeps from the Clarity work: vfn's 0.1 s model-curvature smoothing.
+"""The Honda angle mode's model-curvature smoothing: 0.1 s.
 
 modeld low-passes the model's curvature over LAT_SMOOTH_SECONDS and adds the same time to the delay it tells the model and
-controlsd (every runner's action reads modeld's LAT_SMOOTH_SECONDS). 7.0 runs upstream's 0.0 (for action-head models that
-smooth internally); the angle-mode EPS was tuned with vfn's 0.1 s, so an angle-mode Honda takes it.
+controlsd (every runner's action reads modeld's LAT_SMOOTH_SECONDS). StarPilot runs upstream's 0.0 (for action-head models
+that smooth internally); the angle-mode EPS was tuned with 0.1 s, so an angle-mode Honda takes it.
 """
 from opendbc.car.honda.values import HondaFlags
 

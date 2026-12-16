@@ -53,7 +53,7 @@ def test_actual_native_set_brake_and_host_axes_do_not_auto_resume_long(identity,
     try:
       sd, _, drive, card, receive = case.family_callers(True)
       word = card.CP.safetyConfigs[0].safetyParam
-      assert word in (1058, 1059, 1570, 1571)
+      assert word in (1058, 1059, 1062, 1063, 1570, 1571)
       native.configure(('alt-alpha', 20, word, 1, card.CI.CC.packer.dbc.name, False, 'GEARBOX_AUTO', 4))
       native.stream()
       native.normal_engage()  # Actual SET falling edge from checksummed CAN.

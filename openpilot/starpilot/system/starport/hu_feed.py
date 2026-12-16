@@ -845,7 +845,7 @@ class HeadUnitFeed:
       self.traffic.idle()
     if self._read is None:
       self._read = CerealReader()
-      self._read._vasm_log = self.log  # ty: ignore[invalid-assignment]  # the V-ASM gate and swallowed-exception lines
+      self._read._vasm_log = self.log  # the V-ASM gate and swallowed-exception lines
     value = self._read()
     song = value.get('media')
     media = media_of(song)

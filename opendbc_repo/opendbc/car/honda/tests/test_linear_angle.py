@@ -1,5 +1,5 @@
-"""Linear-angle EPS (build 0x15, protocol v3, meps/linear_angle.py): 0x6A2 EPS_LINEAR_ANGLE latches linear mode (as panda does),
-carState.steeringAngleDeg becomes the rack-linear angle, the sender's limits switch to linear units, a stale 0x6A2 is a
+"""Linear-angle EPS (build 0x15, protocol v3, meps/linear_angle.py): 0x6A2 EPS_LINEAR_ANGLE is the measured angle (panda's
+RX check), carState.steeringAngleDeg is the rack-linear angle, the sender's limits are the car's row, a stale 0x6A2 is a
 temporary fault, and a 0x15 that never sends 0x6A2 never steers. A v2 build (0x0B) never steers and torque mode is unchanged."""
 import pytest
 
@@ -96,6 +96,4 @@ def test_sender_uses_linear_limits_when_latched(angle_on):
   ci = T.clarity()
   drive(ci, 20, lin=0.0)
   T.e4(ci, True, 0.0, 0.0)
-  assert ci.CC.angle_sender.linear
-  # at 6 m/s the linear limit (rack units) is wider than the published one, as panda's linear rule
-  assert cam.std_angle_limit(6.0, True) > cam.std_angle_limit(6.0)
+  assert ci.CC.angle_sender.profile is cam.angle_profile(ci.CP)   # the Clarity's own row, as panda's

@@ -38,7 +38,8 @@ def test_accord_and_insight_keep_the_shared_learner():
     other = owner(car)
     assert other.civic_learner is None and other.learner_version is None
     other.set_factors(0.01, 5.0)  # the shared learner keeps its own range
-    assert (other.bosch_gas_factor, other.bosch_wind_factor) == (0.01, 5.0)
+    # the Insight's wind factor is bounded to [0.5, 1.5] (test_insight_tuning.py); its gas factor keeps the shared range
+    assert (other.bosch_gas_factor, other.bosch_wind_factor) == (0.01, 1.5 if car == CAR.HONDA_INSIGHT else 5.0)
 
 
 def test_crv_5g_gets_the_learner_with_its_own_calibration_and_no_launch():
@@ -172,9 +173,9 @@ def test_gas_lookup_is_unchanged_on_flat_road_and_gains_on_climbs():
   assert gl.gas_lookup_accel(hill, hill, 1.0, -0.2) == pytest.approx(hill + 0.1 * (hill - hill_flat))
 
 
-def test_civic_keeps_star7_gas_table():
+def test_civic_gas_table_is_1200():
   c = owner()
-  assert c.params.BOSCH_GAS_LOOKUP_BP == [-0.2, 2.0] and c.params.BOSCH_GAS_LOOKUP_V == [0, 750]
+  assert c.params.BOSCH_GAS_LOOKUP_BP == [-0.2, 2.0] and c.params.BOSCH_GAS_LOOKUP_V == [0, 1200]
 
 
 class FakeParams:
@@ -219,3 +220,26 @@ def test_crv_gas_floor_and_start():
   assert crv.raw_gasfactor == 0.3 and crv.raw_windfactor == HARD_LO  # wind floor unchanged
   civic = CivicGasLearner(0.3, 1.0)
   assert civic.raw_gasfactor == HARD_LO
+
+
+def test_odyssey_gets_the_learner_with_its_own_calibration():
+  c = owner(CAR.HONDA_ODYSSEY_5G_MMR)
+  assert isinstance(c.civic_learner, gl.CivicGasLearner) and c.civic_learner.calib is gl.ODYSSEY_CALIB
+  assert gl.ODYSSEY_CALIB == gl.GasLearnerCalib(0.002, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.5)
+  assert c.learner_version == gl.LEARN_VERSION and c.learner_start_gas == 0.5
+  assert c.bosch_gas_factor == 0.5 and not c.launch_tune_enabled
+
+
+def test_crv_and_civic_calibs_and_learner_class_unchanged():
+  assert gl.CRV_CALIB == gl.GasLearnerCalib(0.021, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.6)
+  assert gl.CIVIC_CALIB == gl.GasLearnerCalib(0.013, 1.1, 150.0, False)
+  for car, calib in ((CAR.HONDA_CRV_5G, gl.CRV_CALIB), (CAR.HONDA_CIVIC_BOSCH, gl.CIVIC_CALIB)):
+    c = owner(car)
+    assert type(c.civic_learner) is gl.CivicGasLearner and c.civic_learner.calib is calib
+
+
+def test_calib_cars_are_exactly_civic_crv_odyssey_and_accord_stays_shared():
+  from opendbc.car.honda.bosch_longitudinal import GAS_LEARNER_CALIB
+  assert set(GAS_LEARNER_CALIB) == {CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G, CAR.HONDA_ODYSSEY_5G_MMR}
+  accord = owner(CAR.HONDA_ACCORD)
+  assert accord.civic_learner is None and accord.learner_version is None and accord.learner_start_gas == 1.0

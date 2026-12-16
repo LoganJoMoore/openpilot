@@ -8,7 +8,6 @@ from opendbc.car.carlog import carlog
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.honda import pcm_acc
 from opendbc.car.honda.bcan_blinker import TapHold
-from opendbc.car.honda.angle_profiles import angle_profile
 from opendbc.car.honda.eps_cal_status import MSG as EPS_CAL_STATUS_MSG, EpsCalStatus
 from opendbc.car.honda.meps.linear_angle import MSG as EPS_LINEAR_ANGLE_MSG, LinearAngle
 from opendbc.car.honda.hondacan import CanBus
@@ -22,6 +21,7 @@ from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, honda_sig
 from opendbc.can.dbc import DBC as CANDBC
 
 TransmissionType = structs.CarParams.TransmissionType
+SteerControlType = structs.CarParams.SteerControlType
 ButtonType = structs.CarState.ButtonEvent.Type
 
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
@@ -38,9 +38,9 @@ class CarState(CarStateBase):
     self.v_ego_prev = 0.0
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
     self.eps_cal_status = EpsCalStatus(CP)
-    # angle mode on a switch-capable EPS; a profile car (angle_profiles.py) is linear from the start
-    # a gateway car (meps/stock_status.py) has no 0x6A2: its linear angle is the firmware map inverted from 0x14A
-    self.linear_angle = LinearAngle(self.eps_cal_status.angle, required=angle_profile(CP) is not None,
+    # angle mode: rack-linear from the start (0x6A2); a gateway car (meps/stock_status.py) has no 0x6A2: its linear angle
+    # is the firmware map inverted from 0x14A
+    self.linear_angle = LinearAngle(self.eps_cal_status.angle,
                                     from_14a=self.eps_cal_status.stock and not self.eps_cal_status.carry,
                                     from_carry=self.eps_cal_status.carry)
     self.published_angle_deg = 0.0
@@ -182,7 +182,10 @@ class CarState(CarStateBase):
       ret.steerFaultPermanent = False
       ret.steerFaultTemporary = False
 
-    if self.CP.flags & HondaFlags.EPS_ANGLE_LOOP_FW:
+    if self.CP.flags & HondaFlags.EPS_FW_UNREAD:
+      ret.steerFaultPermanent = True
+
+    if self.CP.steerControlType == SteerControlType.angle and self.CP.flags & HondaFlags.EPS_ANGLE_LOOP_FW:
       # the angle-loop EPS's angle is a valid absolute angle only while all three sensor status bits read 1; outside
       # that the EPS would servo from a false angle, so do not steer
       sensors = cp.vl["STEERING_SENSORS"]

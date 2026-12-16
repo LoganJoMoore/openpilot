@@ -55,7 +55,7 @@ def test_camera_clear_blocked_while_radar_track_near_lane():
   born(gl, v_ego=14.0, d=13.9, v=-8.0, v_lead=6.0, y=-1.19, cam=CAM_CLEAR)
   for i in range(int(1.0 / DT)):
     jerk, floor = gl.update(GONE, -3.0, 14.0, {22: -1.27} if i < 6 else {}, CAM_CLEAR)
-    assert jerk is None and floor is None and not gl.ghost.letoff_clear
+    assert jerk is None and floor is None and gl.ghost is not None and not gl.ghost.letoff_clear
   assert gl.cleared == 0
 
 
@@ -66,7 +66,7 @@ def test_ghost_behind_us_is_not_a_clear():
   for _ in range(int(0.9 / DT)):  # inside the shortest no-gas hold tried (1.0 s)
     out = gl.update(GONE, -3.0, 14.0, {}, CAM_SEES)
     assert out == (None, None)
-  assert gl.ghost.d < 0.0 and not gl.ghost.letoff_clear and gl.no_gas and gl.cleared == 0
+  assert gl.ghost is not None and gl.ghost.d < 0.0 and not gl.ghost.letoff_clear and gl.no_gas and gl.cleared == 0
 
 
 def test_camera_clear_allowed_for_far_off_centre_track():

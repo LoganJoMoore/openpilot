@@ -1,14 +1,12 @@
 """Night Star port: Galaxy settings tests of our own, kept out of test_settings.py (the lint caps a file at 120 KB)."""
 
 from dataclasses import replace
-import unittest
 
 from openpilot.starpilot.galaxy.tests import test_settings as base
+from openpilot.starpilot.lateral.lane_change_preferences import DOCUMENT_VERSION
 
 
-class NightStarSettingsTest(unittest.TestCase):
-  setUp = base.SettingsGatewayTest.setUp
-  page = base.SettingsGatewayTest.page
+class NightStarSettingsTest(base.SettingsGatewayFixture):
 
   def test_force_turn_desires_is_a_galaxy_setting(self):
     # comma four owners set it here; their device settings don't carry the lane change rows
@@ -32,4 +30,4 @@ class NightStarSettingsTest(unittest.TestCase):
     intent = self.gateway.preview(page["view"], speed, -1, self.session, self.generation)
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(self.page("lane_change")["rows"][speed]["value"], "14.0")
-    self.assertEqual(self.params.get("LaneChangePreferences")["version"], 6)
+    self.assertEqual(self.params.get("LaneChangePreferences")["version"], DOCUMENT_VERSION)  # 7 since StarPilot 7.1.0

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from openpilot.starpilot.ui.raylib import rl
 
+from opendbc.car.structs import CarParams
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.starpilot.conditional_mode.consumer import ConsumerResult
@@ -39,14 +40,14 @@ def acknowledged(*, sequence=1, accepted=True, experimental=True, session=SESSIO
 
 
 class TestConditionalStatus(unittest.TestCase):
-  def test_factory_choice_and_saved_stock_remain_distinct(self):
+  def test_factory_stock_and_explicit_automatic_remain_distinct(self):
     with tempfile.TemporaryDirectory() as directory:
       params = Params(directory)
       path = params.get_param_path('ConditionalModeConfig')
-      self.assertIs(configured_choice(params), ModeChoice.CEM)
-      self.assertIsNone(params.get('ConditionalModeConfig'))
-      params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
       self.assertIs(configured_choice(params), ModeChoice.STOCK)
+      self.assertIsNone(params.get('ConditionalModeConfig'))
+      params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.CEM))), block=True)
+      self.assertIs(configured_choice(params), ModeChoice.CEM)
       with open(path, 'wb') as stream:
         stream.write(b'{invalid')
       self.assertIsNone(configured_choice(params))
@@ -98,7 +99,7 @@ class TestConditionalStatus(unittest.TestCase):
       for service in ui.sm.logMonoTime:
         ui.sm.logMonoTime[service] = NOW
       ui.params = params
-      ui.CP = type('CP', (), {'openpilotLongitudinalControl': True, 'passive': False, 'pcmCruise': True, 'carFingerprint': 'OTHER'})()
+      ui.CP = CarParams.new_message(openpilotLongitudinalControl=True, passive=False, pcmCruise=True, carFingerprint='OTHER')
       ui.sm['deviceState'].startedMonoTime = DRIVE
       ui.sm['carState'].canValid = True
       ui.sm['carState'].canTimeout = False

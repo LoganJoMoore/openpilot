@@ -5,7 +5,7 @@ from opendbc.car.structs import CarParams
 import opendbc.safety.tests.common as common
 from opendbc.car.volkswagen.values import VolkswagenSafetyFlags
 
-MAX_ACCEL = 2.0
+MAX_ACCEL = 3.0
 MIN_ACCEL = -3.5
 
 MSG_LH_EPS_03 = 0x9F    # RX from EPS, for driver steering torque
@@ -136,6 +136,13 @@ class TestVolkswagenMqbLongSafety(TestVolkswagenMqbSafetyBase):
 
   def test_cruise_engaged_prev(self):
     pass
+
+  def test_set_release_with_main_off_denies_controls(self):
+    self._rx(self._tsk_status_msg(False, main_switch=False))
+    self._rx(self._gra_acc_01_msg(_set=True, bus=0))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._gra_acc_01_msg(bus=0))
+    self.assertFalse(self.safety.get_controls_allowed())
 
   def test_set_and_resume_buttons(self):
     for button in ["set", "resume"]:

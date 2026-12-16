@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace as NS
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.profile_document import migrate_profile_document
 from openpilot.starpilot.ui import feature_settings_compact as compact
@@ -331,7 +332,7 @@ class FeatureNavigationTests(unittest.TestCase):
     self.assertFalse(actions)
     controller.press(1990, feature_row_top(state) + 92, state)
     controller.release(1990, feature_row_top(state) + 92, state)
-    self.assertEqual(row_change(actions[0].row).expected, b"0")
+    self.assertEqual(require_value(row_change(actions[0].row)).expected, b"0")
 
   def test_swipes_page_from_controls_disabled_rows_and_blank_space(self):
     controls = (FeatureRow("switch", "Switch", "Off", choices=("Off", "On"), available=True),
@@ -400,7 +401,7 @@ class FeatureNavigationTests(unittest.TestCase):
         actions = []
         controller = FeatureInput(actions.append)
         controller.press(900, 1015, state)
-        self.assertIsNotNone(controller.held)
+        assert controller.held is not None
         controller.cancel_tap()
         controller.release(1800, 800, state)
         self.assertFalse(actions)
@@ -534,7 +535,7 @@ class FeatureNavigationTests(unittest.TestCase):
           controller.release(x, feature_row_top(state) + 92, state)
           self.assertEqual(len(actions), 1)
           request = row_change(actions[0].row, actions[0].direction)
-          self.assertIsNotNone(request)
+          assert request is not None
           self.assertEqual((request.value, request.expected, request.dependencies), (desired, source, row.dependencies))
           actions.clear()
           unavailable = replace(row, available=False)
@@ -554,11 +555,50 @@ class FeatureNavigationTests(unittest.TestCase):
       master = page.rows[0]
       self.assertEqual(master.key, "CurveSpeedController")
       request = row_change(master)
-      self.assertIsNotNone(request)
+      assert request is not None
       if request is None:
         self.fail("the curve master has no action")
       self.assertTrue(owner.apply(request))
       self.assertTrue(params.get_bool("CurveSpeedController"))
+
+  def test_large_hub_reaches_manual_tuning(self):
+    from openpilot.starpilot.ui import runtime_app
+    from opendbc.car.hyundai.interface import CarInterface as HyundaiInterface
+    from opendbc.car.hyundai.values import CAR as HYUNDAI
+    with tempfile.TemporaryDirectory() as directory:
+      params = Params(directory)
+      cp = HyundaiInterface.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+      session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
+      session._mode = runtime_app.ShellMode.SETTINGS
+      session.profile = runtime_app.Profile.LARGE
+      session.feature_page = session.feature_root_page = "hub"
+      session.feature_scroll = 0
+      session.feature_owner = FeatureSettingsOwner(params, lambda group: True,
+                                                   vehicle_fingerprint=lambda: str(cp.carFingerprint),
+                                                   vehicle_params=lambda: cp)
+      self.enterContext(patch.object(session, "_aol_save", None, create=True))
+      self.enterContext(patch.object(session, "configuration_allowed", return_value=True))
+      for name in ("_feature_authority", "_settings_preference_authority"):
+        self.enterContext(patch.object(session, name, return_value=True))
+      self.enterContext(patch.object(session, "_favorite_authority", return_value=False))
+      self.enterContext(patch.object(runtime_app, "ui_state", NS(is_metric=False)))
+      hub = session.feature_snapshot()
+      self.assertEqual((hub.rows[-1].page, hub.rows[-1].label), ("tuning", "Manual Steering Tune"))
+      self.assertNotIn("data", [row.page for row in hub.rows])
+      session.profile = runtime_app.Profile.COMPACT
+      self.assertNotIn("tuning", [row.page for row in session.feature_snapshot().rows])
+      session.profile = runtime_app.Profile.LARGE
+      tuning = session.feature_snapshot("tuning")
+      self.assertEqual(tuning.title, "Manual steering tune")
+      surface = [row for row in tuning.rows if row.key.startswith("torque:surface:") and row.key != "torque:surface:reset"]
+      self.assertTrue(surface)
+      self.assertTrue(all(row.available for row in surface))
+      request = row_change(surface[0])
+      assert request is not None
+      self.assertTrue(session.feature_request(request))
+      self.assertEqual(session.feature_snapshot("tuning").rows[0].value, "0.2500")
+      self.enterContext(patch.object(session, "configuration_allowed", return_value=False))
+      self.assertTrue(all(not row.available for row in session.feature_snapshot("tuning").rows))
 
   def test_compact_entry_opens_child_scroller(self):
     class Button:
@@ -698,7 +738,7 @@ class FeatureNavigationTests(unittest.TestCase):
       owner = FeatureSettingsOwner(params, lambda _group: True, vehicle_fingerprint=lambda: "TOYOTA COROLLA TSS2")
       row = next(row for row in owner.snapshot("curve", parked=True, system_long=True,
                      lateral_context=True, metric=False).rows if row.key == "curve_reset")
-      self.assertEqual(FeatureInput.target(1900, FEATURE_ROW_TOP + 77, FeatureSettingsState(page="curve", rows=(row,))).kind, "reset")
+      self.assertEqual(require_value(FeatureInput.target(1900, FEATURE_ROW_TOP + 77, FeatureSettingsState(page="curve", rows=(row,)))).kind, "reset")
       large = StarShellSession.__new__(StarShellSession)
       self.enterContext(patch.object(large, "feature_request", owner.apply))
       pushed = []

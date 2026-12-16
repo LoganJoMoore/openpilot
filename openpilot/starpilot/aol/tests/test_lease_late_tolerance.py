@@ -39,11 +39,14 @@ def build(events, *, overrun_ns, fresh=True, engaged=True):
   sd.aol_step_input_proof = (SESSION, source_ns - 30_000_000 if fresh else source_ns, proof_ns,
                              NOW - overrun_ns, PRODUCER, EPOCH, True, False, True, False)
   sd.aol_session_id = SESSION
+  sd.aol_settings = None  # SelfdriveD.__init__ sets it; StarPilot's Honda Cancel retention (537f76118a) reads it
   sd.aol_axis_decision = AxisDecision(desired_lateral=True, lateral_active=True, native_acknowledged=True)
   sd.aol_car_state_log_ns = source_ns
   sd.conditional_car_state_valid = True
+  # an armed lateral intent (StarPilot's non-SCC already-off check reads allowedLatch/lateralArmed/pauseLateral)
   sd.aol_last_intent = SimpleNamespace(carStateLogMonoTime=source_ns, producerSessionId=PRODUCER, settingsQualified=True,
-                                       observedMonoTime=source_ns, validUntilMonoTime=NOW + LEASE)
+                                       observedMonoTime=source_ns, validUntilMonoTime=NOW + LEASE,
+                                       allowedLatch=True, lateralArmed=True, pauseLateral=False)
   sd.aol_intent_companion = SimpleNamespace(integrity_epoch=EPOCH)
   sd.aol_authority_lost = False
   sd.aol_fault_reason = 'none'

@@ -1,8 +1,10 @@
 import math
 
 from openpilot.cereal import log
+from opendbc.car.structs import car
 from opendbc.car.honda.honda_meps_angle_mode import angle_mode as honda_angle_mode
 from opendbc.car.honda.steer_ratio import get_honda_vgr_inverse, vgr_linear_to_physical
+from opendbc.car.honda.values import HondaFlags
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.starpilot.car.subaru.angle_tune import _ascent_angle_tracking_target, _ascent_low_speed_angle_target
 
@@ -16,8 +18,12 @@ class LatControlAngle(LatControl):
     self.is_ascent = CP.brand == 'subaru' and CP.carFingerprint == 'SUBARU_ASCENT_2023'
     self.ascent_angle_target = None
     self.sat_check_min_speed = 5.
-    # honda (angle-loop EPS): the EPS angle loop lags 0.3-0.6 s, so the raw angle-error rule would flag ordinary turn entries
-    self.use_steer_limited_by_safety = CP.brand in ("tesla", "hyundai", "honda")
+    # Accord on the angle-loop EPS: the EPS angle loop lags 0.3-0.6 s, so a raw angle-error rule flags ordinary turn
+    # entries; its carcontroller limits the setpoint itself (lateral accel/jerk, error clip), so use carOutput instead
+    self.is_accord_angle_loop = CP.brand == "honda" and bool(CP.flags & HondaFlags.EPS_ANGLE_LOOP_FW)
+    # honda: every angle-mode Honda (the modified EPS too) limits its own setpoint, so use carOutput there as well
+    self.use_steer_limited_by_safety = CP.brand in ("tesla", "hyundai") or (
+      CP.brand == "honda" and CP.steerControlType == car.CarParams.SteerControlType.angle)
     # CP.flags bits are per brand; None (no variable-ratio rack map) leaves the angle as VehicleModel gives it. The Honda
     # modified-EPS angle mode steers in the EPS's raw (rack-linear) angle from 0x6A2, or on the Accord (gateway) from 0x14A
     # through the firmware's own map inverted (opendbc honda/meps/linear_angle.py, tva_angle.py), already linear, so no VGR
@@ -40,8 +46,10 @@ class LatControlAngle(LatControl):
     else:
       angle_log.active = True
       angle_steers_des = math.degrees(VM.get_steer_from_curvature(-desired_curvature, CS.vEgo, params.roll))
-      # VehicleModel's angle is centre-equivalent (one steer ratio); the EPS takes the angle it publishes
-      angle_steers_des = vgr_linear_to_physical(angle_steers_des, self.vgr_inverse)
+      # (the angle-loop Accord's rack map is one of these, steer_ratio.py: its firmware publishes no rack-linear angle)
+      if self.vgr_inverse is not None:
+        # VehicleModel's angle is centre-equivalent (one steer ratio); the EPS takes the angle it publishes
+        angle_steers_des = vgr_linear_to_physical(angle_steers_des, self.vgr_inverse)
       angle_steers_des += params.angleOffsetDeg
       if self.is_ascent:
         if self.ascent_angle_target is None:

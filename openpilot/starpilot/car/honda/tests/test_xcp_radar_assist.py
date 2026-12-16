@@ -801,3 +801,66 @@ def test_xcp_handoff_onto_flat_slot_does_not_heartbeat_next_cycle():
   pol.update_tracks(_make_sm(t0 + 50_000_000, frame=2), rr, rad)
   assert (tr.kf.x[0][0], tr.kf.x[1][0]) == state
   assert tr.xcp_last_kin_ts_ns == t0
+
+
+def test_policy_reads_xcp_radar_capnp_from_sm_with_boot_clock_and_gates(tmp_path):
+  boot_offset = 3_600_000_000_000  # 1 hour suspend offset between CLOCK_MONOTONIC and CLOCK_BOOTTIME
+  mono0 = 20_000_000_000
+  boot0 = mono0 + boot_offset
+  unused_shm = tmp_path / "should_not_be_read.json"
+
+  def _make_sm_xcp(now_boot: int, frame: int, xcp_event):
+    sm = _make_sm(now_boot, frame=frame)
+    if xcp_event is None:
+      sm.recv_frame["xcpRadar"] = 0
+      sm.logMonoTime["xcpRadar"] = 0
+    else:
+      sm["xcpRadar"] = xcp_event.xcpRadar
+      sm.recv_frame["xcpRadar"] = frame
+      sm.logMonoTime["xcpRadar"] = xcp_event.logMonoTime
+    return sm
+
+  def _slot_dict(slot: int, *, v_rel: float, ghost: bool = False, stage: str = "measured",
+                 lat_ns: int = mono0, op_id=None, d_rel: float = 31.39):
+    return {
+      "slot": slot, "radar_track_id": 400 + slot, "dRel_m": d_rel, "vRel_mps": v_rel, "yRel_m": 0.2,
+      "vyRel_mps": 0.0, "ax_mps2": -2.5, "flags": 0xE0C0, "subflags": 0x0400, "age": 35, "qual": 25,
+      "cls_conf": 85, "stage": stage, "fw_stage": stage, "measured": stage == "measured",
+      "conf_band": "high", "ghost": ghost, "in_path": True, "trust_accel": True,
+      "kin_age_ms": 15.0, "op_track_id": op_id, "op_dRel": 28.0 if op_id is not None else None,
+      "op_match_dist_m": 0.1 if op_id is not None else None,
+      "kin_updated_ns": mono0, "kin_changed_ns": mono0, "kin_value_changes": 5,
+      "lat_updated_ns": lat_ns, "age_updated_ns": mono0, "flags_updated_ns": mono0,
+      "updated_ns": mono0, "last_rtt_ms": 10.0,
+    }
+
+  # Unseen (recv_frame == 0) fails closed without touching unused_shm.
+  pol = BoschALeadPolicy(xcp_assist=True, xcp_path=unused_shm)
+  rad = _dummy_radar()
+  rr = SimpleNamespace(points=[_make_point(22, 28.0, 0.2, -3.5, measured=True)])
+  pol.update_tracks(_make_sm_xcp(boot0, 1, None), rr, rad)
+  assert rad.tracks[22].vRel == -3.5 and not rad.tracks[22].xcp_active
+
+  # Valid capnp message with +1 h boot offset, filtering out ghost & uninitialized-lat slots, matching opTrackId=-1 by proximity.
+  msg = XcpRadarLogger._build_xcp_radar_msg(
+    {
+      "mono_ns": mono0,
+      "v_ego": 20.0,
+      "targets": [
+        _slot_dict(10, v_rel=-6.5, ghost=True, op_id=22),
+        _slot_dict(11, v_rel=-6.5, lat_ns=0, op_id=22),
+        _slot_dict(12, v_rel=-6.25, op_id=None),
+      ],
+      "op_tracks": [],
+      "consecutive_f4_timeouts": 0, "f4_timeouts": 0, "wayb_timeouts": 0,
+      "handshake_timeouts": 0, "drain_discards": 0,
+    },
+    boot_offset_ns=boot_offset,
+  )
+  pol.update_tracks(_make_sm_xcp(boot0 + 20_000_000, 2, msg), rr, rad)
+  assert rad.tracks[22].xcp_active and rad.tracks[22].vRel == -6.25
+
+  # Stale capnp snapshot (> 200 ms old) must be rejected cleanly.
+  pol.update_tracks(_make_sm_xcp(boot0 + 250_000_000, 3, msg), rr, rad)
+  assert not rad.tracks[22].xcp_active and rad.tracks[22].vRel == -3.5
+  assert not unused_shm.exists()

@@ -3,7 +3,7 @@
 #include "selfdrive/pandad/aol_protocol.h"
 
 inline bool honda_aol_param(uint16_t param) {
-  return (param == 34U) || (param == 35U) || (param == 163U);
+  return (param == 34U) || (param == 35U) || (param == 39U) || (param == 163U);
 }
 
 inline constexpr AolSafetyProfile HONDA_AOL_PROFILE{20U, honda_aol_param, false};
@@ -21,11 +21,13 @@ inline uint16_t honda_param_without_angle(uint16_t param_raw) {
 inline bool honda_stock_aol_param(uint16_t param_raw) {
   const uint16_t param = honda_param_without_angle(param_raw);
   return (param == 0U) || (param == 1U) || (param == 8U) || (param == 9U) || (param == 10U) || (param == 11U) || (param == 16U) || (param == 17U) || (param == 80U) || (param == 81U) || (param == 512U) || (param == 513U) ||
-         (param == 1058U) || (param == 1059U) || (param == 1570U) || (param == 1571U) || (param == 2082U) || (param == 2083U) || (param == 2211U);
+         (param == 1058U) || (param == 1059U) || (param == 1062U) || (param == 1063U) || (param == 1570U) || (param == 1571U) || (param == 2082U) || (param == 2083U) || (param == 2211U) ||
+         (param == 4096U) || (param == 4097U) || (param == 6178U) || (param == 6179U);
 }
 
-// Clarity angle mode's panda bit (4096, opendbc honda.h HONDA_PARAM_ANGLE) only tightens 0xE4: 544 | 4096 is the same
-// AOL configuration (11-21: the owner's pedal Clarity in angle mode reports 4640). Panda checks the bit against its mode.
+// Clarity angle mode's panda bit (4096, opendbc honda.h HONDA_PARAM_ANGLE) and its row only tighten 0xE4: 544 | those is the
+// same AOL configuration (the owner's pedal Clarity in angle mode reports 29472, row 11; 4640 before its row). Panda checks
+// the bit against its mode.
 // A Nidec angle-profile car also carries its profile in bits 15:13, which panda masks out of the Nidec word as it does on
 // Bosch (12-01: the Fit, profile 7, reports 4 | 4096 | 7 << 13 = 61444; masking only 4096 refused it, so pandad never
 // published aolSafetyWire and selfdrived raised commIssue from boot, Biscuit-Labs#149).

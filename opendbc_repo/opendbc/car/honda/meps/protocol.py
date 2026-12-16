@@ -1,4 +1,4 @@
-"""Honda modified-EPS wire protocol v3, EPS build 0x15 and newer builds only once they are added here, one place. Earlier
+"""Honda modified-EPS wire protocol v3, EPS builds 0x15 and 0x16, and newer builds only once they are added here, one place. Earlier
 protocols (v1 builds 0x04-0x0A, v2 builds 0x0B-0x0D) and the prototype v3 builds below 0x15 (0x0E-0x14) are not supported:
 eps_cal_status faults them and nothing steers. Build 0x15 is the final EPS build: it owns the whole driver-override law
 (authority law and backstop inside the EPS), so openpilot never sends a YIELD frame and the target stays the plan.
@@ -22,10 +22,10 @@ from enum import IntEnum
 # Build IDs that speak protocol v3 (0x6A4 layout 4). An explicit set, not "0x15 and newer": a future build ID stays unsupported
 # (it never steers) until it is added here after its behaviour is known. Builds below 0x15 are reported "flash build 0x15 or
 # newer" (eps_fault_text).
-V3_BUILDS = {0x15}
+V3_BUILDS = {0x15, 0x16}   # 0x16: 0x15 wire protocol + stock rate tracker and the faster override return (4/3 climb, 0.1 s hold), EPS side only
 KNOWN_BUILDS = V3_BUILDS
 MODE_ANGLE = 1      # 0x6A4 active MODE: 0 stock tables, 1 angle tables
-LINEAR_ANGLE_BUILDS = {0x15}  # builds that send 0x6A2 EPS_LINEAR_ANGLE (100 Hz): the rack-linear angle next to the published one
+# every v3 build also sends 0x6A2 EPS_LINEAR_ANGLE (100 Hz): the rack-linear angle next to the published one (linear_angle.py)
 
 
 class Reason(IntEnum):

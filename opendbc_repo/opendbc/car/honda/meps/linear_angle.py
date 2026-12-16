@@ -1,11 +1,11 @@
-"""Linear-angle EPS (build 0x0C on): 0x6A2 EPS_LINEAR_ANGLE carries the rack-linear angle (the EPS raw angle minus its
-reference, before the firmware VGR map) next to the published 0x14A angle of the same pass, at 100 Hz. On such an EPS
-0xE4 bytes 0-1 are a target in those linear units, panda checks against them (honda.h, latched by the first valid 0x6A2),
-and openpilot steers in them: carState.steeringAngleDeg is the linear angle and the lateral controller uses a plain
-vehicle model with paramsd's single steer ratio (no VGR table, no rack map). VSR stays in the EPS.
+"""Linear angle (angle-mode builds 0x15, 0x16): 0x6A2 EPS_LINEAR_ANGLE carries the rack-linear angle (the EPS raw angle
+minus its reference, before the firmware VGR map) next to the published 0x14A angle of the same pass, at 100 Hz. 0xE4
+bytes 0-1 are a target in those linear units, panda checks against them (honda.h: 0x6A2 is its RX check and only measured
+angle), and openpilot steers in them: carState.steeringAngleDeg is the linear angle and the lateral controller uses a
+plain vehicle model with paramsd's single steer ratio (no VGR table, no rack map). VSR stays in the EPS.
 
-Same latch as panda: the first valid 0x6A2 (CANParser checks checksum and counter) latches linear mode until restart; a
-stale 0x6A2 after that is a temporary steering fault, never a silent switch back to the published angle.
+Until the first valid 0x6A2 (CANParser checks checksum and counter) nothing steers and carState keeps the published
+angle; a stale 0x6A2 after that is a temporary steering fault, never a silent switch back to the published angle.
 
 Gateway car (meps/stock_status.py STOCK_FRAME_CARS, the TVA Accord): 0x6A2 never reaches openpilot. The linear angle is
 the firmware map inverted from 0x14A STEERING_SENSORS (meps/tva_angle.py, the same procedure panda runs), valid only
@@ -17,7 +17,6 @@ byte of the 0x6A2 LINEAR_ANGLE word in every 0x18F STEER_STATUS (100 Hz), the hi
 measured ratio map (meps/carry_18f.py). A carry frame is only sent with the EPS reference latched, so there is no separate
 not-aligned state; no gross check (the angle is resolved from the published one, within 12.8 deg of it by construction)."""
 from opendbc.car.honda.meps import carry_18f, tva_angle
-from opendbc.car.honda.meps.protocol import LINEAR_ANGLE_BUILDS
 
 MSG = "EPS_LINEAR_ANGLE"
 MSG_14A = "STEERING_SENSORS"
@@ -40,11 +39,9 @@ GROSS_REL = 0.25
 
 
 class LinearAngle:
-  """required: a profile car (angle_profiles.py), linear from the start: until the first valid 0x6A2 it never steers,
-  whatever build 0x6A4 reports (panda: 0x6A2 is its RX check)."""
-  def __init__(self, enabled: bool, required: bool = False, from_14a: bool = False, from_carry: bool = False):
+  """enabled: angle mode. Until the first valid linear angle it never steers, whatever build 0x6A4 reports."""
+  def __init__(self, enabled: bool, from_14a: bool = False, from_carry: bool = False):
     self.enabled = enabled
-    self.required = enabled and (required or from_14a or from_carry)
     self.from_14a = enabled and from_14a   # gateway car: the linear angle from 0x14A, never 0x6A2
     self.from_carry = enabled and from_carry and not from_14a   # RDX carry build: the linear angle from 0x18F pairs
     self.carry = carry_18f.Carry18F()
@@ -60,15 +57,15 @@ class LinearAngle:
 
   @property
   def steer_ok(self) -> bool:
-    """CarController may send an angle request: 0x6A2 not needed (0x0B), or latched and fresh. A linear-angle build
-    (or a profile car) without a fresh 0x6A2 never gets a request, whatever 0x6A4 says."""
+    """CarController may send an angle request: the linear angle latched and fresh. Without one there is never a
+    request, whatever 0x6A4 says."""
     if not self.enabled:
       return True
     if self.gross_frames >= MISMATCH_FRAMES:
       return False
     if self.latched:
       return self.ref_latched and self.frames_since <= SEND_FRAMES
-    return not self.required and self.build_id not in LINEAR_ANGLE_BUILDS
+    return False
 
   def update(self, cp, build_id: int) -> str:
     """Returns a fault reason ("" = OK)."""
@@ -106,8 +103,8 @@ class LinearAngle:
       return "linear_angle_lost"
     if self.latched and not self.ref_latched:
       return "linear_angle_not_aligned"   # not ready: a temporary fault until the EPS latches its reference
-    if not self.latched and (self.required or build_id in LINEAR_ANGLE_BUILDS):
-      return "no_linear_angle"     # a linear-angle build that does not send 0x6A2: never steer
+    if not self.latched:
+      return "no_linear_angle"     # no 0x6A2 yet: never steer
     return ""
 
   def _update_14a(self, cp) -> str:

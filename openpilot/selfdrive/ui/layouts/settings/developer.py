@@ -1,6 +1,7 @@
 from collections.abc import Callable
 
 from openpilot.common.params import Params
+from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, LABEL as HOLD_LABEL, DESCRIPTION as HOLD_DESCRIPTION
 from openpilot.starpilot.car.hyundai.aol import ioniq6_alpha_long_available
 from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_available as ford_release_long_available
 from opendbc.car.volkswagen.meb_modes import MEB_CARS, settings_capable as meb_settings_capable
@@ -30,7 +31,7 @@ DESCRIPTIONS = {
     "<b>WARNING: openpilot longitudinal control is in alpha for this car and may disable Automatic Emergency Braking (AEB).</b><br><br>" +
     "On this car, openpilot defaults to the car's built-in ACC instead of openpilot's longitudinal control. " +
     "This saves a request for openpilot longitudinal control; an exact vehicle check and verified takeover are required at startup. " +
-    "Enabling Experimental mode is recommended when enabling openpilot longitudinal control alpha. " +
+    "Enabling End to End is recommended when enabling openpilot longitudinal control alpha. " +
     "Changing this setting will restart openpilot if the car is powered on."
   ),
   'joystick_debug': tr_noop("Lets joystick input steer and drive the car for testing. It replaces the normal controls while on."),
@@ -98,6 +99,11 @@ class DeveloperLayout(Widget):
       enabled=lambda: ui_state.is_offroad(),
     )
 
+    self._always_hold_toggle = toggle_item(
+      lambda: tr(HOLD_LABEL), description=lambda: tr(HOLD_DESCRIPTION),
+      initial_state=self._params.get_bool(HOLD_KEY), callback=self._on_always_hold, enabled=ui_state.is_offroad,
+    )
+
     self._ui_debug_toggle = toggle_item(
       lambda: tr("UI Debug Mode"),
       description=lambda: tr(DESCRIPTIONS["ui_debug"]),
@@ -113,6 +119,16 @@ class DeveloperLayout(Widget):
       callback=self._on_cellular_disabled,
     )
 
+    # Hidden until the developer options are unlocked (five quick taps on the Software version row)
+    self._testing_mode_toggle = toggle_item(
+      lambda: tr("Testing Mode"),
+      description=lambda: tr("Testing Mode - off-road use only"),
+      initial_state=self._params.get_bool("DmSilentMode"),
+      callback=self._on_testing_mode,
+      enabled=ui_state.is_offroad,
+    )
+    self._testing_mode_toggle.set_visible(self._params.get_bool("DeveloperOptionsUnlocked"))
+
     self._scroller = Scroller([
       button_item("Arabesque", lambda: tr("OPEN"), callback=on_open_arabesque,
                   enabled=lambda: on_open_arabesque is not None and arabesque_available()),
@@ -123,8 +139,10 @@ class DeveloperLayout(Widget):
       self._long_maneuver_toggle,
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
+      self._always_hold_toggle,
       self._ui_debug_toggle,
       self._cellular_disabled_toggle,
+      self._testing_mode_toggle,
     ], line_separator=True, spacing=0)
 
     # Toggles should be not available to change in onroad state
@@ -137,6 +155,12 @@ class DeveloperLayout(Widget):
     super().show_event()
     self._scroller.show_event()
     self._update_toggles()
+    self._refresh_testing_mode()
+
+  def _refresh_testing_mode(self):
+    # The Testing Mode row is present only while the developer options are unlocked
+    self._testing_mode_toggle.set_visible(self._params.get_bool("DeveloperOptionsUnlocked"))
+    self._testing_mode_toggle.action_item.set_state(self._params.get_bool("DmSilentMode"))
 
   def _update_toggles(self):
     ui_state.update_params()
@@ -147,10 +171,11 @@ class DeveloperLayout(Widget):
       item.set_visible(not self._is_release)
 
     # CP gating
-    if ui_state.CP is not None:
-      alpha_avail = (meb_settings_capable(ui_state.CP) if ui_state.CP.brand == 'volkswagen' and ui_state.CP.carFingerprint in MEB_CARS
-                     else ui_state.CP.alphaLongitudinalAvailable or ioniq6_alpha_long_available(ui_state.CP))
-      if not alpha_avail or (self._is_release and not (meb_settings_capable(ui_state.CP) or ford_release_long_available(ui_state.CP))):
+    cp = ui_state.CP
+    if cp is not None:
+      alpha_avail = (meb_settings_capable(cp) if cp.brand == 'volkswagen' and cp.carFingerprint in MEB_CARS
+                     else cp.alphaLongitudinalAvailable or ioniq6_alpha_long_available(cp))
+      if not alpha_avail or (self._is_release and not (meb_settings_capable(cp) or ford_release_long_available(cp))):
         self._alpha_long_toggle.set_visible(False)
       else:
         self._alpha_long_toggle.set_visible(True)
@@ -172,12 +197,18 @@ class DeveloperLayout(Widget):
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
+      (HOLD_KEY, self._always_hold_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
       ("CellularDisabled", self._cellular_disabled_toggle),
     ):
       value = (not stock_long_requested(self._params) if key == "AlphaLongitudinalEnabled" and meb_settings_capable(ui_state.CP)
                else self._params.get_bool(key))
       item.action_item.set_state(value)
+
+  def _on_always_hold(self, state: bool):
+    if ui_state.is_offroad():
+      self._params.put_bool(HOLD_KEY, state, block=True)
+    self._always_hold_toggle.action_item.set_state(self._params.get_bool(HOLD_KEY))
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)
@@ -186,6 +217,9 @@ class DeveloperLayout(Widget):
 
   def _on_cellular_disabled(self, state: bool):
     self._params.put_bool("CellularDisabled", state, block=True)
+
+  def _on_testing_mode(self, state: bool):
+    self._params.put_bool("DmSilentMode", state, block=True)
 
   def _on_enable_adb(self, state: bool):
     self._params.put_bool("AdbEnabled", state, block=True)
@@ -219,10 +253,11 @@ class DeveloperLayout(Widget):
     if state:
       def confirm_callback(result: DialogResult):
         if result == DialogResult.CONFIRM:
-          if (not ui_state.is_offroad() or ui_state.CP is None or
-              not (meb_settings_capable(ui_state.CP) if ui_state.CP.brand == 'volkswagen' and ui_state.CP.carFingerprint in MEB_CARS
-                     else ui_state.CP.alphaLongitudinalAvailable or ioniq6_alpha_long_available(ui_state.CP)) or
-              self._is_release and not (meb_settings_capable(ui_state.CP) or ford_release_long_available(ui_state.CP))):
+          cp = ui_state.CP
+          if (not ui_state.is_offroad() or cp is None or
+              not (meb_settings_capable(cp) if cp.brand == 'volkswagen' and cp.carFingerprint in MEB_CARS
+                     else cp.alphaLongitudinalAvailable or ioniq6_alpha_long_available(cp)) or
+              self._is_release and not (meb_settings_capable(cp) or ford_release_long_available(cp))):
             self._alpha_long_toggle.action_item.set_state(False)
             return
           self._params.put_bool("AlphaLongitudinalEnabled", True, block=True)

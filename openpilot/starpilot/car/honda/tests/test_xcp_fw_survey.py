@@ -136,7 +136,7 @@ class _SurveyResponder:
 
 
 def test_fw_layout_resolution_and_fail_closed_gate():
-  assert len(_ARRAY_B_LAYOUT_BY_FW) == 15
+  assert len(_ARRAY_B_LAYOUT_BY_FW) == 16
   thr = _ARRAY_B_LAYOUT_BY_FW["36802-THR-A220"]
   assert (thr.array_b_base, thr.rec0, thr.kin_offset, thr.lat_offset) == (0x4003928C, 0x4003929C, 16, 22)
   tny = _ARRAY_B_LAYOUT_BY_FW["36802-TNY-A030"]
@@ -145,6 +145,8 @@ def test_fw_layout_resolution_and_fail_closed_gate():
   assert (a080.array_b_base, a080.rec0, a080.kin_offset, a080.lat_offset) == (0x400333E8, 0x400333F0, 18, 24)
   twa080 = _ARRAY_B_LAYOUT_BY_FW["36802-TWA-A080"]
   assert (twa080.array_b_base, twa080.rec0, twa080.kin_offset, twa080.lat_offset) == (0x40035074, 0x4003507C, 18, 24)
+  twa330 = _ARRAY_B_LAYOUT_BY_FW["36802-TWA-A330"]
+  assert (twa330.array_b_base, twa330.rec0, twa330.kin_offset, twa330.lat_offset) == (0x400363AC, 0x400363BC, 16, 22)
   for fw_name, expected in _ARRAY_B_LAYOUT_BY_FW.items():
     with car.CarParams.from_bytes(_make_cp_bytes(radar_fw=fw_name)) as cp:
       assert _extract_fwd_radar_fw(cp) == fw_name
@@ -321,6 +323,9 @@ def test_run_xcpd_invokes_survey_for_unknown_fw(monkeypatch, tmp_path):
   class _MsgMod:
     def sub_sock(self, topic: str, **_kw):
       return topic
+
+    def PubMaster(self, topics: list[str]):
+      return SimpleNamespace(send=lambda *_a, **_k: None)
 
     def recv_one_or_none(self, sock: str):
       if sock == "carState" and not car_state_sent[0]:

@@ -227,7 +227,7 @@ def test_vasm_logs_its_gate_once_per_change_and_the_swallowed_error_rate_limited
   logs = []
   reader = object.__new__(hf.CerealReader)
   reader._vasm_source, reader._vasm_saved, reader._vasm_read, reader.params = None, None, -math.inf, None  # ty: ignore[invalid-assignment]
-  reader._vasm_log = lambda name, **kw: logs.append((name, kw))  # ty: ignore[invalid-assignment]
+  reader._vasm_log = lambda name, **kw: logs.append((name, kw))
   def gates(): return [kw['gate'] for n, kw in logs if n == 'hu_feed_vasm_gate']
   reader.vasm(False, NS(canValid=True), 100.)
   reader.vasm(False, NS(canValid=True), 100.1)                    # unchanged: not logged again
@@ -672,7 +672,7 @@ def test_fetch_cover_shrinks_to_a_small_jpeg(monkeypatch):
   Image.new('RGB', (640, 640), (200, 80, 40)).save(big, 'JPEG')
   class Response(io.BytesIO):
     def __enter__(self): return self
-    def __exit__(self, *_): pass  # ty: ignore[invalid-method-override]
+    def __exit__(self, *_): pass  # ty: ignore[incompatible-method-override]
   monkeypatch.setattr(hf.urllib.request, 'urlopen', lambda url, timeout: Response(big.getvalue()))
   out = hf.fetch_cover(ART)
   assert out[:2] == b'\xff\xd8' and Image.open(io.BytesIO(out)).size == (hf.COVER_PX, hf.COVER_PX) and len(out) < 4000  # ty: ignore[invalid-argument-type, not-subscriptable]
@@ -822,7 +822,7 @@ def test_vasm_reaches_the_gear_gate_without_an_import_error():
   logs = []
   reader = object.__new__(hf.CerealReader)
   reader._vasm_source, reader._vasm_saved, reader._vasm_read, reader.params = None, None, -math.inf, None  # ty: ignore[invalid-assignment]
-  reader._vasm_log = lambda name, **kw: logs.append((name, kw))  # ty: ignore[invalid-assignment]
+  reader._vasm_log = lambda name, **kw: logs.append((name, kw))
   assert reader.vasm(True, NS(canValid=True, gearShifter=car.CarState.GearShifter.park), 100.) == (False, False)
   assert [n for n, kw in logs if n == 'hu_feed_vasm_error'] == []
   assert [kw['gate'] for n, kw in logs if n == 'hu_feed_vasm_gate'] == ['gear']

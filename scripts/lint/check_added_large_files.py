@@ -13,12 +13,15 @@ LARGE_TEXT_FILES = frozenset((
   'openpilot/selfdrive/ui/translations/app_ja.po',
   'openpilot/selfdrive/ui/translations/app_ko.po',
   'openpilot/selfdrive/ui/translations/app_vi.po',
+  'openpilot/selfdrive/ui/translations/app_zh-CHS.po',
   'openpilot/starpilot/ui/translation_messages.json',
   # shortcut: these existing modules bypass 120 KiB; split when their responsibilities warrant it.
   'openpilot/selfdrive/selfdrived/selfdrived.py',
   'openpilot/starpilot/galaxy/server.py',
   'openpilot/starpilot/galaxy/web/js/onroad-layout.js',
   'openpilot/starpilot/ui/feature_settings_owner.py',
+  # StarPilot's own copy sits 68 bytes under the limit; our head-unit feed hooks put it over (7.1.0 sync).
+  'openpilot/starpilot/system/starport/supervisor.py',
   'openpilot/cereal/gen/cpp/car.capnp.c++',
   'openpilot/cereal/gen/cpp/car.capnp.h',
   'openpilot/cereal/gen/cpp/custom.capnp.c++',

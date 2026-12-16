@@ -29,7 +29,7 @@ class EngageInit:
 
   def make(self, cp, law):
     """Stock Brake Feel is permanent now; law=False builds the same planner with the law switched off as the reference."""
-    p = self.build(cp)  # ty: ignore[call-non-callable]
+    p = self.build(cp)  # ty: ignore[not-callable]
     if not law and p.bosch_a_long is not None:
       p.bosch_a_long.stock_feel = False
     return p

@@ -1,6 +1,7 @@
 """Galaxy settings, device services and software management."""
 
 import argparse
+import base64
 import hashlib
 from contextlib import nullcontext
 from http.cookies import SimpleCookie
@@ -25,9 +26,9 @@ from openpilot.starpilot.galaxy.http_server import (_LocalHTTPHandler, _LocalHTT
 from openpilot.starpilot.galaxy.camera_snapshot import CameraSnapshot, SnapshotDenied, SnapshotUnavailable
 from openpilot.starpilot.galaxy.remote import default_remote_pairing, gateway_cookie_valid
 from openpilot.starpilot.galaxy.crash_reports import CrashChanged, CrashMissing, CrashReports, CrashUnavailable
+from openpilot.starpilot.galaxy.device_identity import DeviceIdentity
 from openpilot.starpilot.galaxy.device_name import DeviceName
 from openpilot.starpilot.galaxy.device_state import DeviceStateSource
-from openpilot.starpilot.local_timezone import store_timezone
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary
 from openpilot.starpilot.galaxy.drive_history import DriveHistory, DriveHistoryUnavailable, SegmentInUse, SegmentMissing, recording_details
 from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner
@@ -52,7 +53,7 @@ from openpilot.starpilot.ui.layout_preview_transport import (request_profile)
 from openpilot.starpilot.favorites.owner import FavoritesChanged
 from openpilot.starpilot.galaxy.favorites import FavoritesGateway
 from openpilot.starpilot.galaxy.system_monitor import SystemMonitor
-from openpilot.starpilot.galaxy.local_access import LocalAccess
+from openpilot.starpilot.galaxy.local_access import LocalAccess, connection_capture
 from openpilot.starpilot.galaxy.tmux_live import TmuxLive
 from openpilot.starpilot.galaxy.vehicle_selection import VehicleSelectionChanged, VehicleSelectionGateway, VehicleSelectionUnverified
 from openpilot.starpilot.bluetooth.owner import BluetoothOwner, BluetoothRejected, BluetoothUnavailable, normalized_address
@@ -100,7 +101,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 sounds=None, software_operations=None, drive_stats=None, layout_preview_socket=None, controllers_socket=None,
                 remote_pairing=None, parked=None, camera_snapshot=None, clock=time.monotonic, starport_setup=None,
                 starport_client=None, navigation=None, offline_maps=None, drive_state=None, cloud_provider=None, cloud_offroad=None, projection_layout=None,
-                local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, hotspot=None, toyota_tools=None,
+                local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, log_relay_stager=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
                 spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
@@ -124,6 +125,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         from openpilot.starpilot.galaxy.hotspot import HotspotSettings
         hotspot_source = HotspotSettings()
     return hotspot_source
+
+  network_source = None
+
+  def network_owner():
+    nonlocal network_source
+    with hotspot_source_lock:
+      if network_source is None:
+        from openpilot.starpilot.galaxy.network_prefs import NetworkSettings
+        network_source = NetworkSettings()
+    return network_source
 
   def cloud_status():
     from openpilot.starpilot.connect.provider import status
@@ -156,6 +167,24 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         source = starport_logs()
         starport_log_sender_source = StarPortLogSender(source.bundle, summary=lambda: device_summary(source.directory))
     return starport_log_sender_source
+
+  log_relay_stager_source = log_relay_stager
+  log_relay_stager_lock = threading.Lock()
+
+  def log_stager():
+    nonlocal log_relay_stager_source
+    with log_relay_stager_lock:
+      if log_relay_stager_source is None:
+        from openpilot.starpilot.galaxy.controller_diagnostics import controller_capture
+        from openpilot.starpilot.galaxy.log_relay_stage import LogRelayStager
+        from openpilot.starpilot.galaxy.starport_send import device_summary, with_summary
+        source = starport_logs()
+        log_relay_stager_source = LogRelayStager(
+          with_summary(source.bundle, lambda: device_summary(source.directory)),
+          lambda: base64.b64decode(connection_capture(address_source.snapshot(), configuration_allowed=configuration_allowed)['zipBase64']),
+          lambda: base64.b64decode(controller_capture()['zipBase64']),
+        )
+    return log_relay_stager_source
   software_source = software
   software_operations_source = software_operations
   software_lock = threading.Lock()
@@ -177,8 +206,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   summary_lock = threading.Lock()
   motion_events = sentry_events if sentry_events is not None else SentryEvents()
   sentry_events_lock = threading.Lock()
+  simulation_busy = threading.Event()
   last_simulation = [float("-inf")]
   notification_owner = notifications
+
+  def get_notification_owner() -> NotificationOwner:
+    if notification_owner is None:
+      raise NotificationUnavailable("Sentry notifications are unavailable")
+    return notification_owner
+
   snapshots = camera_snapshot if camera_snapshot is not None else CameraSnapshot()
   access = owner if owner is not None else default_owner()
   from openpilot.starpilot.galaxy.reverse_proxy import ReverseProxySettings
@@ -186,6 +222,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   pairing = remote_pairing if remote_pairing is not None else default_remote_pairing()
   pairing_authority = None
   device_name = DeviceName(pairing.root)
+  device_identity = DeviceIdentity(pairing.root)
 
   def remote_generation(generation, record):
     return hashlib.sha256((generation or b'') + bytes.fromhex(record['session'])).digest()
@@ -210,7 +247,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
 
   def context_source(params):
     from openpilot.starpilot.galaxy.settings import LiveContextSource
-    return LiveContextSource(params, messages=evidence_source, evidence_wait_ms=0) if evidence_source is not None else LiveContextSource(params)
+    return LiveContextSource(params, messages=evidence_source) if evidence_source is not None else LiveContextSource(params)
 
   if parked is None:
     from openpilot.common.params import Params
@@ -236,6 +273,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   models_lock = threading.Lock()
   settings_gateway = settings
   recovery_gateway = None
+  flm_backup_gateway = None
   vehicle_gateway = vehicle_selection
   toyota_source = toyota_tools
   model_source = models
@@ -244,6 +282,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   plots_lock = threading.Lock()
   bluetooth_lock = threading.Lock()
   bluetooth_source = bluetooth
+  uniden_source = None
+  uniden_lock = threading.Lock()
   starport_setup_source = starport_setup
   spotify_setup_source = spotify_setup
   starport_client_source = starport_client
@@ -329,8 +369,13 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     with sounds_lock:
       if sound_source is None:
         from openpilot.common.params import Params
-        authority = context_source(Params())
-        sound_source = SoundDownloads(parked=authority.parked)
+        from openpilot.starpilot.audio.sound_pack import read_selection
+        params = Params()
+        authority = context_source(params)
+        def selection():
+          _, selected, readable = read_selection(params)
+          return selected if readable else None
+        sound_source = SoundDownloads(parked=authority.parked, selection=selection)
         server.sound_authority = authority
       server.sound_source = sound_source
       return sound_source
@@ -353,7 +398,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         params = Params()
         authority = context_source(params)
         server.layout_authority = authority
-        layout_source = OnroadLayoutOwner(params, authority.parked, lambda: authority.sample().cp)
+        layout_source = OnroadLayoutOwner(params, authority.configuration_allowed, lambda: authority.sample().cp)
       return layout_source
 
   def projection_layout_owner():
@@ -379,6 +424,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   def bluetooth_paired(address, name, uuids):
     link_music_phone(address)
     spotify_owner().adopt_phone(address, name, uuids)
+
+  def uniden_owner():
+    nonlocal uniden_source
+    with uniden_lock:
+      if uniden_source is None:
+        from openpilot.common.params import Params
+        from openpilot.starpilot.uniden.service import DetectorService
+        uniden_source = DetectorService(Params(), configuration_allowed)
+      return uniden_source
 
   def bluetooth_owner():
     nonlocal bluetooth_source
@@ -492,6 +546,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         recovery_gateway = DefaultsRecovery(gateway)
       return recovery_gateway
 
+  def flm_backups():
+    nonlocal flm_backup_gateway
+    gateway = feature_settings()
+    with settings_lock:
+      if flm_backup_gateway is None:
+        from openpilot.starpilot.galaxy.flm_backup import FlmBackup
+        flm_backup_gateway = FlmBackup(gateway)
+      return flm_backup_gateway
+
   def toyota_owner():
     nonlocal toyota_source
     with settings_lock:
@@ -513,14 +576,17 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.vehicle_selection_source = vehicle_gateway
       return vehicle_gateway
 
-  def model_status():
+  def model_status_owner():
     nonlocal model_source
     with models_lock:
       if model_source is None:
         from openpilot.common.params import Params
         model_source = ModelStatusSource(Params())
         server.model_source = model_source
-      return model_source.json()
+      return model_source
+
+  def model_status():
+    return model_status_owner().json()
 
   def model_owner():
     nonlocal model_manager_source
@@ -537,8 +603,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   def model_laboratory():
     from openpilot.starpilot.models.laboratory import ModelLaboratory
     def runtime_status(config):
-      model_status()
-      return model_source.laboratory_json(config)
+      return model_status_owner().laboratory_json(config)
     return ModelLaboratory(model_owner(), runtime_status=runtime_status)
 
   def login(password):
@@ -662,16 +727,12 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       self.json(401, {'error': 'Sign in to Galaxy'})
       return False
 
-    def remember_client_timezone(self):
-      # Navigation pages send the phone's zone so the comma's ETA shows local time; store_timezone validates and never raises.
-      zone = self.headers.get('X-Galaxy-Timezone')
-      if zone:
-        store_timezone(zone)
-
     def settings_session(self):
-      token = self.session_token()
+      return self.current_settings_session(self.session_token(), self.direct_local())
+
+    def current_settings_session(self, token, direct_local):
       with session_lock:
-        if self.direct_local() and sessions.valid(token, local_generation):
+        if direct_local and sessions.valid(token, local_generation):
           return token, local_generation
         generation = access.current_generation()
         if getattr(self.server, 'remote_transport', False):
@@ -856,6 +917,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/galaxy/networks':
+        if not self.require_session():
+          return
+        try:
+          result = network_owner().snapshot(parked())
+        except (OSError, ValueError):
+          self.json(503, {'error': 'Network settings are unavailable.'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path in ('/api/galaxy/session', '/api/galaxy/session/qr.svg'):
         record = pairing.read()
         remote = getattr(self.server, 'remote_transport', False)
@@ -912,7 +983,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                f'<rect width="100%" height="100%" fill="white"/><g fill="black">{cells}</g></svg>')
         self.respond(200, svg.encode(), 'image/svg+xml')
       elif path in ('/data/runtime.json', '/api/companion/runtime'):
-        self.json(200, {'schemaVersion': 1, 'monitor': 'local', 'instance': INSTANCE})
+        device = device_identity.value()
+        self.json(200, {'schemaVersion': 1, 'monitor': 'local', 'instance': INSTANCE, **({'device': device} if device is not None else {})})
       elif path == '/api/companion/web-manifest':
         self.json(200, web_manifest(WEB))
       elif path == '/api/companion/bluetooth-ready':
@@ -920,7 +992,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           return
         from openpilot.starpilot.galaxy.pairing_ready import bridge_state, pairing_readiness
         self.json(200, pairing_readiness(parked=configuration_allowed, snapshot=lambda: bluetooth_owner().snapshot(), bridge=bridge_state))
-      elif path in ('/api/local-access', '/api/tmux/live', '/api/troubleshoot'):
+      elif path in ('/api/local-access', '/api/local-access/capture', '/api/controllers/log/capture', '/api/tmux/live', '/api/troubleshoot'):
         if not self.require_session():
           return
         identity = self.settings_session()
@@ -930,6 +1002,11 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         try:
           if path == '/api/local-access':
             result = address_source.snapshot()
+          elif path == '/api/local-access/capture':
+            result = connection_capture(address_source.snapshot(), configuration_allowed=configuration_allowed)
+          elif path == '/api/controllers/log/capture':
+            from openpilot.starpilot.galaxy.controller_diagnostics import controller_capture
+            result = controller_capture()
           elif path == '/api/tmux/live':
             result = console_source.snapshot()
           else:
@@ -976,6 +1053,13 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           # immediately before sending potentially sensitive content.
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/logs/stage':
+        if self.require_session():
+          identity = self.settings_session()
+          if identity is None:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+          else:
+            self.json(200, log_stager().status(identity))
       elif path == '/api/starport/logs/send':
         if self.require_session():
           self.json(200, starport_log_sender().status())
@@ -1018,15 +1102,19 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': 'Invalid map tile'})
           return
         try:
-          query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=1)
-          theme = query.get('theme', ['light'])[0]
-          if set(query) - {'theme'} or theme not in ('light', 'dark'):
+          query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+          theme = query.get('theme', ['light'])
+          provider = query.get('provider', ['mapbox'])
+          if (set(query) - {'theme', 'provider'} or len(theme) != 1 or theme[0] not in ('light', 'dark') or
+              len(provider) != 1 or provider[0] not in ('mapbox', 'google')):
             raise ValueError('Invalid map theme')
         except ValueError:
           self.json(400, {'error': 'Invalid map theme'})
           return
         try:
-          tile = navigation_owner().map_tile(*(int(value) for value in match.groups()), theme)
+          coords = (int(value) for value in match.groups())
+          tile = (navigation_owner().map_tile(*coords, theme[0], provider='google')
+                  if provider[0] == 'google' else navigation_owner().map_tile(*coords, theme[0]))
         except (OSError, ValueError, RuntimeError):
           self.json(503, {'error': 'Map tiles are unavailable'})
         else:
@@ -1046,7 +1134,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       elif path == '/api/navigation/status':
         if not self.require_session():
           return
-        self.remember_client_timezone()
         # A poll that already holds the drawn route sends its key and skips the route lines.
         try:
           route_key = parse_qs(urlsplit(self.path).query, max_num_fields=1).get('routeKey', [''])[0]
@@ -1059,13 +1146,19 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
-      elif path == '/api/software/status':
+      elif path in ('/api/software/status', '/api/update/fast/status'):
         identity = self.settings_session()
         if identity is None:
           if not self.require_session():
             return
         try:
-          result = software_snapshot(include_history=parse_qs(urlsplit(self.path).query).get('history') != ['0'])
+          if path == '/api/update/fast/status':
+            installed = (software_source if software_source is not None else SoftwareStatus()).snapshot()['installed']
+            result = {'branch': installed['branch'], 'localCommit': installed['commit'],
+                      'running': False, 'stage': 'updated', 'updateAvailable': False,
+                      'message': 'Galaxy has been upgraded. Reload this page, or close and reopen the Galaxy app, to load the new interface.'}
+          else:
+            result = software_snapshot(include_history=parse_qs(urlsplit(self.path).query).get('history') != ['0'])
         except (SoftwareUnavailable, SoftwareOperationError, OSError):
           self.json(503, {'error': 'Software status is unavailable'})
         else:
@@ -1253,8 +1346,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(503, {'error': 'Driving history is unavailable'})
         else:
           if self.require_session():
-            if query:
-              store_timezone(query['timezone'][0])
             self.json(200, result)
       elif path == '/api/drive-state/status':
         if self.require_session():
@@ -1355,6 +1446,36 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/flm/backup':
+        if not self.require_session():
+          return
+        identity = self.settings_session()
+        if urlsplit(self.path).query:
+          self.json(400, {'error': 'Unexpected tune backup query'})
+          return
+        from openpilot.starpilot.galaxy.flm_backup import BackupRefused
+        try:
+          result = flm_backups().export()
+        except (SettingsChanged, BackupRefused) as error:
+          self.json(409, {'error': str(error)})
+        except (SettingsUnavailable, OSError, RuntimeError, ValueError):
+          self.json(503, {'error': 'Tune backup is unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.attachment('starpilot-flm-tune.json', json.dumps(result, indent=2).encode(), 'application/json; charset=utf-8')
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/flm/logs/download':
+        if not self.require_session():
+          return
+        if urlsplit(self.path).query:
+          self.json(400, {'error': 'Unexpected FLM log query'})
+          return
+        filename, body = training_results_source.download()
+        from openpilot.starpilot.galaxy.flm_diagnostics import with_dashboard_diagnostics
+        body = with_dashboard_diagnostics(body, drive_stats_source, getattr(server, 'drive_stats_authority', None))
+        if self.require_session():
+          self.attachment(filename, body, 'application/json; charset=utf-8')
       elif path == '/api/flm/training-results':
         if not self.require_session():
           return
@@ -1371,7 +1492,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if not self.require_session():
           return
         try:
-          result = notification_owner.snapshot()
+          result = get_notification_owner().snapshot()
         except NotificationUnavailable:
           if self.require_session():
             self.json(503, {'error': 'Sentry notifications are unavailable'})
@@ -1386,7 +1507,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': 'Choose an event image'})
           return
         try:
-          body = motion_events.image(parts[0], parts[1])
+          body = (get_notification_owner().test_image(parts[0]) if parts[1] == 'test'
+                  else motion_events.image(parts[0], parts[1]))
+          if body is None:
+            raise SentryEventsUnavailable
         except SentryEventsUnavailable:
           self.json(404, {'error': 'Event image unavailable'})
         else:
@@ -1541,6 +1665,13 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(401, {'error': 'Sign in to Galaxy'})
       elif path == '/api/settings/non-defaults':
         non_default_settings(self, settings_recovery)
+      elif path == '/api/settings/mode':
+        if not self.require_session():
+          return
+        try:
+          self.json(200, feature_settings().settings_mode())
+        except (OSError, RuntimeError):
+          self.json(503, {'error': 'Settings mode is unavailable'})
       elif path.startswith('/api/settings/pages/'):
         if not self.require_session():
           return
@@ -1662,31 +1793,36 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(404, {'error': 'Not found'})
         return
       if path not in ('/api/companion/uplink', '/api/companion/settings', '/api/companion/location',
-                      '/api/connect/proxy', '/api/connect/provider', '/api/auth/login', '/api/auth/logout', '/api/settings/preview', '/api/settings/confirm',
+                      '/api/connect/proxy', '/api/connect/provider', '/api/auth/login', '/api/auth/logout',
+                      '/api/settings/preview', '/api/settings/confirm', '/api/settings/mode',
                       '/api/settings/recovery/preview', '/api/settings/recovery/confirm',
+                      '/api/settings/flm-backup/preview', '/api/settings/flm-backup/confirm',
+                      '/api/settings/flm-finding/accept',
                       '/api/settings/reset-default', '/api/settings/restore', '/api/recordings/action',
                       '/api/replay/start', '/api/replay/control', '/api/replay/stop',
                       '/api/replay/export-start',
-                      '/api/galaxy/pair', '/api/galaxy/unpair', '/api/galaxy/device-name', '/api/galaxy/hotspot',
+                      '/api/galaxy/pair', '/api/galaxy/unpair', '/api/galaxy/device-name', '/api/galaxy/hotspot', '/api/galaxy/networks',
                       '/api/cameras/snapshot', '/api/cameras/white-balance',
                       '/api/starport/layout', '/api/starport/enable', '/api/starport/control', '/api/starport/pairing',
-                      '/api/starport/logs/send',
+                      '/api/starport/logs/send', '/api/logs/stage',
                       '/api/starport/pairing/response', '/api/starport/pairing/cancel', '/api/starport/pairing/select',
-                      '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/control', '/api/spotify/maintenance',
+                      '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/test-alert',
+                      '/api/spotify/control', '/api/spotify/maintenance',
                       '/api/ui/layout', '/api/ui/layout/preview', '/api/favorites/slots',
                       '/api/maps/start', '/api/maps/cancel',
-                        '/api/bluetooth/action', '/api/controllers/action',
+                        '/api/bluetooth/action', '/api/bluetooth/uniden', '/api/controllers/action',
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
-                      '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/software/action', '/api/drives/ignore',
-                      '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/events/delete', '/api/crash-reports/delete',
+                      '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
+                      '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
+                      '/api/crash-reports/delete',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/offline', '/api/drive-state/action',
                       '/api/toyota-tools/action', '/api/vehicle-selection/preview', '/api/vehicle-selection/confirm'):
         self.json(405, {'error': 'Method unavailable'})
         return
       if (path.startswith(('/api/companion/', '/api/replay/', '/api/recordings/', '/api/connect/', '/api/cameras/', '/api/settings/', '/api/maps/',
-                           '/api/bluetooth/',
+                           '/api/bluetooth/', '/api/logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
                            '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
                            '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/sentry/', '/api/crash-reports/')) and
@@ -1700,7 +1836,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         size = int(self.headers.get('Content-Length', ''))
       except ValueError:
         size = -1
-      max_size = 256 * 1024 if path == '/api/settings/restore' else 17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096
+      max_size = (256 * 1024 if path == '/api/settings/restore' else 66 * 1024 if path == '/api/settings/flm-backup/preview' else
+                  17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096)
       if not 0 < size <= max_size:
         self.json(413, {'error': 'Invalid request size'})
         return
@@ -1716,6 +1853,68 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         payload = json.loads(self.rfile.read(size), object_pairs_hook=unique_object)
       except (ValueError, UnicodeError, RecursionError):
         self.json(400, {'error': 'Invalid request'})
+        return
+      if path in ('/api/settings/flm-backup/preview', '/api/settings/flm-backup/confirm'):
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        from openpilot.starpilot.galaxy.flm_backup import BackupRefused
+        try:
+          def authorized():
+            return self.settings_session() == identity
+          if path.endswith('/preview'):
+            if type(payload) is not dict or set(payload) != {'backup', 'mode'}:
+              raise BackupRefused('Invalid restore preview.')
+            result = flm_backups().preview(payload['backup'], payload['mode'], identity, authorized=authorized)
+          else:
+            if (type(payload) is not dict or set(payload) != {'intent', 'confirmed'} or
+                type(payload['intent']) is not str or len(payload['intent']) > 64 or payload['confirmed'] is not True):
+              raise BackupRefused('Confirm the restore preview first.')
+            with effect_lock:
+              result = flm_backups().confirm(payload['intent'], identity, authorized=authorized)
+        except (SettingsChanged, BackupRefused) as error:
+          self.json(409 if authorized() else 401, {'error': str(error) if authorized() else 'Sign in to Galaxy'})
+        except (SettingsUnavailable, OSError, RuntimeError, ValueError, TypeError):
+          self.json(503, {'error': 'Tune restore is unavailable. Refresh the saved tune before retrying.'})
+        else:
+          self.json(200 if authorized() else 401, result if authorized() else {'error': 'Sign in to Galaxy'})
+        return
+      if path == '/api/logs/stage':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        from openpilot.starpilot.galaxy.log_relay_stage import StageBusy, StageRejected
+        try:
+          result = log_stager().start(payload, identity)
+        except StageRejected as error:
+          self.json(400, {'error': str(error)})
+        except StageBusy as error:
+          self.json(409, {'error': str(error)})
+        else:
+          if self.settings_session() == identity:
+            self.json(202, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+      if path == '/api/settings/flm-finding/accept':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        from openpilot.starpilot.galaxy.flm_acceptance import accept_finding
+        def authorized():
+          return self.settings_session() == identity
+        try:
+          with effect_lock:
+            result = accept_finding(feature_settings(), training_results_source, payload, authorized=authorized)
+        except (ValueError, SettingsChanged) as error:
+          self.json(409 if authorized() else 401, {'error': str(error) if authorized() else 'Sign in to Galaxy'})
+        except (SettingsUnavailable, OSError, RuntimeError, TypeError, KeyError):
+          self.json(503, {'error': 'Could not confirm this finding was saved. Refresh the saved settings before trying again.'})
+        else:
+          self.json(200 if authorized() else 401, result if authorized() else {'error': 'Sign in to Galaxy'})
         return
       if path.startswith('/api/replay/'):
         replay_api.post(self, path, payload)
@@ -1744,6 +1943,27 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': str(error)})
         except OSError:
           self.json(503, {'error': 'Companion settings unavailable'})
+        else:
+          self.json(200, result)
+        return
+      if path == '/api/galaxy/networks':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        try:
+          from openpilot.starpilot.galaxy.network_prefs import via_hotspot
+          with effect_lock:
+            result = network_owner().apply(payload, lambda: self.settings_session() == identity and parked(),
+                                           background=via_hotspot(self.client_address[0]))
+        except PermissionError:
+          self.json(409, {'error': 'Park before changing network settings.'})
+        except FileExistsError as error:
+          self.json(409, {'error': str(error)})
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except OSError:
+          self.json(503, {'error': 'Network settings are unavailable.'})
         else:
           self.json(200, result)
         return
@@ -1790,6 +2010,43 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           if self.require_session():
             self.json(200, result)
         return
+      if path == '/api/sentry/notifications/photo-test':
+        if (type(payload) is not dict or set(payload) != {'camera', 'id'} or payload['camera'] not in ('wide', 'cabin') or
+            not isinstance(payload['id'], str) or not re.fullmatch(r'[0-9a-f]{12}', payload['id'])):
+          self.json(400, {'error': 'Choose a phone and camera'})
+          return
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+
+        def permitted():
+          readable, _, _ = select.select([self.connection], [], [], 0)
+          if readable and not self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT):
+            return False
+          return self.settings_session() == identity and parked()
+
+        try:
+          photo = snapshots.capture(payload['camera'], permitted=permitted, parked=True)
+          get_notification_owner().photo_test(payload['id'], payload['camera'], photo, permitted=permitted)
+        except (SnapshotDenied, PermissionError):
+          if self.require_session():
+            self.json(409, {'error': 'Park the car before sending a photo test'})
+        except SnapshotUnavailable:
+          if self.require_session():
+            self.json(503, {'error': 'No fresh camera frame. Try again shortly.'})
+        except LookupError:
+          self.json(404, {'error': 'Phone subscription not found'})
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except (NotificationUnavailable, OSError):
+          self.json(503, {'error': 'Sentry phone push is unavailable. Check Galaxy Sentry settings.'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, {'queued': True})
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
       if path == '/api/sentry/notifications':
         identity = self.settings_session()
         if identity is None:
@@ -1803,15 +2060,36 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               if not parked():
                 self.json(403, {'error': 'Park the car before simulating an event'})
                 return
-              if clock() - last_simulation[0] < 10:
+              if simulation_busy.is_set() or clock() - last_simulation[0] < 10:
                 self.json(429, {'error': 'Wait ten seconds before simulating another event'})
                 return
-              notification_owner.store.record('warning', time.monotonic_ns(), simulated=True,
-                                               permitted=lambda: self.settings_session() == identity and parked())
+              from openpilot.starpilot.sentry_mode.capture import record_motion_event
+              direct_local = self.direct_local()
+
+              def permitted():
+                return self.current_settings_session(identity[0], direct_local) == identity and parked()
+
+              def capture_simulation():
+                try:
+                  record_motion_event(get_notification_owner().store, snapshots, 'warning', time.monotonic_ns(),
+                                      permitted, simulated=True)
+                except SnapshotDenied:
+                  pass
+                except Exception:
+                  cloudlog.exception("Sentry simulation could not record the event")
+                finally:
+                  simulation_busy.clear()
+
+              simulation_busy.set()
+              try:
+                threading.Thread(target=capture_simulation, name='sentry-simulation', daemon=True).start()
+              except RuntimeError as error:
+                simulation_busy.clear()
+                raise NotificationUnavailable("Could not start Sentry simulation") from error
               last_simulation[0] = clock()
-              result = notification_owner.snapshot()
+              result = get_notification_owner().snapshot()
           else:
-            result = notification_owner.action(payload, permitted=lambda: self.settings_session() == identity)
+            result = get_notification_owner().action(payload, permitted=lambda: self.settings_session() == identity)
         except LookupError:
           self.json(404, {'error': 'Phone subscription not found'})
         except ValueError as error:
@@ -1890,7 +2168,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if identity is None:
           self.json(401, {'error': 'Sign in to Galaxy'})
           return
-        self.remember_client_timezone()
         try:
           if type(payload) is not dict:
             raise ValidationError('Invalid navigation request')
@@ -1899,28 +2176,41 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               raise ValidationError('Enter a destination to search')
             if 'autocomplete' in payload and payload['autocomplete'] is not True:
               raise ValidationError('Enter a destination to search')
-            result = {'results': (navigation_owner().search_places(payload['query'], identity, payload['searchId'], payload['clientId'],
-                                                                   autocomplete='autocomplete' in payload)
-                                  if 'searchId' in payload else navigation_owner().search(payload['query']))}
+            results = (navigation_owner().search_places(payload['query'], identity, payload['searchId'], payload['clientId'],
+                                                        autocomplete='autocomplete' in payload)
+                       if 'searchId' in payload else navigation_owner().search(payload['query']))
+            result = {'results': results, 'provider': getattr(results, 'provider', 'mapbox')}
           else:
             fields = {'configure': {'patch'}, 'select': {'destination'}, 'selectPlace': {'id', 'searchId'},
                       'cancelSearch': {'searchId'}, 'clear': set(), 'favorite': {'destination'},
                       'favoritePlace': {'id', 'searchId'}, 'removeFavorite': {'id'}, 'labelFavorite': {'id', 'label'},
-                      'removeRecent': {'id'}, 'clearRecents': set(), 'selectRoute': {'index'}}
+                      'removeRecent': {'id'}, 'clearRecents': set(), 'selectRoute': {'index'}, 'testGoogleKey': set(),
+                      'resolveShare': {'text'}, 'share': {'text'}}
             action = payload.get('action')
-            optional = {'label'} if action in ('favorite', 'favoritePlace') and 'label' in payload else set()
+            optional = ({'label'} if action in ('favorite', 'favoritePlace') and 'label' in payload else
+                        {'key'} if action == 'testGoogleKey' and 'key' in payload else
+                        {'intentId'} if action == 'share' and 'intentId' in payload else set())
             if type(action) is not str or action not in fields or set(payload) != {'action', 'revision'} | fields[action] | optional:
               raise ValidationError('Invalid navigation action')
-            needs_park = action == 'configure' and isinstance(payload['patch'], dict) and 'token' in payload['patch']
+            config_keys = payload['patch'].keys() if action == 'configure' and isinstance(payload['patch'], dict) else ()
+            slowdown_change = 'turnSlowdownPercent' in config_keys
+            needs_park = slowdown_change or 'token' in config_keys or 'googleKey' in config_keys
             def authorized():
               return self.settings_session() == identity and (not needs_park or configuration_allowed())
-            with (nullcontext() if action in ('selectPlace', 'favoritePlace') else effect_lock):
+            with (nullcontext() if action in ('selectPlace', 'favoritePlace', 'testGoogleKey', 'resolveShare', 'share') else effect_lock):
               if not authorized():
-                raise PermissionError('Park your car before changing the Mapbox key' if needs_park else 'Sign in to Galaxy')
+                raise PermissionError('Park your car before changing turn slowdown distance' if slowdown_change else
+                                      'Park your car before changing a map key' if needs_park else 'Sign in to Galaxy')
               nav = navigation_owner()
               keywords = {'expected_revision': payload['revision'], 'authorized': authorized}
               if action == 'configure':
                 result = nav.configure(payload['patch'], **keywords)
+              elif action == 'testGoogleKey':
+                result = dict(nav.snapshot(), googleKeyTest=nav.test_google_key(payload.get('key')))
+              elif action == 'resolveShare':
+                result = dict(nav.snapshot(), sharedText=nav.resolve_share(payload['text']))
+              elif action == 'share':
+                result = nav.share(payload['text'], intent_id=payload.get('intentId'), **keywords)
               elif action == 'selectPlace':
                 result = nav.select_place(payload['id'], payload['searchId'], identity, **keywords)
               elif action == 'cancelSearch':
@@ -1950,7 +2240,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         except ConflictError as error:
           self.json(409, {'error': str(error)})
         except ValidationError as error:
-          self.json(400, {'error': str(error)})
+          query = getattr(error, 'query', None)
+          self.json(400, {'error': str(error), **({'query': query} if query else {})})
         except PermissionError as error:
           if self.require_session():
             self.json(409, {'error': str(error)})
@@ -2053,7 +2344,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             except (OSError, ValueError, UnicodeError):
               self.json(503, {'error': 'Remote password storage is unavailable'})
               return
-            legacy_root = access.legacy_root if status == AccessStatus.LEGACY_IMPORT_AVAILABLE else None
+            legacy_root = None
             if status == AccessStatus.UNCONFIGURED:
               if len(password) < 8:
                 self.json(400, {'error': 'New Galaxy passwords must be at least 8 characters'})
@@ -2061,11 +2352,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               if not access.configure(password, parked):
                 self.json(503, {'error': 'Could not configure remote password'})
                 return
-            elif status == AccessStatus.LEGACY_IMPORT_AVAILABLE:
-              if not access.import_legacy(password, parked):
-                self.json(403, {'error': 'Galaxy password does not match existing pairing'})
-                return
-            elif status == AccessStatus.CONFIGURED_LOCAL:
+            elif status in (AccessStatus.LEGACY_IMPORT_AVAILABLE, AccessStatus.CONFIGURED_LOCAL):
               if access.legacy_available() is None:
                 self.json(503, {'error': 'Existing Galaxy pairing storage is unavailable'})
                 return
@@ -2186,6 +2473,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               return
             result = software_owner().action(payload['action'], payload,
                                               authorized=lambda: self.settings_session() == identity)
+          if payload['action'] in ('save-me', 'restart'):
+            self.json(200, result)
+            return
           result = {**(software_source if software_source is not None else SoftwareStatus()).snapshot(), 'operations': result}
         except SoftwareOperationError as error:
           if self.settings_session() == identity:
@@ -2352,6 +2642,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             result = owner.enable(identity, payload['enabled'])
           elif path == '/api/spotify/key' and type(payload) is dict and set(payload) == {'key'}:
             result = owner.set_key(identity, payload['key'])
+          elif path == '/api/spotify/test-alert' and payload == {}:
+            result = owner.test_alert(identity)
           elif path == '/api/spotify/preferences' and type(payload) is dict:
             result = owner.save_preferences(identity, payload)
           elif path == '/api/spotify/control' and type(payload) is dict and set(payload) in ({'action'}, {'action', 'args'}):
@@ -2448,6 +2740,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           command, arguments = 'start', {}
         elif action == 'reset_handshake' and set(payload) == {'action'}:
           command, arguments = 'reset_handshake', {}
+        elif action == 'reset_touch' and set(payload) == {'action'}:
+          command, arguments = 'reset_touch', {}
         elif action == 'continue_ladder' and set(payload) == {'action'}:
           command, arguments = 'continue_ladder', {}
         elif action == 'dismiss_fix_suggestion' and set(payload) == {'action', 'rule'} and isinstance(payload['rule'], str):
@@ -2671,6 +2965,45 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
         return
+      if path == '/api/bluetooth/uniden':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        def detector_exchange(config, mute, situation=None):
+          from openpilot.starpilot.uniden.transport import exchange
+          if self.settings_session() != identity:
+            raise BluetoothRejected('Session expired', code='session_expired')
+          if starport_setup_owner().enabled():
+            try:
+              delegated = self.starport_command(identity, 'uniden', address=config['address'], model=config['model'], mute=mute,
+                                                auto_mute=config['auto_mute'], frequency_rules=config['frequency_rules'],
+                                                situation=situation)
+            except (OSError, RuntimeError):
+              if mute is not None:
+                raise BluetoothUnavailable('Mute delivery was not confirmed; check the detector') from None
+              delegated = {'handled': False}  # Local admission still fails if AA owns the lock.
+            if delegated.get('handled'):
+              if 'error_code' in delegated:
+                message, code = delegated.get('message'), delegated['error_code']
+                raise BluetoothRejected(message if isinstance(message, str) else 'Bluetooth is busy', code=code if isinstance(code, str) else 'busy')
+              return delegated['detector']
+          return exchange(bluetooth_owner(), config['address'], config['model'], identity, mute=mute,
+                          auto_mute=config['auto_mute'], frequency_rules=config['frequency_rules'], situation=situation)
+        try:
+          result = uniden_owner().request(payload, detector_exchange, valid=lambda: self.settings_session() == identity)
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except BluetoothRejected as error:
+          self.json(409, {'error': str(error), 'code': error.code})
+        except (BluetoothUnavailable, OSError, RuntimeError):
+          self.json(503, {'error': 'Detector connection unavailable'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+        return
       if path == '/api/bluetooth/action':
         identity = self.settings_session()
         if identity is None:
@@ -2718,8 +3051,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 raise BluetoothUnavailable('service_unavailable')
               if 'error_code' in delegated:
                 code = delegated['error_code']
-                if type(code) is str and code in ('busy', 'park_required', 'changed', 'session_expired', 'projection_active'):
-                  raise BluetoothRejected('Android Auto could not complete the Bluetooth change', code=code)
+                if type(code) is str and code in ('busy', 'park_required', 'changed', 'session_expired', 'projection_active', 'unreachable'):
+                  why = delegated.get('message')
+                  raise BluetoothRejected(f'Android Auto: {why}' if type(why) is str and why else
+                                          'Android Auto could not complete the Bluetooth change', code=code)
                 unavailable = ('service_unavailable', 'adapter_unavailable', 'radio_unavailable', 'radio_preference_unavailable')
                 raise BluetoothUnavailable('Android Auto Bluetooth service is unavailable',
                                            code=code if type(code) is str and code in unavailable else 'service_unavailable')
@@ -2858,6 +3193,13 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 raise SettingsChanged('Session changed')
               result = settings_recovery().confirm(payload['intent'], *identity,
                                                    session_valid=lambda: self.settings_session() == identity)
+          elif path == '/api/settings/mode':
+            if type(payload) is not dict or set(payload) != {'mode'} or payload['mode'] not in ('simple', 'advanced'):
+              raise ValueError('Invalid settings mode')
+            with effect_lock:
+              if self.settings_session() != identity:
+                raise SettingsChanged('Session changed')
+              result = feature_settings().settings_mode(payload['mode'], authorized=lambda: self.settings_session() == identity)
           elif path == '/api/settings/reset-default':
             if not isinstance(payload, dict) or set(payload) != {'view', 'row'} or \
                not isinstance(payload['view'], str) or len(payload['view']) > 64 or type(payload['row']) is not int:

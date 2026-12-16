@@ -8,6 +8,8 @@ FORCED_MPS = 8.
 
 
 def pick(owner, sm, forced=FORCED_MPS, desire=log.Desire.none, model_stop=False):
+  if owner.guidance.last_read_ns is None:
+    owner.guidance.sample(NOW - 1)  # 7.1.0's guidance (ATI) needs a neutral sample before the maneuver, as test_signal_guidance does
   return owner.select(sm, NOW, desire, supported=True, model_stop=model_stop, forced_turn_speed_mps=forced)
 
 

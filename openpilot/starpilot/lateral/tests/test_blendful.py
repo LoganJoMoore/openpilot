@@ -8,7 +8,7 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.starpilot.lateral.blendful import Blendful
+from openpilot.starpilot.lateral.blendful import Blendful, custom_model_driving
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 X = np.array(ModelConstants.X_IDXS)
@@ -113,20 +113,138 @@ class TestBlendful(OpenpilotTestCase):
 
 
 class TestBlendfulExclusion(OpenpilotTestCase):
-  """Blendful and starpilot Lane Centering are mutually exclusive at the host level."""
+  """Lane Centering yields only while modeld's starpilotBlendfulState says Blendful is really running."""
 
-  def test_lane_centering_host_yields_while_blendful_enabled(self):
+  NOW = 10_000_000_000
+
+  def make_sm(self, enabled=None, age_ns=10_000_000, valid=True):
+    from types import SimpleNamespace
+    if enabled is None:
+      return {"valid": {}, "logMonoTime": {}, "state": {}}
+    return {"valid": {"starpilotBlendfulState": valid}, "logMonoTime": {"starpilotBlendfulState": self.NOW - age_ns},
+            "state": {"starpilotBlendfulState": SimpleNamespace(enabled=enabled)}}
+
+  def running(self, **kwargs):
+    from openpilot.starpilot.lateral.lane_runtime import blendful_running
+
+    class SM(dict):
+      pass
+    parts = self.make_sm(**kwargs)
+    sm = SM(parts["state"])
+    sm.valid, sm.logMonoTime = parts["valid"], parts["logMonoTime"]
+    return blendful_running(sm, self.NOW)
+
+  def test_enabled_message_means_running(self):
+    assert self.running(enabled=True)
+
+  def test_disabled_message_means_not_running(self):
+    assert not self.running(enabled=False)
+
+  def test_missing_stale_future_invalid_message_means_not_running(self):
+    assert not self.running()
+    assert not self.running(enabled=True, age_ns=2_000_000_000)
+    assert not self.running(enabled=True, age_ns=-1_000_000)
+    assert not self.running(enabled=True, valid=False)
+
+  def sample(self, blendful_param, **kwargs):
     import tempfile
+    from types import SimpleNamespace
     from openpilot.common.params import Params
     from openpilot.starpilot.lateral.lane_runtime import LaneCenteringHost
+    from openpilot.starpilot.lateral.lane_centering import LaneCenteringSettings
 
+    parts = self.make_sm(**kwargs)
+
+    class SM(dict):
+      def all_checks(self, names=None):
+        return True
+      all_alive = all_valid = all_freq_ok = all_checks
+
+    sm = SM(parts["state"])
+    sm["carState"] = SimpleNamespace(canValid=True, canTimeout=False)
+    sm.valid = parts["valid"]
+    sm.logMonoTime = dict(parts["logMonoTime"])
+    for name in ("carState", "selfdriveState", "modelV2", "vehicleParameters"):
+      sm.logMonoTime[name] = self.NOW - 1_000_000
     with tempfile.TemporaryDirectory() as directory:
       params = Params(directory)
-      params.put_bool("Blendful", True, block=True)
-      host = LaneCenteringHost(params)
-      self.assertIsNone(host.sample(None, now_ns=1_000_000_000, lateral_active=True, longitudinal_active=False))
-      self.assertEqual(host.last_refusal, "blendful_active")
-      params.put_bool("Blendful", False, block=True)
-      host.last_refresh_ns = None  # force the host to re-read both preferences
-      self.assertIsNone(host.sample(None, now_ns=2_000_000_000, lateral_active=True, longitudinal_active=False))
-      self.assertEqual(host.last_refusal, "host_disabled")
+      params.put_bool("Blendful", blendful_param, block=True)
+      host = LaneCenteringHost(params, settings_reader=lambda: LaneCenteringSettings(True))
+      request = host.sample(sm, now_ns=self.NOW, lateral_active=True, longitudinal_active=False)
+      return request, host.last_refusal
+
+  def test_lane_centering_host_yields_while_blendful_running(self):
+    request, refusal = self.sample(True, enabled=True)
+    self.assertIsNone(request)
+    self.assertEqual(refusal, "blendful_active")
+
+  def test_blendful_param_on_but_not_running_does_not_block(self):
+    request, refusal = self.sample(True, enabled=False)
+    self.assertIsNotNone(request, refusal)
+
+  def test_missing_message_does_not_block(self):
+    request, refusal = self.sample(True)
+    self.assertIsNotNone(request, refusal)
+
+  def test_both_params_on_runs_lane_centering(self):
+    # modeld publishes enabled=False when LaneCentering is on, whatever the Blendful param says
+    request, refusal = self.sample(True, enabled=False)
+    self.assertIsNotNone(request, refusal)
+
+
+class TestBlendfulFeedbackEnabled(OpenpilotTestCase):
+  def test_feedback_message_publishes_enabled(self):
+    from openpilot.starpilot.lateral.blendful_feedback import feedback_message
+    bf = Blendful()
+    assert feedback_message(bf, model_valid=True, model_mono_time=1, enabled=True).starpilotBlendfulState.enabled is True
+    assert feedback_message(bf, model_valid=True, model_mono_time=1, enabled=False).starpilotBlendfulState.enabled is False
+    assert feedback_message(bf, model_valid=True, model_mono_time=1).starpilotBlendfulState.enabled is False
+
+
+
+class _Model:
+  def __init__(self, model_id=None, state=None):
+    if model_id is not None:
+      self.model_id = model_id
+    if state is not None:
+      self.big_model_state = state
+
+
+class _Raises:
+  def __getattr__(self, name):
+    raise RuntimeError(name)
+
+
+class TestCustomModelDriving(OpenpilotTestCase):
+  DEFAULTS = ("default-small", "bundled-current")
+
+  def check(self, model, jetlink=None):
+    return custom_model_driving(model, jetlink, self.DEFAULTS)
+
+  def test_picker_models(self):
+    self.assertTrue(self.check(_Model("custom-lateral")))
+    self.assertFalse(self.check(_Model("default-small")))
+    self.assertFalse(self.check(_Model("bundled-current")))
+    self.assertFalse(self.check(_Model()))
+
+  def test_jetlink_big_model_running(self):
+    big = _Model(state="running")
+    self.assertTrue(self.check(big, big))
+
+  def test_jetlink_not_handed_over(self):
+    for state in ("ready", "joining"):
+      joining = _Model("default-small", state)
+      self.assertFalse(self.check(joining, joining))
+
+  def test_jetlink_joining_with_custom_small(self):
+    joining = _Model("custom-lateral", "joining")
+    self.assertTrue(self.check(joining, joining))
+
+  def test_running_state_ignored_without_jetlink_model(self):
+    self.assertFalse(self.check(_Model(state="running"), None))
+    self.assertFalse(self.check(_Model(state="running"), _Model(state="running")))
+
+  def test_never_raises(self):
+    broken = _Raises()
+    self.assertFalse(self.check(broken))
+    self.assertFalse(self.check(broken, broken))

@@ -48,11 +48,14 @@ public:
   int bulk_read(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout=TIMEOUT) override;
   void cleanup() override;
   static std::vector<std::string> list();
+  // bulk_write timeouts in a row that still count as a full send queue; one more marks the link unhealthy
+  static constexpr int BULK_WRITE_TIMEOUT_LIMIT = 10;
 private:
   libusb_context *ctx = nullptr;
   libusb_device_handle *dev_handle = nullptr;
   std::recursive_mutex hw_lock;
   bool claimed = false;
+  int write_timeouts = 0;
   void handle_usb_issue(int err);
 };
 

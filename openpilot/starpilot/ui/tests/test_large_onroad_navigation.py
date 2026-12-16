@@ -30,7 +30,8 @@ def large_layout():
     settings = Mock()
     settings._panels = {panel: NS(instance=Mock()) for panel in PanelType}
     settings._panels[PanelType.DEVICE].instance._scroller._items = [Mock()]  # the constructor reorders the Device rows
-    layout._layouts = {runtime_app.MainState.HOME: Mock(), runtime_app.MainState.SETTINGS: settings,
+    layout._home_layout = Mock(current_state=runtime_app.HomeLayoutState.HOME)
+    layout._layouts = {runtime_app.MainState.HOME: layout._home_layout, runtime_app.MainState.SETTINGS: settings,
                        runtime_app.MainState.ONROAD: Mock()}
     layout._sidebar.set_callbacks(on_settings=layout._on_settings_clicked, on_flag=layout._on_bookmark_clicked)
     layout._sidebar._render = Mock()
@@ -80,6 +81,18 @@ def test_sidebar_temperature_is_celsius_whatever_the_metric_setting(thermal_stat
       sidebar._update_temperature_status(device_state)
     assert (sidebar._temp_status.label, sidebar._temp_status.value) == ('TEMP', value)
     assert sidebar._temp_status.color == color
+
+
+@pytest.mark.parametrize("metric", [False, True])
+def test_home_snapshot_projects_temperature_override_without_changing_onroad_units(metric):
+  from openpilot.starpilot.ui.tests.test_runtime_snapshot import NOW, ShellMode, RuntimeSnapshotAdapter, ui_fake
+
+  ui = ui_fake()
+  ui.is_metric = metric
+  ui.temperature_metric = not metric
+  state = RuntimeSnapshotAdapter(ui).build(ShellMode.HOME, now_ns=NOW)
+  assert state.home.temperature_metric is (not metric)
+  assert state.onroad.metric is metric
 
 
 def test_background_tap_opens_settings_sidebar_and_can_close_repeatedly(large_layout):

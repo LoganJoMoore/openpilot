@@ -17,12 +17,15 @@ from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.tests.test_clarity_mode_switch import honda_checksum_ok
 from opendbc.car.honda.tests.test_eps_cal_status import Feed, v1, v4
 from opendbc.car.honda.tests.test_modified_eps import eps, params
+from opendbc.car.honda.angle_profiles import ANGLE_PROFILES, angle_param_mask, safety_param_bits
 from opendbc.car.honda.values import CAR, HondaFlags
 
 ADDR = 0x6A4
-FRAMES = json.load(open(os.path.join(os.path.dirname(__file__), "honda_meps_v3_status_frames.json")))
+with open(os.path.join(os.path.dirname(__file__), "honda_meps_v3_status_frames.json")) as _f:
+  FRAMES = json.load(_f)
 MODIFIED = b'39990-TRW,A020\x00\x00'          # the Clarity's torque PTM image
 ANGLE_IMAGE = b'39990+TRW+A020\x00\x00'       # its angle image: the only one that runs angle mode, as on the rest of the fleet
+PROFILE = ANGLE_PROFILES[CAR.HONDA_CLARITY]    # panda's row 11
 
 
 def datas(name):
@@ -227,7 +230,7 @@ def test_engage_starts_at_the_measured_angle_and_fades_in(angle_file):
 
 
 def trajectory(v, des, n, meas=0.0, rate0=0.0):
-  s = cam.AngleModeSender(); s.update(False, 0.0, meas, v, True, rate0)
+  s = cam.AngleModeSender(PROFILE); s.update(False, 0.0, meas, v, True, rate0)
   return np.array([s.update(True, des(k), meas, v, True)[0] / cam.RAW_PER_DEG for k in range(n)]), s
 
 
@@ -235,7 +238,7 @@ def trajectory(v, des, n, meas=0.0, rate0=0.0):
 def test_target_rate_and_acceleration_limits(v):
   a, s = trajectory(v, lambda k: 60.0 * np.sign(np.sin(k / 40.0)), 600)   # repeated big reversals (a twitchy model)
   w = []; acc = []
-  ex = cam.AngleModeSender(); ex.update(False, 0.0, 0.0, v, True)
+  ex = cam.AngleModeSender(PROFILE); ex.update(False, 0.0, 0.0, v, True)
   prev_a = prev_w = 0.0
   for k in range(600):                                                   # exact (unrounded) trajectory
     ex.update(True, 60.0 * np.sign(np.sin(k / 40.0)), 0.0, v, True)
@@ -245,7 +248,7 @@ def test_target_rate_and_acceleration_limits(v):
 
 
 def test_engage_fade_limits_rate_and_acceleration_at_first():
-  ex = cam.AngleModeSender(); ex.update(False, 0.0, 0.0, 5.0, True)
+  ex = cam.AngleModeSender(PROFILE); ex.update(False, 0.0, 0.0, 5.0, True)
   w = []; prev = 0.0
   for k in range(int(cam.ENGAGE_S / 0.01)):
     ex.update(True, 100.0, 0.0, 5.0, True); w.append((ex.apply_angle - prev) / 0.01); prev = ex.apply_angle
@@ -257,7 +260,7 @@ def test_engage_fade_limits_rate_and_acceleration_at_first():
 
 def test_engage_carries_the_wheel_rate():
   for w0 in (15.0, 80.0):                                                # driver lets go with the wheel moving
-    ex = cam.AngleModeSender(); ex.update(False, 0.0, 10.0, 8.0, True, w0)
+    ex = cam.AngleModeSender(PROFILE); ex.update(False, 0.0, 10.0, 8.0, True, w0)
     ex.update(True, 100.0, 10.0, 8.0, True)
     a_floor = cam.ENGAGE_FLOOR * float(np.interp(8.0, cam._VT, cam.TARGET_ACCEL_DEG_S2))
     assert abs(ex.apply_rate - w0) <= a_floor * 0.01 + 1e-6               # continues from the wheel's rate, no jolt
@@ -290,7 +293,7 @@ def test_target_is_clamped_inside_the_eps_lateral_accel_clamp(angle_file, v):
   for _ in range(3000):
     _, f = e4(ci, True, 600.0, 0.0, v=v)
   a = struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG
-  assert a == pytest.approx(cam.angle_limit(v, linear=True), abs=0.06)
+  assert a == pytest.approx(cam.angle_limit(v, PROFILE), abs=0.06)
 
 
 def test_no_engage_while_the_wheel_is_beyond_the_limit(angle_file):
@@ -304,11 +307,11 @@ def test_no_engage_while_the_wheel_is_beyond_the_limit(angle_file):
     assert standby(f)
   _, f = e4(ci, True, 40.0, 10.0, v=30.0)                               # wheel back inside: engage at the wheel
   assert f[2] == DRIVE
-  assert struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG == pytest.approx(10.0, abs=cam.std_angle_step(30.0, True) + 0.06)
+  assert struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG == pytest.approx(10.0, abs=cam.std_angle_step(30.0, PROFILE) + 0.06)
   for _ in range(400):
     _, f = e4(ci, True, 40.0, 10.0, v=30.0)
-    assert abs(struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG) <= cam.std_angle_limit(30.0, True) + 0.06
-  assert struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG == pytest.approx(cam.angle_limit(30.0, True), abs=0.06)
+    assert abs(struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG) <= cam.std_angle_limit(30.0, PROFILE) + 0.06
+  assert struct.unpack(">h", f[0:2])[0] / cam.RAW_PER_DEG == pytest.approx(cam.angle_limit(30.0, PROFILE), abs=0.06)
 
 
 def test_driver_press_changes_nothing_in_the_frames(angle_file):
@@ -369,14 +372,15 @@ def test_loop_not_running_without_a_request_is_not_a_fault(angle_file):
 def test_angle_mode_sets_the_panda_angle_bit():
   from opendbc.car.honda.stock_aol import qualified
   from opendbc.car.honda.values import HondaSafetyFlags
-  bit = int(HondaSafetyFlags.MEPS_ANGLE)
+  bit = int(HondaSafetyFlags.ANGLE)
   off = cam.apply_angle_mode(params(CAR.HONDA_CLARITY, [eps(MODIFIED)]), False)
   on = apply(ANGLE_IMAGE, True)
   stock = cam.apply_angle_mode(params(CAR.HONDA_CLARITY, [eps(b'39990-TRW-A020\x00\x00')]), True)
   assert on.safetyConfigs[-1].safetyParam & bit and not off.safetyConfigs[-1].safetyParam & bit
   assert not stock.safetyConfigs[-1].safetyParam & bit                   # stock EPS firmware: no angle mode, no bit
-  assert on.safetyConfigs[-1].safetyParam & ~bit == off.safetyConfigs[-1].safetyParam
-  # AOL qualification sees the Nidec word without the bit, and the bit must match the flag
+  assert on.safetyConfigs[-1].safetyParam & angle_param_mask(on.safetyConfigs[-1].safetyParam) == bit | safety_param_bits(PROFILE)
+  assert on.safetyConfigs[-1].safetyParam & ~angle_param_mask(on.safetyConfigs[-1].safetyParam) == off.safetyConfigs[-1].safetyParam
+  # AOL qualification sees the Nidec word without the angle bits, and the bits must match the flag
   for cp in (on, off):
     cp.alternativeExperience = 32
   assert qualified(on) == qualified(off)
@@ -397,7 +401,7 @@ def test_angle_mode_reports_the_angle_lateral_limit():
 
 def test_angle_mode_with_a_pedal_qualifies_like_the_pedal_alone():
   # the owner's Clarity (11-21 parity drive: no lateral): panda now installs 7 RX checks + the AOL pair, so angle mode +
-  # pedal must qualify exactly as the pedal alone did (544 -> 544 | 4096, alternativeExperience 32)
+  # pedal must qualify exactly as the pedal alone did (544 -> 544 | the angle bits, alternativeExperience 32)
   from opendbc.car.honda.stock_aol import qualified
   from opendbc.car.honda.nidec_interceptor import qualified as interceptor_qualified
   from opendbc.car.honda.values import HondaFlags, HondaSafetyFlags
@@ -407,11 +411,11 @@ def test_angle_mode_with_a_pedal_qualifies_like_the_pedal_alone():
     cp.flags |= HondaFlags.GAS_INTERCEPTOR.value
     cp.safetyConfigs[-1].safetyParam |= int(HondaSafetyFlags.GAS_INTERCEPTOR | HondaSafetyFlags.NIDEC_PEDAL_AOL)
     cp.pcmCruise = False
-  assert [cp.safetyConfigs[-1].safetyParam for cp in cps] == [544, 4640]
+  assert [cp.safetyConfigs[-1].safetyParam for cp in cps] == [544, 544 | int(HondaSafetyFlags.ANGLE) | safety_param_bits(PROFILE)]
   assert qualified(cps[0]) and qualified(cps[1])
   assert interceptor_qualified(cps[0]) and interceptor_qualified(cps[1])
   # the angle bit must match the flag, on both checks
-  cps[1].safetyConfigs[-1].safetyParam &= ~int(HondaSafetyFlags.MEPS_ANGLE)
+  cps[1].safetyConfigs[-1].safetyParam &= ~int(HondaSafetyFlags.ANGLE)
   assert not qualified(cps[1]) and not interceptor_qualified(cps[1])
 
 
@@ -510,14 +514,11 @@ PTM2 = b'39990+TRW+A020\x00\x00'
 
 
 def test_ptm2_id_is_the_same_modified_clarity():
-  from opendbc.car.honda.steer_ratio import get_honda_vgr_profile, normalize_honda_eps_fw
   from opendbc.car.honda.fingerprints import FW_VERSIONS
   from opendbc.car.structs import CarParams
-  assert normalize_honda_eps_fw(PTM2) == normalize_honda_eps_fw(MODIFIED) == "39990-TRW-A020"
   assert PTM2 in FW_VERSIONS[CAR.HONDA_CLARITY][(CarParams.Ecu.eps, 0x18da30f1, None)]
   a, b = params(CAR.HONDA_CLARITY, [eps(PTM2)]), params(CAR.HONDA_CLARITY, [eps(MODIFIED)])
-  assert a.flags & HondaFlags.EPS_MODIFIED and a.flags == b.flags                       # modified, same VGR flags
-  assert get_honda_vgr_profile([eps(PTM2)]) == get_honda_vgr_profile([eps(MODIFIED)]) is not None
+  assert a.flags & HondaFlags.EPS_MODIFIED and a.flags == b.flags                       # modified, same flags
 
 
 def test_ptm2_id_gets_angle_mode(angle_file):
@@ -528,7 +529,7 @@ def test_ptm2_id_gets_angle_mode(angle_file):
 # --- effort fade: sent = wheel + w * (trajectory - wheel), w smoothstep 0 -> 1 over engage_s ---
 
 def _release(engage_s, effort_fade=True, frames=120, v=8.0):
-  s = cam.AngleModeSender()
+  s = cam.AngleModeSender(PROFILE)
   wheel, rate = -37.0, 100.0                       # car e8/e9: released 35-60 deg from the target, wheel still moving
   s.update(False, 2.0, wheel, v, True, measured_rate_deg_s=rate)
   log = []
@@ -558,7 +559,7 @@ def test_effort_fade_off_or_zero_time_sends_the_trajectory():
 @pytest.mark.parametrize("v", [2.0, 10.0, 20.0])
 def test_effort_fade_respects_the_eps_step_limit(v):
   L = _release(1.0, v=v, frames=200)
-  step = min(float(np.interp(v, cam._V, cam.ANGLE_STEP_DEG)), cam.std_angle_step(v))
+  step = min(float(np.interp(v, cam._V, cam.ANGLE_STEP_DEG)), cam.std_angle_step(v, PROFILE))
   sent = (L[1:, 3] > 0) & (L[:-1, 3] > 0)          # steps between frames that both carry the request
   assert sent.sum() > 150                            # at 20 m/s the wheel starts beyond the limit: a few frames wait
   assert np.abs(np.diff(L[:, 2]))[sent].max() <= step + 1e-9

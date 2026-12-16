@@ -147,6 +147,7 @@ int main() {
     assert(handle.bulk_read(0x81, data, sizeof(data)) == 3);
     assert(last_timeout == 5 && last_endpoint == 0x81 && data[0] == 0x7b);
     assert(handle.connected && handle.comms_healthy);
+    // a send timeout after part of the batch went out leaves the packet stream out of step
     assert(handle.bulk_write(3, data, sizeof(data), 5) == LIBUSB_ERROR_TIMEOUT);
     assert(!handle.comms_healthy);
     assert(last_endpoint == 3 && last_timeout == 5);
@@ -172,6 +173,29 @@ int main() {
     assert(handle.control_write(0xf3, 1, 0) == LIBUSB_ERROR_TIMEOUT);
     assert(handle.connected && !handle.comms_healthy);
     assert(last_timeout == 500 && last_request_type == 0x40);
+  }
+
+  // A send the panda held off for the whole timeout wrote nothing: the batch is dropped and the link stays healthy,
+  // until BULK_WRITE_TIMEOUT_LIMIT of them come in a row. A completed send starts the count again.
+  reset();
+  {
+    PandaUsbHandle handle("first");
+    unsigned char data[8] = {};
+    for (int round = 0; round < 2; ++round) {
+      transfer_error = LIBUSB_ERROR_TIMEOUT;
+      transferred = 0;
+      for (int i = 1; i < PandaUsbHandle::BULK_WRITE_TIMEOUT_LIMIT; ++i) {
+        assert(handle.bulk_write(3, data, sizeof(data), 5) == LIBUSB_ERROR_TIMEOUT);
+        assert(handle.connected && handle.comms_healthy);
+      }
+      if (round == 0) {
+        transfer_error = 0;
+        transferred = sizeof(data);
+        assert(handle.bulk_write(3, data, sizeof(data), 5) == sizeof(data));
+      }
+    }
+    assert(handle.bulk_write(3, data, sizeof(data), 5) == LIBUSB_ERROR_TIMEOUT);
+    assert(handle.connected && !handle.comms_healthy);
   }
 
   for (bool fail_configuration : {false, true}) {

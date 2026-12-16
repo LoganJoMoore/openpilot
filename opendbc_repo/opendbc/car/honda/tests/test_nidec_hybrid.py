@@ -49,6 +49,12 @@ def test_hybrid_brake_map_follows_the_measured_curve_and_reaches_the_stock_ceili
   assert values == sorted(values)
 
 
+def test_standstill_hold_stays_at_the_stock_level_through_the_map():
+  from opendbc.car.honda import pcm_acc
+  from opendbc.car.honda.carcontroller import hybrid_brake_command
+  assert 98 <= hybrid_brake_command(pcm_acc.STANDSTILL_HOLD_BRAKE) <= 106
+
+
 def test_a_full_brake_request_reaches_320_on_a_hybrid_only():
   from opendbc.can import CANPacker
   from opendbc.car import structs

@@ -5,7 +5,7 @@ from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR, CarControllerParams
 
 
-MUTATORS = ((CAR.HONDA_CIVIC_BOSCH, 750), (CAR.HONDA_ODYSSEY_5G_MMR, 2000), (CAR.ACURA_RDX_3G_MMR, 2000))
+MUTATORS = ((CAR.HONDA_CIVIC_BOSCH, 1200), (CAR.HONDA_ODYSSEY_5G_MMR, 2000), (CAR.ACURA_RDX_3G_MMR, 2000))
 
 
 def interface(identity):

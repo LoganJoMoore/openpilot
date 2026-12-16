@@ -585,10 +585,6 @@ msgstr "소프트웨어"
 msgid "Standard"
 msgstr "표준"
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Steering arms each time openpilot engages and stays on after the brake"
-msgstr "openpilot이 작동할 때마다 조향 보조가 준비되며 브레이크 후에도 유지됩니다"
-
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "System Unresponsive"
 msgstr "시스템 응답 없음"
@@ -608,10 +604,6 @@ msgstr "대상 브랜치"
 #: openpilot/system/ui/widgets/network.py
 msgid "Tethering Password"
 msgstr "테더링 비밀번호"
-
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "The brake ends steering unless you arm it with a mapped LKAS button"
-msgstr "지정한 LKAS 버튼으로 준비하지 않으면 브레이크를 밟을 때 조향 보조가 종료됩니다"
 
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Toggles"
@@ -646,8 +638,8 @@ msgid "Upgrade Now"
 msgstr "지금 업그레이드"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
-msgid "Record the cabin camera with your drives and upload the data to help improve the driver monitoring algorithm."
-msgstr "주행 중 실내 카메라를 녹화하고 데이터를 업로드하여 운전자 모니터링 알고리즘 개선에 도움을 줍니다."
+msgid "Upload data from the cabin camera and help improve the driver monitoring algorithm."
+msgstr "실내 카메라 데이터를 업로드하여 운전자 모니터링 알고리즘 개선에 도움을 주세요."
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Use Metric System"
@@ -2681,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "버튼 테스트는 동작을 실행하지 않고 입력을 표시합니다."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "C4 황색 방향지시등 테두리"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "C4 빨간색 사각지대 테두리"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4 방향지시등 애니메이션"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -3408,12 +3400,12 @@ msgid "Chooses the braking response used by personalities set to Selected Profil
 msgstr "선택한 프로필로 설정된 성향에서 사용할 제동 응답을 선택합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the camera shown on the driving screen. Auto uses the wide camera below about 11 mph and the standard camera above about 22 mph in Experimental Mode, and the standard camera otherwise."
-msgstr "주행 화면에 표시할 카메라를 선택합니다. Auto는 Experimental 모드에서 약 11 mph 미만에서는 광각 카메라를, 약 22 mph 초과에서는 표준 카메라를 사용하며, 그 외에는 표준 카메라를 사용합니다."
+msgid "Chooses the camera view shown on the driving screen."
+msgstr "주행 화면에 표시할 카메라 보기를 선택합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the first source checked for a fresh speed limit."
-msgstr "새 제한 속도를 확인할 첫 번째 출처를 선택합니다."
+msgid "Chooses where SLC gets speed limits. SLC always uses the newest limit from any source. If two arrive at the same time, this one wins."
+msgstr "SLC가 제한 속도를 가져올 출처를 선택합니다. SLC는 항상 모든 출처 중 가장 최근의 제한 속도를 사용합니다. 동시에 들어오면 이 출처가 우선합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Chooses the native Ford steering controller or the supported BluePilot angle controller."
@@ -3424,8 +3416,8 @@ msgid "Chooses the sounds used for driving alerts and chimes."
 msgstr "주행 알림 및 차임에 사용할 소리를 선택합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Chooses the source used when the primary source has no fresh speed limit."
-msgstr "기본 출처에 새로운 제한 속도가 없을 때 사용할 출처를 선택합니다."
+msgid "Chooses a second place SLC gets speed limits. Its new limits are used just like the primary source's. Choose Off to stop using it."
+msgstr "SLC가 제한 속도를 가져올 두 번째 출처를 선택합니다. 새 제한 속도는 기본 출처와 똑같이 사용됩니다. 사용하지 않으려면 '꺼짐'을 선택하세요."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Chooses the stock steering controller or the vehicle-specific StarPilot controller."
@@ -4909,8 +4901,8 @@ msgid "Enables saved following and jerk settings, plus preserved legacy curves. 
 msgstr "저장된 차간거리 및 저크 설정과 보존된 기존 곡선을 활성화합니다. 새 가속/감속 선택은 별도로 적용됩니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Watches the configured window regions of the cabin camera for vehicles while in Drive. A detection is shown only through the blind-spot camera preview, when its blind-spot warning option is on."
-msgstr "D단 주행 중 실내 카메라의 설정된 창 영역에서 차량을 감시합니다. 감지 결과는 사각지대 경고 옵션이 켜져 있을 때 사각지대 카메라 미리보기를 통해서만 표시됩니다."
+msgid "Enables visual spot-monitor warnings for the configured camera regions when qualified camera observations are available."
+msgstr "적격한 카메라 관측을 사용할 수 있을 때 설정된 카메라 영역에 시각적 주차 감시 경고를 활성화합니다."
 
 #: openpilot/starpilot/galaxy/web/js/starport.js
 msgid "Enabling…"
@@ -5865,16 +5857,6 @@ msgstr "정지 후 출발을 개선하고 선행 차량이 움직이면 더 빨�
 #: openpilot/starpilot/galaxy/web/js/navigation.js
 msgid "In"
 msgstr "안으로"
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back."
-msgstr "실험 모드에서 주행 모델이 소극적일 때 설정 속도와 추종 거리 쪽으로 당겨 줍니다."
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back. The model still makes every slowdown. Turns off Accel Boost while on."
-msgstr "실험 모드에서 주행 모델이 소극적일 때 설정 속도와 추종 거리 쪽으로 당겨 줍니다. 감속은 여전히 모델이 모두 수행합니다. 켜져 있는 동안 Accel Boost가 꺼집니다."
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -9192,8 +9174,8 @@ msgid "Plots & Analysis"
 msgstr "그래프 및 분석"
 
 #: openpilot/starpilot/galaxy/web/js/models.js
-msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4."
-msgstr "Polaris 모델은 comma가 제작하거나 보증하지 않습니다. comma의 RDFv4를 커뮤니티가 미세 조정한 모델입니다."
+msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's driving models."
+msgstr "Polaris 모델은 comma가 제작하거나 보증하지 않습니다. comma의 주행 모델을 커뮤니티가 미세 조정한 모델입니다."
 
 #: openpilot/starpilot/galaxy/web/js/plots.js
 msgid "Poor"
@@ -10205,8 +10187,8 @@ msgid "Requests Experimental on an open road without a tracked lead vehicle."
 msgstr "추적 중인 선행 차량이 없는 탁 트인 도로에서 실험 모드를 요청합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Allows the slower-lead and stopped-lead conditions to request Experimental."
-msgstr "느린 선행 차량 및 정지한 선행 차량 조건이 Experimental을 요청할 수 있게 합니다."
+msgid "Requests Experimental when a qualified slower lead is detected."
+msgstr "적격한 느린 선행 차량이 감지되면 실험 모드를 요청합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Requests Experimental when approaching a slower lead vehicle."
@@ -11625,10 +11607,6 @@ msgstr "활성으로 설정"
 msgid "Set Resolution to 480p, 720p or 1080p and Video Codec to H.264 or Auto."
 msgstr "Resolution을 480p, 720p 또는 1080p로, Video Codec을 H.264 또는 Auto로 설정하세요."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Set Speed Assist"
-msgstr "설정 속도 어시스트"
-
 #: openpilot/starpilot/ui/runtime_app.py
 msgid "Set Speed To"
 msgstr "속도 설정 대상"
@@ -12088,8 +12066,8 @@ msgid "Shows recognized speed-limit signs on the driving screen."
 msgstr "주행 화면에 인식한 제한 속도 표지를 표시합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Shows the blind-spot camera preview during a blind-spot warning from the car or a visual spot warning (V-ASM) on that side."
-msgstr "차량의 사각지대 경고 또는 해당 쪽의 시각 스폿 경고(V-ASM)가 발생하는 동안 사각지대 카메라 미리보기를 표시합니다."
+msgid "Shows the blind-spot camera preview during a blind-spot warning."
+msgstr "사각지대 경고 중 사각지대 카메라 미리보기를 표시합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Shows the blind-spot camera preview while a turn signal is on."
@@ -12108,8 +12086,8 @@ msgid "Shows the lead vehicle distance or speed beside its indicator."
 msgstr "선행 차량 표시 옆에 선행 차량 거리 또는 속도를 표시합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
-msgid "Shows the lead-vehicle indicator on the comma 4 driving screen. Lead Info is shown only while it is on."
-msgstr "comma 4 주행 화면에 선행 차량 표시기를 표시합니다. Lead Info는 이 기능이 켜져 있을 때만 표시됩니다."
+msgid "Shows the lead-vehicle indicator on the driving screen."
+msgstr "주행 화면에 선행 차량 표시를 표시합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Shows when Curve Speed Controller is adjusting speed on the driving screen."
@@ -13277,11 +13255,6 @@ msgstr "지도 패키지 사용 불가"
 #: openpilot/starpilot/galaxy/web/js/model-laboratory.js
 msgid "The model catalog is unavailable. Refresh to retry."
 msgstr "모델 카탈로그를 사용할 수 없습니다. 새로고침하여 다시 시도하세요."
-
-#: openpilot/starpilot/galaxy/setting_descriptions.py
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "The model still makes every slowdown. Turns off Accel Boost while on."
-msgstr "감속은 여전히 모델이 모두 수행합니다. 켜져 있는 동안 Accel Boost가 꺼집니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "The native torque learner and controller eligibility are initialized when driving"
@@ -14574,8 +14547,8 @@ msgid "Use this code on the device:"
 msgstr "기기에서 이 코드를 사용하세요:"
 
 #: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Use this source when the primary source is unavailable"
-msgstr "기본 출처를 사용할 수 없을 때 이 출처 사용"
+msgid "A second place SLC gets speed limits. Its new limits are used just like the primary source's. Choose Off to stop using it."
+msgstr "SLC가 제한 속도를 가져오는 두 번째 출처입니다. 새 제한 속도는 기본 출처와 똑같이 사용됩니다. 사용하지 않으려면 '꺼짐'을 선택하세요."
 
 #: openpilot/starpilot/ui/torque_feature.py
 msgid "Use vehicle values for this model"
@@ -19623,8 +19596,8 @@ msgid "show speed limits"
 msgstr "제한 속도 표시"
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
-msgstr "선행 차량 표시 위에 표시됨"
+msgid "shown below the lead line"
+msgstr "선행 차량 선 아래에 표시됨"
 
 #: openpilot/starpilot/ui/onroad_customization.py
 msgid "side camera"
@@ -20919,10 +20892,6 @@ msgstr "AEB: 충돌 위험"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Abnormal tire stiffness"
 msgstr "비정상적인 타이어 강성"
-
-#: openpilot/starpilot/ui/lane_change_feature.py
-msgid "Abort Lane Change for Blind Spot"
-msgstr "사각지대에서 차선 변경 중단"
 
 #: openpilot/starpilot/galaxy/web/js/offline-road-maps.js
 msgid "Active route: {} of {} corridor tiles checked."
@@ -23147,8 +23116,8 @@ msgid "Upper boundary excluded; displayed ranges rounded to whole speeds. Unsafe
 msgstr "상한 경계는 제외됩니다. 표시된 범위는 정수 속도로 반올림됩니다. 안전하지 않은 감소에는 보정 전 제한 속도를 사용합니다"
 
 #: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Use this source first; try the secondary source when it is unavailable"
-msgstr "이 출처를 먼저 사용하고 사용할 수 없으면 보조 출처를 시도합니다"
+msgid "Where SLC gets speed limits. SLC always uses the newest limit from any source. If two arrive at the same time, this one wins."
+msgstr "SLC가 제한 속도를 가져오는 출처입니다. SLC는 항상 모든 출처 중 가장 최근의 제한 속도를 사용합니다. 동시에 들어오면 이 출처가 우선합니다."
 
 #: openpilot/starpilot/galaxy/setting_descriptions.py
 msgid "Use vision-only adaptive cruise control instead of radar-assisted lead detection. Requires StarPilot longitudinal control. Applies next drive; radar faults and safety checks remain active."
@@ -23517,6 +23486,119 @@ msgstr "신호등에서의 정차 동작을 개선하고 감지된 정지 표지
 msgid "Enhanced Stops"
 msgstr "향상된 정차"
 
+msgid "Blind Spot Camera & Preview"
+msgstr "사각지대 카메라 및 미리보기"
+
+msgid "Blind Spot Camera & Preview saved settings"
+msgstr "사각지대 카메라 및 미리보기의 저장된 설정"
+
+msgid "Setup & Settings"
+msgstr "설치 및 설정"
+
+msgid "Show onroad · Big & Small UI"
+msgstr "주행 중 표시 · 대형 및 소형 UI"
+
+msgid "Speed & longitudinal"
+msgstr "속도 및 종방향 제어"
+
+msgid "Spotify & Phone Audio"
+msgstr "Spotify 및 휴대폰 오디오"
+
+msgid "Steering & Torque"
+msgstr "조향 및 토크"
+
+msgid "Steering & buttons"
+msgstr "조향 및 버튼"
+
+msgid "Storage & Account"
+msgstr "저장 공간 및 계정"
+
+msgid "End to End"
+msgstr "엔드투엔드"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Steering arms each time openpilot engages and stays on after the brake"
+msgstr "openpilot이 작동할 때마다 조향 보조가 준비되며 브레이크 후에도 유지됩니다"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "The brake ends steering unless you arm it with a mapped LKAS button"
+msgstr "지정한 LKAS 버튼으로 준비하지 않으면 브레이크를 밟을 때 조향 보조가 종료됩니다"
+
+#: openpilot/selfdrive/ui/layouts/settings/toggles.py
+msgid "Record the cabin camera with your drives and upload the data to help improve the driver monitoring algorithm."
+msgstr "주행 중 실내 카메라를 녹화하고 데이터를 업로드하여 운전자 모니터링 알고리즘 개선에 도움을 줍니다."
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 amber signal border"
+msgstr "C4 황색 방향지시등 테두리"
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the camera shown on the driving screen. Auto uses the wide camera below about 11 mph and the standard camera above about 22 mph in Experimental Mode, and the standard camera otherwise."
+msgstr "주행 화면에 표시할 카메라를 선택합니다. Auto는 Experimental 모드에서 약 11 mph 미만에서는 광각 카메라를, 약 22 mph 초과에서는 표준 카메라를 사용하며, 그 외에는 표준 카메라를 사용합니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the first source checked for a fresh speed limit."
+msgstr "새 제한 속도를 확인할 첫 번째 출처를 선택합니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Chooses the source used when the primary source has no fresh speed limit."
+msgstr "기본 출처에 새로운 제한 속도가 없을 때 사용할 출처를 선택합니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Watches the configured window regions of the cabin camera for vehicles while in Drive. A detection is shown only through the blind-spot camera preview, when its blind-spot warning option is on."
+msgstr "D단 주행 중 실내 카메라의 설정된 창 영역에서 차량을 감시합니다. 감지 결과는 사각지대 경고 옵션이 켜져 있을 때 사각지대 카메라 미리보기를 통해서만 표시됩니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back."
+msgstr "실험 모드에서 주행 모델이 소극적일 때 설정 속도와 추종 거리 쪽으로 당겨 줍니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "In Experimental mode, pulls toward your set speed and following distance when the driving model holds back. The model still makes every slowdown. Turns off Accel Boost while on."
+msgstr "실험 모드에서 주행 모델이 소극적일 때 설정 속도와 추종 거리 쪽으로 당겨 줍니다. 감속은 여전히 모델이 모두 수행합니다. 켜져 있는 동안 Accel Boost가 꺼집니다."
+
+#: openpilot/starpilot/galaxy/web/js/models.js
+msgid "Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4."
+msgstr "Polaris 모델은 comma가 제작하거나 보증하지 않습니다. comma의 RDFv4를 커뮤니티가 미세 조정한 모델입니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Allows the slower-lead and stopped-lead conditions to request Experimental."
+msgstr "느린 선행 차량 및 정지한 선행 차량 조건이 Experimental을 요청할 수 있게 합니다."
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Set Speed Assist"
+msgstr "설정 속도 어시스트"
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Shows the blind-spot camera preview during a blind-spot warning from the car or a visual spot warning (V-ASM) on that side."
+msgstr "차량의 사각지대 경고 또는 해당 쪽의 시각 스폿 경고(V-ASM)가 발생하는 동안 사각지대 카메라 미리보기를 표시합니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+msgid "Shows the lead-vehicle indicator on the comma 4 driving screen. Lead Info is shown only while it is on."
+msgstr "comma 4 주행 화면에 선행 차량 표시기를 표시합니다. Lead Info는 이 기능이 켜져 있을 때만 표시됩니다."
+
+#: openpilot/starpilot/galaxy/setting_descriptions.py
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "The model still makes every slowdown. Turns off Accel Boost while on."
+msgstr "감속은 여전히 모델이 모두 수행합니다. 켜져 있는 동안 Accel Boost가 꺼집니다."
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Use this source when the primary source is unavailable"
+msgstr "기본 출처를 사용할 수 없을 때 이 출처 사용"
+
+#: openpilot/starpilot/ui/appearance_compact.py
+msgid "shown above the lead marker"
+msgstr "선행 차량 표시 위에 표시됨"
+
+#: openpilot/starpilot/ui/lane_change_feature.py
+msgid "Abort Lane Change for Blind Spot"
+msgstr "사각지대에서 차선 변경 중단"
+
+#: openpilot/starpilot/ui/feature_settings_owner.py
+msgid "Use this source first; try the secondary source when it is unavailable"
+msgstr "이 출처를 먼저 사용하고 사용할 수 없으면 보조 출처를 시도합니다"
+
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Clears the saved camera and steering calibration. openpilot recalibrates on the next drive."
 msgstr "저장된 카메라 및 조향 캘리브레이션을 지웁니다. openpilot은 다음 주행에서 다시 캘리브레이션합니다."
@@ -23540,3 +23622,4 @@ msgstr "속도와 도로 상태가 안정되면 미리 정해진 조향 테스�
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Shows touch positions and the UI frame rate on the device screen."
 msgstr "터치 위치와 UI 프레임 속도를 기기 화면에 표시합니다."
+

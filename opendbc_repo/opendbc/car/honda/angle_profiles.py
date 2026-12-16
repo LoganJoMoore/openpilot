@@ -1,12 +1,12 @@
-"""Angle profiles of the fleet's linear-angle EPS builds (0x0C on).
+"""Angle profiles: panda's vehicle-model row for each car the angle-mode EPS builds (0x15, 0x16) run on.
 
 Panda (safety/modes/honda.h HONDA_ANGLE_VM_PARAMS) selects one with a 4-bit index next to the angle bit
-(HondaSafetyFlags.MEPS_ANGLE, 4096): bits 2:0 in safety param bits 15:13, bit 3 in param bit 8 (256), which is a profile
-bit only with the angle bit set (otherwise it is the Nidec Odyssey TWN word; Bosch never uses it). Profile 0 is the
-Clarity rule (its own EPS clamp table, honda_meps_angle_mode.py). Profile 1..15 is one platform: the EPS takes and
-publishes (0x6A2) the rack-linear angle in steering-wheel degrees at the
-on-center ratio, so the 3.6 m/s^2 angle is the standard vehicle model at that ratio. These rows and the panda rows must
-match: test_honda.py checks both against this file.
+(HondaSafetyFlags.ANGLE, 4096): bits 2:0 in safety param bits 15:13, bit 3 in param bit 8 (256), which is a profile
+bit only with the angle bit set (otherwise it is the Nidec Odyssey TWN word). Every angle-mode car has a row: the EPS takes
+and publishes (0x6A2, or its gateway / carry stand-ins) the rack-linear angle in steering-wheel degrees at the on-center
+ratio, so the 3.6 m/s^2 angle is the standard vehicle model at that ratio. The angle bit with profile 0 is the Accord
+angle-loop EPS firmware on Bosch (HondaFlags.EPS_ANGLE_LOOP_FW, its own rule), and on Nidec never steers. These rows and
+the panda rows must match: test_honda.py checks both against this file.
 
 Adding a car: the next free index, slip_factor = calc_slip_factor(VehicleModel(CP)) of that platform, steer_ratio = the
 on-center ratio (what paramsd learns on that car's routes; not the CarSpecs ratio of a VGR rack), wheelbase = CarSpecs.
@@ -18,7 +18,7 @@ from opendbc.car.honda.values import CAR, HondaSafetyFlags
 ANGLE_PROFILE_SHIFT = 13
 ANGLE_PROFILE_HI_BIT = 256   # profile bit 3, only with the angle bit (honda.h HONDA_PARAM_ANGLE_PROFILE_HI)
 MAX_ANGLE_PROFILE = 15
-_ANGLE_BIT = int(HondaSafetyFlags.MEPS_ANGLE)
+_ANGLE_BIT = int(HondaSafetyFlags.ANGLE)
 ISO_LATERAL_ACCEL = 3.0
 MAX_LATERAL_ACCEL = ISO_LATERAL_ACCEL + 9.81 * 0.06  # panda's ~3.6 m/s^2 (road roll)
 MAX_ANGLE_LINEAR = 578.4  # deg, panda's cap (HONDA_ANGLE_MAX_LINEAR)
@@ -57,6 +57,7 @@ PANDA_ROWS: dict[int, AngleProfile] = {
   # ACURA_RDX_3G's own. Its own row (not row 1) because panda reads this row's measured angle from the 0x18F carry
   # (honda.h HONDA_ANGLE_PROFILE_CARRY, meps/carry_18f.py): the RDX gateway drops 0x6A2
   10: AngleProfile(10, -0.00077, 16.79, 2.75),
+  11: AngleProfile(11, -0.00049, 17.38, 2.75),    # HONDA_CLARITY's own
 }
 
 # MEASURED (owner 11-23): on-center SR and understeer K_us from each platform's routes, in the EPS's linear unit
@@ -82,6 +83,14 @@ OWN_GEOMETRY: dict[str, OwnGeometry] = {
   # route's 9 local segments give only 8 steady cornering windows (K_us 0.00064 +- 0.00018, too thin to adopt). The EPS
   # clamp (rwd-xray lab/t2f-angle build_t2f.py) is built on these same numbers.
   CAR.HONDA_ACCORD_9G: OwnGeometry(15.435, 2.78, -0.0006125),
+  # TRW A020. Until 12-11 the Clarity had its own panda rule: the EPS's 4.0 m/s^2 clamp table (angle_ref AMAX, held as
+  # 1/v^2 past its 30 m/s knot) at 0.9, converted to the linear unit, scaled for car-to-car spread with the measured K_us of
+  # the owner's car (0.00062, 1295 segments) and a second Clarity (0.00049, one highway route). This row is measured like
+  # every other: slip = the cautious K_us 0.00049; SR 17.38 = paramsd's learned ratio on the owner's car, the smaller-angle
+  # of the two measurements (the yaw-derived centre ratio is 17.58, 9 routes 09-29). Against the old rule, 5-30 m/s:
+  # 0.94-1.02 at its knots (+2.3 % at 5-12 m/s); past 30 m/s the old table had stopped growing (+6 % at 35 m/s, +20 % at
+  # 40). The EPS's own clamp is wider up to ~42 m/s, and openpilot's 3.0 m/s^2 request stays inside it above that.
+  CAR.HONDA_CLARITY: OwnGeometry(17.38, 2.75, -0.00049),
 }
 
 CAR_ROWS: dict[str, int] = {
@@ -97,6 +106,7 @@ CAR_ROWS: dict[str, int] = {
   CAR.HONDA_FIT: 7,
   CAR.HONDA_ACCORD: 8,
   CAR.HONDA_ACCORD_9G: 9,
+  CAR.HONDA_CLARITY: 11,
 }
 
 ANGLE_PROFILES: dict[str, AngleProfile] = {car: PANDA_ROWS[row] for car, row in CAR_ROWS.items()}
@@ -113,7 +123,7 @@ def own_angle_limit(v_ego: float, geometry: OwnGeometry, accel: float = 4.0) -> 
 
 
 def angle_profile(CP) -> AngleProfile | None:
-  """The car's angle profile, None for the Clarity (profile 0, its own rule) and for cars without a row."""
+  """The car's angle profile, None for a car without a row (no angle mode)."""
   return ANGLE_PROFILES.get(CP.carFingerprint)
 
 

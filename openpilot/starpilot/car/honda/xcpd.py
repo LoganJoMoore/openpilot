@@ -13,9 +13,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.car.honda.xcp_fw_survey import XcpFwSurvey
 from openpilot.starpilot.car.honda.xcp_radar_logger import (
-  _DEFAULT_ASSIST_SHM_PATH,
   _DEFAULT_SENDER_LOCK_PATH,
-  XCP_UI_SHM_PATH,
   XcpRadarLogger,
 )
 from openpilot.starpilot.car.honda.xcp_tx_channel import XcpTxSender
@@ -39,9 +37,9 @@ def run_xcpd(
   messaging_mod=None,
   stop_event: threading.Event | None = None,
   clock_ns: Callable[[], int] = time.monotonic_ns,
-  sender_lock_path: Path | None | object = _DEFAULT_SENDER_LOCK_PATH,
-  shm_path: Path | None = XCP_UI_SHM_PATH,
-  assist_shm_path: Path | None | object = _DEFAULT_ASSIST_SHM_PATH,
+  sender_lock_path: Path | object | None = _DEFAULT_SENDER_LOCK_PATH,
+  shm_path: Path | None = None,  # /dev/shm JSON writes are off by default; consumers read the xcpRadar message
+  assist_shm_path: Path | object | None = None,
   exit_if_disabled: bool = False,
   poll_sleep_s: float = 0.05,
   sender=None,
@@ -84,11 +82,14 @@ def run_xcpd(
     CP = CP_reader.as_builder()
 
   sender = sender if sender is not None else XcpTxSender()
+  pm = messaging_mod.PubMaster(["xcpRadar"])
   logger = XcpRadarLogger(
     CP,
     pipeline_depth=2,
     sender=sender,
+    pm=pm,
     params=params,
+    radar_topic="xcpRadar",
     use_io_thread=False,
     sender_lock_path=sender_lock_path,
     shm_path=shm_path,

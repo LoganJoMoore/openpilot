@@ -26,6 +26,7 @@ class FontSizes:
   speed_unit: int = 66
   max_speed: int = 36
   set_speed: int = 112
+  personality: int = 72
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,8 @@ class HudRenderer(Widget):
     self.is_cruise_available: bool = True
     self.set_speed: float = SET_SPEED_NA
     self._set_speed_changed_time: float = 0
+    self._personality = ''
+    self._show_personality = False
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
     self._engaged: bool = False
@@ -129,8 +132,10 @@ class HudRenderer(Widget):
     self._txt_exclamation_point: rl.Texture = gui_app.texture('icons_mici/exclamation_point.png', 9, 44)
     self._wheel_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
     self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self._wheel_angle_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
 
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
+    self._personality_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
 
   def set_wheel_critical_icon(self, critical: bool):
     """Set the wheel icon to critical or normal state."""
@@ -142,12 +147,18 @@ class HudRenderer(Widget):
 
   def drawing_top_icons(self) -> bool:
     # whether we're drawing any top icons currently (the small persistent ICBM MAX box leaves the top row free)
-    return bool(self._set_speed_alpha_filter.x > 1e-2 and self._max_scale == 1.0)
+    set_speed = self._set_speed_alpha_filter.x if self._max_scale == 1.0 else 0.0
+    return max(set_speed, self._personality_alpha_filter.x) > 1e-2
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
     sm = ui_state.sm
-    if sm.recv_frame["carState"] < ui_state.started_frame:
+    personality = str(sm['selfdriveState'].personality) if ui_state.received_since_started("selfdriveState") else ''
+    if personality and self._personality and personality != self._personality:
+      self._set_speed_changed_time = rl.get_time()
+      self._show_personality = True
+    self._personality = personality
+    if not ui_state.received_since_started("carState"):
       self.is_cruise_set = False
       self.set_speed = SET_SPEED_NA
       self.speed = 0.0
@@ -163,6 +174,9 @@ class HudRenderer(Widget):
     engaged = sm['selfdriveState'].enabled
     if (set_speed != self.set_speed and engaged) or (engaged and not self._engaged):
       self._set_speed_changed_time = rl.get_time()
+      self._show_personality = False
+    if self._engaged and not engaged and not self._show_personality:
+      self._set_speed_changed_time = 0
     self._engaged = engaged
     self._update_long_state(engaged)
     self.set_speed = set_speed
@@ -200,8 +214,7 @@ class HudRenderer(Widget):
 
     self._torque_bar.render(rect)
 
-    if self.is_cruise_set:
-      self._draw_set_speed(rect)
+    self._draw_set_speed(rect)
     self._draw_long_label(rect)
 
     self._draw_model_source(rect)
@@ -228,7 +241,8 @@ class HudRenderer(Widget):
     # pos
     pos_x = int(rect.x + 21 + wheel_txt.width / 2)
     pos_y = int(rect.y + rect.height - 14 - wheel_txt.height / 2 + self._wheel_y_filter.x)
-    rotation = -ui_state.sm['carState'].steeringAngleDeg
+    live_angle = ui_state.started and ui_state.received_since_started('carState')
+    rotation = -ui_state.sm['carState'].steeringAngleDeg * self._wheel_angle_filter.update(live_angle)
 
     turn_intent_margin = 25
     self._turn_intent.render(rl.Rectangle(
@@ -255,11 +269,18 @@ class HudRenderer(Widget):
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     """Draw the MAX speed indicator box."""
-    recently_changed = 0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE
+    recently_changed = 0 <= rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE
+    visible = recently_changed and self._can_draw_top_icons
     # no speed-limit card in this view, so 'folded' never applies here; it shows as the box
     mode = max_box_mode(self._icbm_holds, self._engaged, False, recently_changed)
-    alpha = self._set_speed_alpha_filter.update(mode != 'hidden' and self._can_draw_top_icons)
+    alpha = self._set_speed_alpha_filter.update(mode != 'hidden' and self._can_draw_top_icons and not self._show_personality and
+                                                self.is_cruise_set)
     self._max_scale = k = set_speed_scale(self._icbm_holds, recently_changed)
+    personality_alpha = self._personality_alpha_filter.update(visible and self._show_personality)
+    if personality_alpha > 1e-2:
+      color = rl.Color(255, 255, 255, int(230 * personality_alpha))
+      rl.draw_text_ex(self._font_bold, tr(self._personality), rl.Vector2(rect.x + 17, rect.y + 6), FONT_SIZES.personality, 0, color)
+      rl.draw_text_ex(self._font_semi_bold, tr("driving personality"), rl.Vector2(rect.x + 17, rect.y + 88), FONT_SIZES.max_speed, 0, color)
     if alpha < 1e-2:
       return
 

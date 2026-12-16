@@ -127,13 +127,21 @@ int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char *data, int 
   if (!connected) return LIBUSB_ERROR_NO_DEVICE;
   int transferred = 0;
   int err = libusb_bulk_transfer(dev_handle, endpoint, data, length, &transferred, usb_timeout(timeout));
-  if (err != 0 || transferred != length) {
-    comms_healthy = false;
-    if (err == 0) err = LIBUSB_ERROR_IO;
-    handle_usb_issue(err);
+  if (err == 0 && transferred == length) {
+    write_timeouts = 0;
+    return transferred;
+  }
+  // The panda holds a batch off while its send queue is full. If it does so for the whole timeout, nothing was
+  // written and the packet stream is intact, so the batch is dropped and the next one is tried. A timeout after
+  // part of the batch went out, or BULK_WRITE_TIMEOUT_LIMIT timeouts in a row, is a failed link like any other error.
+  if (err == LIBUSB_ERROR_TIMEOUT && transferred == 0 && ++write_timeouts < BULK_WRITE_TIMEOUT_LIMIT) {
+    LOGW("USB panda send timed out, batch dropped (%d in a row)", write_timeouts);
     return err;
   }
-  return transferred;
+  comms_healthy = false;
+  if (err == 0) err = LIBUSB_ERROR_IO;
+  handle_usb_issue(err);
+  return err;
 }
 
 int PandaUsbHandle::bulk_read(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout) {

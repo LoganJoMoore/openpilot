@@ -281,11 +281,12 @@ def test_notice_announces_each_change_once_for_three_seconds():
   assert notice.observe(False, second) is None                   # the first known state is silent
   assert notice.observe(False, 2 * second) is None
   shown = notice.observe(True, 3 * second)
+  assert shown is not None
   assert (shown.alert_text_1, shown.alert_text_2, shown.alert_type) == (ENABLED_TEXT, '', 'alwaysOnLateralLatch/warning')
-  assert notice.observe(True, 3 * second + NOTICE_NS - 1).alert_text_1 == ENABLED_TEXT
+  assert (held := notice.observe(True, 3 * second + NOTICE_NS - 1)) is not None and held.alert_text_1 == ENABLED_TEXT
   assert notice.observe(True, 3 * second + NOTICE_NS) is None
-  assert notice.observe(False, 10 * second).alert_text_1 == DISABLED_TEXT
-  assert notice.observe(True, 11 * second).alert_text_1 == ENABLED_TEXT   # a quick second press replaces the text
+  assert (off := notice.observe(False, 10 * second)) is not None and off.alert_text_1 == DISABLED_TEXT
+  assert (again := notice.observe(True, 11 * second)) is not None and again.alert_text_1 == ENABLED_TEXT   # a quick second press replaces the text
   assert notice.observe(True, 20 * second) is None
 
 

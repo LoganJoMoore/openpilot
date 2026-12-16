@@ -10,9 +10,12 @@ from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import En
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
-from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import gui_app, MousePos
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
+from openpilot.starpilot.ui.brand import DISPLAY_VERSION
+from openpilot.starpilot.ui.version_unlock import UNLOCK_KEY, DeveloperToast, VersionTapSequence
+from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets.scroller import NavScroller
 
 UPDATER_TIMEOUT = 10.0  # seconds to wait for updater to respond
@@ -36,18 +39,63 @@ class UpdaterState(IntEnum):
 class SoftwareInfoLayoutMici(InfoLayoutMici):
   def __init__(self):
     super().__init__("version", "", "branch", "")
+    self.taps = VersionTapSequence(ui_state.params.get_bool(UNLOCK_KEY))
+    self._toast: DeveloperToast | None = None
+
+  def show_event(self):
+    self.taps = VersionTapSequence(ui_state.params.get_bool(UNLOCK_KEY))
+    self._toast = None
+    super().show_event()
+
+  def hide_event(self):
+    self.taps = VersionTapSequence(ui_state.params.get_bool(UNLOCK_KEY))
+    self._toast = None
+    super().hide_event()
 
   def _update_state(self):
     super()._update_state()
 
     desc = _split_description(ui_state.params.get("UpdaterCurrentDescription") or "")
     if desc is not None:
-      version, branch, commit, date = desc
-      self.subtext1.set_text(f"{version} ({date})")
+      _, branch, commit, date = desc
+      self.subtext1.set_text(f"{DISPLAY_VERSION} ({date})")
       self.subtext2.set_text(f"{branch} ({commit})")
     else:
-      self.subtext1.set_text(ui_state.params.get("Version") or "N/A")
+      self.subtext1.set_text(DISPLAY_VERSION)
       self.subtext2.set_text(ui_state.params.get("GitBranch") or "N/A")
+
+  def _handle_mouse_release(self, pos: MousePos):
+    # Five quick taps unlock developer options; a lone tap does nothing, as before
+    now = time.monotonic()
+    action = self.taps.tap(now)
+    if action == "unlock":
+      self.taps.unlocked = True
+      live_params(ui_state.params).put_bool(UNLOCK_KEY, True, block=True)
+      self._toast = DeveloperToast(tr("You are now a developer!"), now)
+    elif action == "already_unlocked":
+      self._toast = DeveloperToast(tr("No need, you are already a developer."), now)
+
+  def _render(self, rect: rl.Rectangle):
+    super()._render(rect)
+    if self._toast is None:
+      return
+    now = time.monotonic()
+    if not self._toast.active(now):
+      self._toast = None
+      return
+    # A dark pill with one line of text, drawn inside the item's own rect so a later sibling
+    # card cannot cover it and the scroller cannot clip it
+    font = gui_app.font(FontWeight.ROMAN)
+    text = self._toast.text
+    max_width = rect.width - 2 * 28 - 16
+    size = 36
+    while size > 20 and measure_text_cached(font, text, size).x > max_width:
+      size -= 1
+    text_size = measure_text_cached(font, text, size)
+    pill = rl.Rectangle(rect.x + (rect.width - text_size.x - 56) / 2,
+                        rect.y + rect.height - 12 - text_size.y - 32, text_size.x + 56, text_size.y + 32)
+    rl.draw_rectangle_rounded(pill, 0.5, 10, rl.Color(20, 20, 20, 235))
+    rl.draw_text_ex(font, text, rl.Vector2(pill.x + 28, pill.y + 16), size, 0, rl.WHITE)
 
 
 class CheckUpdateButton(BigButton):
@@ -204,7 +252,7 @@ class InstallUpdateButton(BigButton):
     self.set_enabled(False)
 
     def run():
-      ui_state.params.put_bool("DoReboot", True, block=True)
+      live_params(ui_state.params).put_bool("DoReboot", True, block=True)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -257,7 +305,7 @@ class TargetBranchButton(BigButton):
     gui_app.push_widget(BranchSelectPage(self._on_select))
 
   def _on_select(self, branch: str):
-    ui_state.params.put("UpdaterTargetBranch", branch, block=True)
+    live_params(ui_state.params).put("UpdaterTargetBranch", branch, block=True)
     self.set_value(branch)
     self._check_update_btn.check_for_update()
 
@@ -265,7 +313,7 @@ class TargetBranchButton(BigButton):
 class DirectUpdateButton(EngagedConfirmationButton):
   def __init__(self, owner, action):
     self.owner, self.action = owner, action
-    title = "restore previous version" if action == "rollback" else "fast update selected branch"
+    title = "restore previous version" if action == "rollback" else "update anyway" if action == "update-anyway" else "fast update selected branch"
     super().__init__(title, title, gui_app.texture("icons_mici/settings/device/update.png", 64, 75),
                      lambda: owner.submit(action), exit_on_confirm=False)
 
@@ -273,7 +321,7 @@ class DirectUpdateButton(EngagedConfirmationButton):
     super()._update_state()
     self.owner.refresh()
     self.set_enabled(self.owner.available(self.action))
-    self.set_visible(ui_state.is_offroad())
+    self.set_visible(ui_state.is_offroad() and (self.action != "update-anyway" or self.owner.available(self.action)))
     self.set_value(self.owner.detail())
 
 
@@ -282,7 +330,7 @@ class SoftwareLayoutMici(NavScroller):
     super().__init__()
 
     def uninstall_openpilot_callback():
-      ui_state.params.put_bool("DoUninstall", True, block=True)
+      live_params(ui_state.params).put_bool("DoUninstall", True, block=True)
 
     uninstall_openpilot_btn = EngagedConfirmationButton("uninstall openpilot", "uninstall",
                                                         gui_app.texture("icons_mici/settings/device/uninstall.png", 64, 64),
@@ -297,6 +345,7 @@ class SoftwareLayoutMici(NavScroller):
       SoftwareInfoLayoutMici(),
       check_update_btn,
       DirectUpdateButton(direct_update, "fast"),
+      DirectUpdateButton(direct_update, "update-anyway"),
       DirectUpdateButton(direct_update, "rollback"),
       InstallUpdateButton(),
       TargetBranchButton(check_update_btn),

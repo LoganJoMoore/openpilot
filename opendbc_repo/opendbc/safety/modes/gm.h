@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_GM_H
+#define SAFETY_MODES_GM_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/can_tx.h"
@@ -76,6 +77,7 @@ static bool gm_volt_removed_cancel_seen = false;
 static uint32_t gm_volt_removed_cancel_us = 0U;
 static bool gm_sdgm_brake_c9 = false;
 static bool gm_cc_gateway_stock = false;
+static bool gm_volt_camera_cc = false;
 // Exact EV|NO_ACC word20 was rejected previously; it is a DEBUG-only Volt CC owner.
 static bool gm_volt_cc_long = false;
 static bool gm_volt_cc_f1 = false;
@@ -133,6 +135,9 @@ static bool gm_bolt_pedal_drive_supported = false;
 static bool gm_pedal_forward_gear_ready = false;
 static bool gm_acc_pedal_forward_owner = false;
 static bool gm_acc_pedal_dashboard_seen = false;
+static bool gm_acc_dashboard_paddle_gear = false;
+static bool gm_acc_dashboard_paddle_pressed = false;
+static uint32_t gm_acc_dashboard_paddle_us = 0U;
 static uint32_t gm_acc_pedal_dashboard_us = 0U;
 static bool gm_bolt_pedal_removed = false;
 static bool gm_bolt_removed_acc_seen = false;
@@ -184,8 +189,12 @@ static bool gm_pedal_main_ready(void) {
 }
 
 static bool gm_acc_pedal_dashboard_current(void) {
+  const uint32_t now = microsecond_timer_get();
+  const bool paddle_display = gm_acc_dashboard_paddle_gear && gm_acc_dashboard_paddle_pressed &&
+    (safety_get_ts_elapsed(now, gm_acc_dashboard_paddle_us) <= 100000U) &&
+    (safety_get_ts_elapsed(now, gm_regen_gear_last_us) <= 100000U);
   const bool physical = gm_acc_pedal_forward_owner && gm_pedal_sensor_current() &&
-    gm_pedal_main_ready() && gm_pedal_drive_ready() && gm_acc_status_seen &&
+    gm_pedal_main_ready() && (gm_pedal_drive_ready() || paddle_display) && gm_acc_status_seen &&
     (safety_get_ts_elapsed(microsecond_timer_get(), gm_acc_status_last_us) <= 300000U) &&
     !safety_rx_checks_invalid && !relay_malfunction;
   if (!physical) { gm_acc_pedal_dashboard_seen = false; }
@@ -405,7 +414,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       bool set = (button != GM_BTN_SET) && (cruise_button_prev == GM_BTN_SET);
       bool res = (button == GM_BTN_RESUME) && (cruise_button_prev != GM_BTN_RESUME);
       if (set || res) {
-        controls_allowed = true;
+        enter_controls();
       }
 
       // exit controls on cancel press
@@ -416,9 +425,9 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       cruise_button_prev = button;
     }
 
-    if (gm_malibu_cc_f1 || gm_volt_cc_f1) {
+    if (gm_malibu_cc_f1 || gm_volt_cc_f1 || gm_volt_camera_cc) {
       if (msg_matches(msg, 0xF1U, 0U) && (GET_LEN(msg) == 6U)) {
-        if (gm_volt_cc_f1) {
+        if (gm_volt_cc_f1 || gm_volt_camera_cc) {
           gm_malibu_f1_brake = msg->data[1] >= 6U;
         } else {
           gm_malibu_f1_brake = (msg->data[1] >= 21U) || GET_BIT(msg, 1U);
@@ -442,7 +451,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
     }
 
     if ((msg_matches(msg, 0xC9U, 0U)) && (((gm_hw == GM_CAM) && !gm_camera_gateway) || (gm_camera_gateway && !gm_camera_pedal_f1)) && (!gm_ascm_intercept || gm_ascm_brake_c9) &&
-        (!gm_sdgm || gm_sdgm_brake_c9)) {
+        (!gm_sdgm || gm_sdgm_brake_c9) && !gm_volt_camera_cc) {
       brake_pressed = GET_BIT(msg, 40U);
       if ((gm_pedal_acc || (gm_cancel_remap_enabled && gm_pedal_long)) && (GET_LEN(msg) == 8U)) {
         acc_main_on = GET_BIT(msg, 29U);
@@ -480,9 +489,16 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       acc_main_on = GET_BIT(msg, 29U);
       if (!acc_main_on) { controls_allowed = false; }
     }
+    if (gm_volt_camera_cc && msg_matches(msg, 0x1F5U, 0U) && (GET_LEN(msg) == 8U)) {
+      const uint8_t gear = msg->data[3] & 0xFU;
+      gm_volt_cc_forward_gear = ((gear == 4U) || (gear == 6U)) && !GET_BIT(msg, 41U);
+      if (!gm_volt_cc_forward_gear) { controls_allowed = false; }
+    }
 
     if (msg_matches(msg, 0xBDU, 0U)) {
       regen_braking = (msg->data[0] >> 4) != 0U;
+      gm_acc_dashboard_paddle_pressed = (msg->data[0] >> 4) == 2U;
+      gm_acc_dashboard_paddle_us = microsecond_timer_get();
       gm_emit_paddle_after_stock(microsecond_timer_get(), 0xBDU, 7U, &gm_bd_feed);
     }
     if (msg_matches(msg, 0x1F5U, 0U)) {
@@ -491,6 +507,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       gm_pedal_forward_gear_ready = (((msg->data[3] & 0xFU) == 4U) || ((msg->data[3] & 0xFU) == 6U)) &&
                                     ((msg->data[5] & 0x2U) == 0U);
       if (gm_bolt_pedal_removed || gm_bolt_present_cc_cancel) { gm_bolt_removed_gear_seen = true; }
+      gm_acc_dashboard_paddle_gear = ((msg->data[3] & 0xFU) == 5U) && ((msg->data[5] & 0x2U) != 0U);
       gm_regen_gear_last_us = microsecond_timer_get();
       gm_emit_paddle_after_stock(microsecond_timer_get(), 0x1F5U, 8U, &gm_gear_feed);
     }
@@ -501,7 +518,8 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       const int track2 = (msg->data[2] << 8) | msg->data[3];
       const uint8_t state = msg->data[4] >> 4;
       const uint8_t counter = msg->data[4] & 0xFU;
-      gm_pedal_sensor_good = (state == 0U) && (gm_pedal_crc(msg) == msg->data[5]) &&
+      const bool state_ok = (state == 0U) || ((state == 8U) && gm_bolt_pedal_drive_supported);
+      gm_pedal_sensor_good = state_ok && (gm_pedal_crc(msg) == msg->data[5]) &&
                              (!gm_pedal_counter_seen || (counter != gm_pedal_counter_last)) &&
                              (track1 <= 4095) && (track2 <= 4095);
       gm_pedal_counter_seen = true;
@@ -640,6 +658,9 @@ static bool gm_vehicle_tx_hook(const CANPacket_t *msg) {
     }
 
     if ((gm_volt_cc_long && ((desired_torque != 0) || steer_req)) || (gm_ordinary_cc_long && (desired_torque != 0))) { tx &= gm_volt_cc_sources_current() && gm_volt_cc_main && (gm_volt_cc_active || gm_aol_lateral_allowed()) && gm_volt_cc_forward_gear; }
+    if (gm_volt_camera_cc && ((desired_torque != 0) || steer_req)) {
+      tx &= acc_main_on && gm_volt_cc_forward_gear && aol_rx_healthy() && (controls_allowed || gm_aol_lateral_allowed());
+    }
     if (steer_torque_cmd_checks(desired_torque, steer_req, gm_bolt_2017 ? GM_BOLT_2017_STEERING_LIMITS : GM_STEERING_LIMITS)) {
       tx = false;
     }
@@ -901,7 +922,8 @@ static bool gm_fwd_hook(int bus_num, int addr) {
 }
 
 static safety_config gm_init(uint16_t safety_param) {
-  uint16_t bolt_param = safety_param;
+  const bool envision_sdgm = safety_param == 0xE900U;
+  uint16_t bolt_param = envision_sdgm ? 0x1001U : safety_param;
   gm_bolt_pedal_removed = false;
   gm_bolt_removed_acc_seen = false;
   gm_bolt_removed_gear_seen = false;
@@ -1012,6 +1034,8 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_volt_cc_f1 = safety_param == 0xC163U;
   if (gm_volt_cc_f1) { param = GM_PARAM_EV | GM_PARAM_NO_ACC; }
 #endif
+  gm_volt_camera_cc = safety_param == 0xC164U;
+  if (gm_volt_camera_cc) { param = GM_PARAM_HW_CAM | GM_PARAM_EV; }
   gm_malibu_cc_f1 = (safety_param == 0xC161U) || (safety_param == 0xC162U);
   gm_malibu_cc_stock = safety_param == 0xC162U;
   gm_malibu_f1_brake = false;
@@ -1263,6 +1287,19 @@ static safety_config gm_init(uint16_t safety_param) {
     {.msg = {{0x3D1, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
+  static RxCheck gm_volt_camera_cc_rx_checks[] = {
+    {.msg = {{0x184, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x34A, 0, 5, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1E1, 0, 7, 33U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0xF1, 0, 6, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1C4, 0, 8, 33U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0xC9, 0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x3D1, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0xBD, 0, 7, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x180, 2, 4, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x320, 2, 6, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+  };
 
   static const CanMsg GM_CAM_TX_MSGS[] = {
     {0x180, 0, 4, .check_relay = true},
@@ -1373,7 +1410,7 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_volt_cc_wheel_speed_sum = 0U;
   gm_volt_cc_gas_set_seen = false;
   gm_volt_cc_gas_set_us = 0U;
-  gm_cc_gateway_stock = (param == GM_PARAM_NO_ACC) && !gm_ordinary_cc_long;
+  gm_cc_gateway_stock = ((param == GM_PARAM_NO_ACC) && !gm_ordinary_cc_long) || gm_volt_camera_cc;
   gm_cc_gateway_invalid = !GET_FLAG(param, GM_PARAM_HW_CAM) && GET_FLAG(param, GM_PARAM_NO_ACC) && !gm_cc_gateway_stock && !gm_ordinary_cc_long;
 #ifdef ALLOW_DEBUG
   gm_cc_gateway_invalid = gm_cc_gateway_invalid && !gm_volt_cc_long;
@@ -1425,6 +1462,9 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_pedal_forward_gear_ready = false;
   gm_acc_pedal_forward_owner = param == 0x1CDU;
   gm_acc_pedal_dashboard_seen = false;
+  gm_acc_dashboard_paddle_gear = false;
+  gm_acc_dashboard_paddle_pressed = false;
+  gm_acc_dashboard_paddle_us = 0U;
   gm_acc_pedal_dashboard_us = 0U;
   gm_regen_gear_last_us = 0U;
   gm_paddle_internal_tx = false;
@@ -1478,6 +1518,10 @@ static safety_config gm_init(uint16_t safety_param) {
   const bool gm_ev = GET_FLAG(param, GM_PARAM_EV);
   if (gm_ev) {
     SET_RX_CHECKS(gm_ev_rx_checks, ret);
+  }
+  if (gm_volt_camera_cc) {
+    SET_RX_CHECKS(gm_volt_camera_cc_rx_checks, ret);
+    SET_TX_MSGS(GM_CC_GATEWAY_STOCK_TX_MSGS, ret);
   }
   if (gm_no_acc) {
     SET_RX_CHECKS(gm_noacc_rx_checks, ret);
@@ -1850,6 +1894,15 @@ static safety_config gm_init(uint16_t safety_param) {
     }
   }
 
+  if (envision_sdgm) {
+    static RxCheck envision_rx[] = {
+      GM_ASCM_INTERCEPT_RX_CHECKS
+      {.msg = {{0xBE, 0, 3, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, {0}, {0}}},
+      GM_ASCM_INTERCEPT_C9_CHECK
+    };
+    SET_RX_CHECKS(envision_rx, ret);
+  }
+
   if (gm_camera_gateway && !gm_camera_pedal_long) {
     static const CanMsg GM_GATEWAY_PEDAL_STOCK_TX[] = {
       {0x180, 0, 4, .check_relay = true}, {0x370, 0, 6, .check_relay = true},
@@ -1900,3 +1953,5 @@ const safety_hooks gm_hooks = {
   .tx = gm_bolt_cc_tx,
   .fwd = gm_bolt_cc_fwd,
 };
+
+#endif  // SAFETY_MODES_GM_H

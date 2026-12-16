@@ -18,6 +18,8 @@ most the cap. The relief fades out for commands approaching full braking so a
 maximum brake request is always sent as asked.
 """
 
+from opendbc.car.honda.values import CAR
+
 # Fit C 0.4..0.5; 0.35 keeps a margin toward under-compensation.
 OVERSHOOT_GAIN = 0.35
 # Fit tau 1.0..1.5 s; the shorter end limits how long a release-then-rebrake keeps relief.
@@ -28,10 +30,20 @@ MAX_RELIEF_MPS2 = 0.5
 FADE_START_MPS2 = -3.0
 FADE_END_MPS2 = -3.5
 
+# Per-car (gain, tau_s) calibrations. Unlisted cars keep (OVERSHOOT_GAIN, OVERSHOOT_TAU_S).
+# HONDA_ODYSSEY_5G_MMR: static fit on 5 sustained braking events in route 156aa9e7e57ea4f6/00000009--040a14bfea
+# (segs 11, 12, 15, 23, 24; highway >= 18 m/s RMSE 0.220 -> 0.166 m/s^2, all-events RMSE 0.201 -> 0.184 m/s^2;
+# peak overshoot 1.43x-2.21x vs Civic 1.19x). MAX_RELIEF_MPS2 = 0.5 and -3.0..-3.5 fade unchanged; static/replay
+# only, not road-validated.
+BRAKE_ONSET_CALIB = {
+  CAR.HONDA_ODYSSEY_5G_MMR: (0.50, 2.0),
+}
+
 
 class BrakeOnsetCompensation:
-  def __init__(self, dt: float):
-    self.alpha = dt / (OVERSHOOT_TAU_S + dt)
+  def __init__(self, dt: float, gain: float = OVERSHOOT_GAIN, tau_s: float = OVERSHOOT_TAU_S):
+    self.gain = gain
+    self.alpha = dt / (tau_s + dt)
     self.reset()
 
   def reset(self):
@@ -47,7 +59,7 @@ class BrakeOnsetCompensation:
 
     out = accel
     if braking < self.state:
-      k = OVERSHOOT_GAIN * (1.0 - self.alpha)
+      k = self.gain * (1.0 - self.alpha)
       inverse = (braking + k * self.state) / (1.0 + k)
       relief = min(inverse - braking, MAX_RELIEF_MPS2)
       if accel <= FADE_END_MPS2:

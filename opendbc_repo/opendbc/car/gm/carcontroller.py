@@ -28,9 +28,10 @@ from opendbc.car.gm.values import (DBC, CanBus, CarControllerParams, CruiseButto
                                    is_ordinary_camera_profile, is_ordinary_camera_removed,
                                    is_ordinary_sdgm_profile,
                                    is_volt_camera_longitudinal, is_volt_camera_stock, is_volt_sdgm_profile, is_volt_camera_removed,
-                                   NO_ACC_BOLT_CAR, is_bolt_pedal_profile, is_bolt_pedal_removed_profile,
+                                   NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bolt_pedal_profile, is_bolt_pedal_removed_profile,
                                    is_bolt_present_no_acc_pedal_profile, is_bolt_euv_longitudinal,
                                    is_volt_cc_longitudinal, is_volt_cc_profile, is_silverado_cc_stock_profile, is_ordinary_cc_profile,
+                                   is_ordinary_cc_stock_profile,
                                    CC_GATEWAY_STOCK_CAR, uses_camera_stock_controls, CAR, BOLT_CC_WORDS, is_bolt_cc_profile)
 from opendbc.car.interfaces import CarControllerBase
 
@@ -167,6 +168,8 @@ def bolt_pedal_fraction(accel: float, speed: float, paddle_pressed: bool) -> flo
                     1.44, 1.44, 1.45, 1.45])
   gain *= np.interp(speed, [0.0, 2.0, 4.0, 5.5, 8.0, 12.0], [0.92, 0.92, 0.93, 0.94, 0.96, 1.0])
   accel_gain = np.interp(speed, [0.0, 3.0, 8.0, 20.0], [0.47, 0.52, 0.57, 0.61])
+  # Speed-dependent pedal offset adapted from the Chevrolet Bolt EV tune measured by geniuth and jc01rho.
+  # https://github.com/geniuth2/openpilot/commit/baff2e88ec9872db757cb29d150f2bd821c7016c
   offset = np.interp(speed, [0.0, 1.0, 3.0, 6.0, 15.0, 30.0], [0.085, 0.11, 0.17, 0.23, 0.235, 0.23])
   accel = 0.0 if abs(accel) < 0.04 else accel
   scale = np.interp(abs(accel), [0.0, 0.35, 0.8, 1.5, 2.5],
@@ -254,8 +257,12 @@ def bolt_acc_pedal_dashboard_sensor_ready(CS, now_nanos):
           0 <= now_nanos - CS.stock_acc_status_ts_nanos <= STOCK_ACC_STATUS_TIMEOUT_NS)
 
 
-def bolt_acc_pedal_dashboard_drive_ready(CS, now_nanos):
-  return (CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low) and
+def bolt_acc_pedal_dashboard_drive_ready(CS, now_nanos, *, allow_paddle=False):
+  paddle_ns, paddle_gear = getattr(CS, "bolt_acc_dashboard_paddle", (0, False))
+  paddle_display = (allow_paddle and paddle_gear and CS.out.regenBraking and
+                    CS.out.gearShifter == structs.CarState.GearShifter.manumatic and
+                    0 < paddle_ns <= now_nanos <= paddle_ns + PEDAL_SENSOR_TIMEOUT_NS)
+  return ((CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low) or paddle_display) and
           CS.bolt_pedal_gear_ts_nanos > 0 and 0 <= now_nanos - CS.bolt_pedal_gear_ts_nanos <= 100_000_000 and
           CS.bolt_pedal_main_ts_nanos > 0 and 0 <= now_nanos - CS.bolt_pedal_main_ts_nanos <= 300_000_000)
 
@@ -308,6 +315,9 @@ class CarController(CarControllerBase):
 
     self.lka_steering_cmd_counter = 0
     self.bolt_steering_pending: tuple[int, int] | None = None
+    self.bolt_pedal_recovery = is_bolt_pedal_profile(CP)
+    self.bolt_pedal_last_command = None
+    self.bolt_pedal_rejection_ns = None
     self.bolt_steering_receipt_seeded = False
     self.lka_icon_status_last = (False, False)
 
@@ -387,10 +397,7 @@ class CarController(CarControllerBase):
                    (CS.stock_acc_status_ts_nanos > 0 and 0 <= stock_age <= STOCK_ACC_STATUS_TIMEOUT_NS and
                     not CS.out.cruiseState.enabled and removed_stock_current and
                     (not self.bolt_pedal_removed or not CS.bolt_pedal_removed_acc_active)))
-    gen2_drive = (self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023 and
-                  int(self.CP.safetyConfigs[0].safetyParam) == 0x19D and
-                  CS.out.gearShifter == structs.CarState.GearShifter.drive)
-    in_regen_gear = CS.out.gearShifter == structs.CarState.GearShifter.low or gen2_drive
+    in_regen_gear = bolt_pedal_regen_gear(self.CP, CS.out.gearShifter)
     drive_ready = in_regen_gear or (stock_acc and CS.out.gearShifter == structs.CarState.GearShifter.drive)
     # Panda requires current physical gear for every Bolt pedal generation.
     gear_ns = getattr(CS, "bolt_pedal_gear_ts_nanos", 0)
@@ -428,7 +435,10 @@ class CarController(CarControllerBase):
     press_frames += boost
     release_frames += boost
 
-    if self.bolt_regen_hold or commanded_accel <= press_cmd or measured_accel <= press_measured:
+    # Existing deceleration during a gentle low-speed approach is not a request for more regen.
+    gentle_pedal_stop = (2.68 < speed <= 4.0 and commanded_accel > -0.40 and self.maneuver_paddle_mode == "auto" and
+                         self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP))
+    if self.bolt_regen_hold or commanded_accel <= press_cmd or (measured_accel <= press_measured and not gentle_pedal_stop):
       self.regen_press_count += 1
     else:
       self.regen_press_count = max(self.regen_press_count - 1, 0)
@@ -457,6 +467,17 @@ class CarController(CarControllerBase):
     elif self.maneuver_paddle_mode == "force":
       self.regen_paddle_pressed = commanded_accel < -.02
     return self.regen_paddle_pressed
+
+  def observe_pedal_rejections(self, can_packets):
+    pending = self.bolt_pedal_last_command
+    if pending is None:
+      return
+    raw, sent_ns = pending
+    for stamp, packets in can_packets:
+      for address, data, bus in packets:
+        if (address == 0x200 and bus == 192 and bytes(data) == raw and
+            sent_ns <= stamp <= sent_ns + 40_000_000):
+          self.bolt_pedal_rejection_ns = stamp
 
   def observe_steering_receipts(self, can_packets):
     for stamp, packets in can_packets:
@@ -540,7 +561,17 @@ class CarController(CarControllerBase):
 
     # Send CAN commands.
     can_sends = []
-    cc_gateway = self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.volt_cc_profile
+    if self.bolt_pedal_rejection_ns is not None:
+      pending = self.bolt_pedal_last_command
+      rejected_ns = self.bolt_pedal_rejection_ns
+      self.bolt_pedal_rejection_ns = None
+      if pending is not None and pending[1] <= rejected_ns <= now_nanos <= pending[1] + 40_000_000:
+        # A rejected active counter never reached the interceptor; fill it with zero output.
+        can_sends.append(gmcan.create_pedal_command(self.packer_pt, 0., pending[0][4] & 0xF))
+        self.bolt_pedal_last_command = None
+
+    volt_camera_cc = self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC
+    cc_gateway = self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.volt_cc_profile or volt_camera_cc
     stock_cruise_fresh = (not cc_gateway or
                           (CS.cc_gateway_cruise_ts_nanos > 0 and
                            0 <= now_nanos - CS.cc_gateway_cruise_ts_nanos <= CC_GATEWAY_CRUISE_TIMEOUT_NS))
@@ -548,10 +579,15 @@ class CarController(CarControllerBase):
                          (stock_cruise_fresh and CS.out.cruiseState.available and CS.out.cruiseState.enabled and
                           not CS.out.brakePressed and not CS.out.gasPressed))
     aol_lateral = aol_lateral_request(self.CP, CC)
+    if volt_camera_cc:
+      stock_steer_ready = (stock_cruise_fresh and CS.out.canValid and not CS.out.canTimeout and
+                           CS.out.cruiseState.available and volt_cc_forward_gear(CS.out.gearShifter) and
+                           (aol_lateral or CS.out.cruiseState.enabled and not
+                            (CS.out.brakePressed or CS.out.gasPressed or CS.out.regenBraking)))
     if self.hybrid_profile is not None:
       stock_steer_ready = hybrid_lateral_ready(CS, now_nanos) and (aol_lateral or
                            CS.out.cruiseState.enabled and not CS.out.brakePressed and not CS.out.gasPressed)
-    if is_silverado_cc_stock_profile(self.CP):
+    if (is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)):
       sources = CS.silverado_stock_sources
       stock_steer_ready = (CS.out.canValid and not CS.out.canTimeout and len(sources) == 8 and
                           all(0 < stamp <= now_nanos <= stamp + limit for stamp, limit in sources) and
@@ -652,7 +688,7 @@ class CarController(CarControllerBase):
       # Initialize ASCMLKASteeringCmd counter using the camera until we get a msg on the bus
       if (CS.loopback_lka_steering_cmd_ts_nanos == 0 and not self.bolt_steering_receipt_seeded and
           not self.bolt_pedal_removed and not (self.hybrid_profile is not None and self.hybrid_profile.removed)):
-        self.lka_steering_cmd_counter = CS.pt_lka_steering_cmd_counter + 1
+        self.lka_steering_cmd_counter = (CS.cam_lka_steering_cmd_counter if volt_camera_cc else CS.pt_lka_steering_cmd_counter) + 1
 
       if lat_active and not (self.ordinary_cc_profile and CC.enabled and not CS.out.cruiseState.enabled and not aol_lateral):
         new_torque = int(round(actuators.torque * self.params.STEER_MAX))
@@ -893,7 +929,10 @@ class CarController(CarControllerBase):
         if self.bolt_acc_pedal_stop_hold:
           pedal = 0.0
           self.pedal_steady = 0.0
-        can_sends.append(gmcan.create_pedal_command(self.packer_pt, pedal, (self.frame // 4) % 16))
+        pedal_command = gmcan.create_pedal_command(self.packer_pt, pedal, (self.frame // 4) % 16)
+        can_sends.append(pedal_command)
+        if self.bolt_pedal_recovery:
+          self.bolt_pedal_last_command = (bytes(pedal_command.dat), now_nanos) if pedal_command.dat[4] & 0x80 else None
         if CC.enabled:
           self.paddle_handoff_frames = 2
         feed_release = bool(self.paddle_handoff_frames)
@@ -930,7 +969,8 @@ class CarController(CarControllerBase):
           self.CP.carFingerprint == CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL and
           is_bolt_pedal_profile(self.CP) and len(self.CP.safetyConfigs) == 1 and
           self.CP.safetyConfigs[0].safetyParam == 0x1CD and CS.out.canValid and not CS.out.canTimeout and
-          bolt_acc_pedal_dashboard_sensor_ready(CS, now_nanos) and CS.out.cruiseState.available and bolt_acc_pedal_dashboard_drive_ready(CS, now_nanos)
+          bolt_acc_pedal_dashboard_sensor_ready(CS, now_nanos) and CS.out.cruiseState.available and
+          bolt_acc_pedal_dashboard_drive_ready(CS, now_nanos, allow_paddle=True)
         )
         if dashboard_ready:
           fcw = 3 if hud_alert == VisualAlert.fcw else int(getattr(CS, "stock_fcw_alert", 0)) & 3
@@ -976,7 +1016,8 @@ class CarController(CarControllerBase):
         else:
           stop_brake = fixed_stopping_brake(CC.longActive, near_stop, stopping, CC.cruiseControl.resume,
                                            self.CP.stopAccel, self.params.MAX_BRAKE)
-          if stop_brake is not None:
+          bolt_rolling_stop = self.bolt_euv_long and stop_brake is not None and not CS.out.standstill
+          if stop_brake is not None and not bolt_rolling_stop:
             self.apply_gas = self.params.INACTIVE_REGEN
             self.apply_brake = stop_brake
             if self.truck_tuning is not None:
@@ -1003,6 +1044,9 @@ class CarController(CarControllerBase):
               self.apply_gas, self.apply_brake = bolt_euv_demands(
                 actuators.accel, CS.out.vEgo, CC.orientationNED if long_pitch else None,
                 self.CP.mass, self.CP.wheelbase, self.params.MAX_BRAKE, acc_tune=self.gm_acc_tune)
+              if bolt_rolling_stop:
+                # Keep the requested braking until the wheels stop rolling.
+                self.apply_brake = max(self.apply_brake, stop_brake)
             elif self.volt_gateway_long or self.volt_ascm_long or self.volt_camera_long or self.volt_sdgm_long:
               self.apply_gas, self.apply_brake = volt_demands(
                 actuators.accel, CS.out.vEgo, CC.orientationNED if long_pitch else None,
@@ -1194,7 +1238,7 @@ class CarController(CarControllerBase):
       # While car is braking, cancel button causes ECM to enter a soft disable state with a fault status.
       # A delayed cancellation allows camera to cancel and avoids a fault when user depresses brake quickly
       cancel_requested = CC.cruiseControl.cancel
-      if is_silverado_cc_stock_profile(self.CP):
+      if is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP) or volt_camera_cc:
         cancel_requested = cancel_requested and stock_cruise_fresh and CS.out.cruiseState.available and CS.out.cruiseState.enabled
       self.cancel_counter = self.cancel_counter + 1 if cancel_requested else 0
 
@@ -1287,7 +1331,8 @@ class CarController(CarControllerBase):
       self.bolt_removed_cancel_credit_used = CS.conventional_cancel_credit.credit_ns
       can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, CruiseButtons.CANCEL))
 
-    if self.CP.networkLocation == NetworkLocation.fwdCamera and not self.bolt_cc_profile and not self.volt_camera_removed:
+    if (self.CP.networkLocation == NetworkLocation.fwdCamera and
+        not (self.bolt_cc_profile or self.volt_camera_removed or volt_camera_cc)):
       # Silence "Take Steering" alert sent by camera, forward PSCMStatus with HandsOffSWlDetectionStatus=1
       if self.frame % 10 == 0:
         can_sends.append(gmcan.create_pscm_status(self.packer_pt, CanBus.CAMERA, CS.pscm_status))

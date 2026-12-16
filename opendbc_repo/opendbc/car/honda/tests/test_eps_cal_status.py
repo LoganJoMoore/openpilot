@@ -75,13 +75,14 @@ def test_torque_mode_on_an_angle_eps_is_not_built():
   assert states[-1].steerFaultTemporary and ci.CS.eps_cal_status.fault == "mode_not_built"
 
 
-def test_0x15_is_the_only_known_v3_build():
+@pytest.mark.parametrize("build", [0x15, 0x16])
+def test_0x15_and_0x16_are_the_known_v3_builds(build):
   ci = clarity(); f = Feed(ci)
-  f.run([v4(build=0x15, counter=k % 4) for k in range(10)])
-  assert ci.CS.eps_cal_status.fault != "unknown_build" and ci.CS.eps_cal_status.build_id == 0x15 and ci.CS.eps_cal_status.protocol == 3
+  f.run([v4(build=build, counter=k % 4) for k in range(10)])
+  assert ci.CS.eps_cal_status.fault != "unknown_build" and ci.CS.eps_cal_status.build_id == build and ci.CS.eps_cal_status.protocol == 3
 
 
-@pytest.mark.parametrize("build", [0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16, 0x20])
+@pytest.mark.parametrize("build", [0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x17, 0x20])
 def test_prototype_and_future_builds_never_steer(build):
   # the prototypes below 0x15 and a build this openpilot does not know yet: unknown_build, no protocol, no angle_ready
   ci = clarity(); f = Feed(ci)

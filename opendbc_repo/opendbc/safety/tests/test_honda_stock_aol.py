@@ -19,6 +19,8 @@ CASES = (
   ("accord-mvl-stock-alt-brake", 20, 81, 0, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
   ("alt-radar-alpha", 20, 1058, 1, "honda_civic_hatchback_ex_2017_can_generated", False, "GEARBOX_AUTO", 4),
   ("alt-radar-alpha-alt-brake", 20, 1059, 1, "acura_rdx_2020_can_generated", False, "GEARBOX_AUTO", 4),
+  ("alt-radar-alpha-odyssey", 20, 1062, 1, "acura_rdx_2020_can_generated", False, "GEARBOX_AUTO", 4),
+  ("alt-radar-alpha-odyssey-alt-brake", 20, 1063, 1, "acura_rdx_2020_can_generated", False, "GEARBOX_AUTO", 4),
   ("mdx-tja-alpha", 20, 1570, 1, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
   ("mdx-tja-alpha-alt-brake", 20, 1571, 1, "honda_common_canfd_generated", False, "GEARBOX_AUTO", 4),
   ("alt-radar-stock", 20, 0, 1, "honda_civic_hatchback_ex_2017_can_generated", False, "GEARBOX_AUTO", 4),
@@ -41,6 +43,26 @@ CASES = (
 
 
 class TestHondaStockAol(unittest.TestCase):
+  def test_rx_copy_obeys_actual_workspace_capacity(self):
+    safety = libsafety_py.libsafety
+    self.assertEqual(safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0), 0)
+    for count in range(10):
+      with self.subTest(count=count):
+        self.assertTrue(safety.safety_test_honda_rx_capacity(count))
+    self.assertFalse(safety.get_controls_allowed())
+
+  def test_configuration_shape_respects_rx_and_bus_bounds(self):
+    safety = libsafety_py.libsafety
+    for count in (0, 2, 3, 4, 6, 7, 8, 9):
+      for bus in (0, 1, 2):
+        with self.subTest(count=count, bus=bus):
+          self.assertEqual(safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0), 0)
+          admitted = 3 <= count <= 6 and bus <= 1
+          length = count + 2 if admitted else count
+          expected = (3 if admitted else 0) | (length << 2)
+          self.assertEqual(safety.safety_test_honda_configuration_bounds(count, bus), expected)
+          self.assertFalse(safety.get_controls_allowed())
+
   def tearDown(self):
     # Later safety suites configure hooks before init_tests resets shared experience.
     libsafety_py.libsafety.set_alternative_experience(0)
@@ -59,7 +81,7 @@ class TestHondaStockAol(unittest.TestCase):
     self.packer = CANPackerSafety(dbc)
     self.dbc = DBC(dbc)
     self.pedal = model == 1 and word in (544, 548, 804)
-    self.scoped = experience == 32 and (word not in (10, 11, 1058, 1059, 1570, 1571, 2082, 2083, 2211) or self.debug)
+    self.scoped = experience == 32 and (word not in (10, 11, 1058, 1059, 1062, 1063, 1570, 1571, 2082, 2083, 2211) or self.debug)
 
   def packet(self, name, values, bus=None):
     expected = self.dbc.name_to_msg[name].sigs
@@ -92,7 +114,7 @@ class TestHondaStockAol(unittest.TestCase):
       self.safety.aol_set_host_request(1)
 
   def normal_engage(self, *, button=3, gas=0, brake=0):
-    if self.pedal or (self.debug and self.case[2] in (10, 11, 1058, 1059, 1570, 1571, 2082, 2083, 2211)):
+    if self.pedal or (self.debug and self.case[2] in (10, 11, 1058, 1059, 1062, 1063, 1570, 1571, 2082, 2083, 2211)):
       for value in (button, 0):
         scm = {"CRUISE_BUTTONS": value, "CRUISE_SETTING": 0}
         if self.alt:
@@ -156,7 +178,7 @@ class TestHondaStockAol(unittest.TestCase):
 
   def test_normal_engagement_then_brake_without_main_or_lkas_gesture(self):
     for case in CASES:
-      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 804, 1058, 1059, 1570, 1571, 2082, 2083, 2211) else (3,)):
+      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 804, 1058, 1059, 1062, 1063, 1570, 1571, 2082, 2083, 2211) else (3,)):
         for gas in (0, 1):
           with self.subTest(case=case[0], button=button, gas=gas):
             self.configure(case)
@@ -361,7 +383,7 @@ class TestHondaStockAol(unittest.TestCase):
 
   def test_cold_valid_normal_grant_precedes_engaged_heartbeat(self):
     for case in CASES:
-      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 804, 1058, 1059, 1570, 1571, 2082, 2083, 2211) else (3,)):
+      for button in ((3, 4) if case[2] in (10, 11, 544, 548, 804, 1058, 1059, 1062, 1063, 1570, 1571, 2082, 2083, 2211) else (3,)):
         with self.subTest(case=case[0], button=button):
           self.configure(case)
           self.safety.set_aol_test_heartbeat(False)
@@ -568,8 +590,8 @@ class TestHondaStockAol(unittest.TestCase):
         self.assertLessEqual(config.rx_checks_len, 8)
         self.assertGreaterEqual(config.rx_checks_len, 6)
         model, word = case[1:3]
-        primary_eps = (model == 1 and word in (260, 804)) or (model == 20 and word in (16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571))
-        primary_gear = model == 20 and word in (16, 17, 80, 81, 512, 513, 1058, 1059, 1570, 1571)
+        primary_eps = (model == 1 and word in (260, 804)) or (model == 20 and word in (16, 17, 80, 81, 512, 513, 1058, 1059, 1062, 1063, 1570, 1571))
+        primary_gear = model == 20 and word in (16, 17, 80, 81, 512, 513, 1058, 1059, 1062, 1063, 1570, 1571)
         expected = [
           [(0x18F, self.pt, 7), (0, 0, 0) if primary_eps else (0x18F, self.pt, 6),
            (0, 0, 0) if primary_eps else (0x190, self.pt, 5)],

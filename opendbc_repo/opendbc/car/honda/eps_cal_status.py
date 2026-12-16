@@ -7,7 +7,7 @@ On a Clarity with modified EPS firmware the interlock is enabled:
   - no 0x6A4 ever seen: torque mode (CleanPTM, P1) nothing changes; angle mode faults "no_status"
   - 0x6A4 seen, then silent for more than STATUS_TIMEOUT_FRAMES: fault "lost" (as for missing EPS frames)
   - a frame that is not layout 4 (byte 0 bit 7 clear, a v1 build): "unsupported_build"
-  - a layout-4 build that is not in KNOWN_BUILDS (anything but 0x15 so far): "unknown_build"
+  - a layout-4 build that is not in KNOWN_BUILDS (anything but 0x15 / 0x16 so far): "unknown_build"
   - torque mode on an angle build that still reports 0x6A4 (it has no torque PTM mode, it runs stock tables): "mode_not_built"
   - active MODE != 1 (angle): "inactive_mode" (the EPS switches at the next LKAS idle, which the fault brings about)
   - FAULT (byte 0 bit 6): "angle_fault (<reason>)"; it drops the request and so clears it

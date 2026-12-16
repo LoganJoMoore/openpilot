@@ -25,11 +25,13 @@ from openpilot.common.vendor_manifest import validate_revision
 from openpilot.starpilot.software.update_control import UpdaterControlError, UpdaterControlServer
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, download_permitted
 from openpilot.starpilot.software.fast_update import (
-  FastUpdateError, FastUpdateIncompatible, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
+  FastUpdateError, FastUpdateIncompatible, UntrackedConflict, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
   validate_legacy_return,
 )
 from openpilot.starpilot.software.history import MAX_COMMITS, METADATA_ROOT, commit_history
+from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
 from openpilot.starpilot.software.auto_install import InstallSettings, cron_matches, scheduled_restart
+from openpilot.starpilot.ui.brand import read_display_version
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -58,6 +60,7 @@ class UserRequest:
   VERSIONS = 5
   DOWNLOAD_VERSION = 8
   VERSION = 6
+  RETRY_CONFLICT = 9
   UPDATE = 7
 
 class WaitTimeHelper:
@@ -83,7 +86,8 @@ class WaitTimeHelper:
   def _request(self, request: int, *, branch=None, commit=None, selected_commit=None) -> None:
     with self.request_lock:
       self.user_request = request
-      if request in (UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
+      if request in (UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK,
+                     UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
         if not isinstance(branch, str) or not isinstance(commit, str):
           raise ValueError("Update source identity is required")
         if request in (UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
@@ -101,7 +105,7 @@ class WaitTimeHelper:
     if self.metadata is not None and action in ('check', 'versions'):
       self.metadata(branch=branch, commit=commit, download_after=action == 'check')
       return
-    request = {'update': UserRequest.UPDATE, 'check': UserRequest.CHECK, 'download': UserRequest.FETCH,
+    request = {'update-anyway': UserRequest.RETRY_CONFLICT, 'update': UserRequest.UPDATE, 'check': UserRequest.CHECK, 'download': UserRequest.FETCH,
                'fast': UserRequest.FAST, 'rollback': UserRequest.ROLLBACK,
                'versions': UserRequest.VERSIONS, 'version': UserRequest.VERSION, 'download-version': UserRequest.DOWNLOAD_VERSION}.get(action)
     if request is not None:
@@ -266,7 +270,10 @@ def init_overlay() -> None:
 
 # Audited legacy release, pinned by Git commit identity. Other releases must
 # satisfy the modern source manifest contract.
-TRUSTED_LEGACY_RELEASES = {'StarPilot': frozenset({'4a553da9ac22a14e34513c011aed04c1e93b4619'})}
+TRUSTED_LEGACY_RELEASES = {
+  'StarPilot': frozenset({'c2e5e469ee8fefc3cffb514dc2e1a1fb82a421d6', '0b2061df8d2a931feaf34943e3460510d160f99e'}),
+  'stable': frozenset({'0b2061df8d2a931feaf34943e3460510d160f99e'}),
+}
 LEGACY_OS_MARKER = '.git/starpilot-retain-agnos'
 
 
@@ -359,7 +366,7 @@ def finalize_update(progress=None) -> None:
   cloudlog.info("done finalizing overlay")
 
 
-def handle_agnos_update() -> None:
+def handle_agnos_update(progress=None) -> None:
   cur_version = HARDWARE.get_os_version()
   config = run(["bash", "-c", r"unset AGNOS_VERSION AGNOS_UPDATE_POLICY; source launch_env.sh && " +
                 "printf '%s\\n%s\\n' \"$AGNOS_VERSION\" \"${AGNOS_UPDATE_POLICY:-auto}\""], OVERLAY_MERGED).splitlines()
@@ -384,7 +391,7 @@ def handle_agnos_update() -> None:
   if not os.path.isfile(manifest_path):  # releases before the openpilot/ move
     manifest_path = os.path.join(OVERLAY_MERGED, "system/hardware/tici/agnos.json")
   target_slot_number = get_target_slot_number()
-  flash_agnos_update(manifest_path, target_slot_number, cloudlog)
+  flash_agnos_update(manifest_path, target_slot_number, cloudlog, progress=progress)
 
 
 class Updater:
@@ -392,6 +399,8 @@ class Updater:
     self.params = Params()
     self.branches: dict[str, str] = {}
     self._branches_checked = False
+    self._update_source = None
+    self._require_forward_update = False
     self._has_internet: bool = False
     self._progress_lock = threading.RLock()
     self._metadata_lock = threading.Lock()
@@ -565,8 +574,7 @@ class Updater:
       try:
         branch = self.get_branch(basedir)
         commit = self.get_commit_hash(basedir)[:7]
-        with open(os.path.join(basedir, "openpilot", "common", "version.h")) as f:
-          version = f.read().split('"')[1]
+        version = read_display_version(basedir)
 
         commit_unix_ts = run(["git", "show", "-s", "--format=%ct", "HEAD"], basedir).rstrip()
         dt = datetime.datetime.fromtimestamp(int(commit_unix_ts))
@@ -628,11 +636,17 @@ class Updater:
     run(['git', 'config', 'remote.origin.url', remote], str(metadata))
     setup_git_options(str(metadata))
     try:
-      output = run(["git", "ls-remote", "--heads", "origin"], str(metadata), cancelled=self._closed.is_set, timeout=30)
-    except subprocess.CalledProcessError:
+      def probe(remote):
+        return run(["git", "ls-remote", "--heads", remote], str(metadata), cancelled=self._closed.is_set,
+                   timeout=30 if remote == "origin" else 12)
+
+      self._update_source, output, self._require_forward_update = update_source(remote, probe)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
       self._has_internet = False
       raise
     self._has_internet = True
+    if self._update_source != remote:
+      run(['git', 'config', 'remote.origin.url', self._update_source], str(metadata))
 
     branches = {}
     for line in output.split('\n'):
@@ -678,10 +692,18 @@ class Updater:
     self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
     write_time_to_param(self.params, 'UpdaterLastCheckTime')
 
-  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False, automatic=False, download_only=False) -> str:
+  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False,
+                  automatic=False, download_only=False, retry_conflict=False) -> str:
     from openpilot.starpilot.drive_state.evidence import PhysicalSource
     from openpilot.starpilot.software.fast_update import fast_update
 
+    pending = getattr(self, '_pending_conflict', None)
+    self._pending_conflict = None
+    approved_conflict = None
+    if retry_conflict:
+      if pending is None or pending[:2] != (branch, commit):
+        raise FastUpdateError('The update warning expired. Check for updates again.')
+      approved_conflict, selected_commit, rollback, automatic = pending[2:]
     source = PhysicalSource()
 
     def parked():
@@ -740,17 +762,24 @@ class Updater:
         if stage == 'complete':
           self.params.put('UpdaterTargetBranch', self.get_branch(BASEDIR), block=True)
         progress(stage, detail)
-      return fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
+      outcome = fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
                          current_os=HARDWARE.get_os_version(), invalidate=invalidate, rollback=rollback, progress=installed_progress,
-                         selected_commit=selected_commit, versions_only=versions_only)
+                         selected_commit=selected_commit, versions_only=versions_only,
+                         **({'approved_conflict': approved_conflict} if approved_conflict is not None else {}))
+      if retry_conflict and rollback:
+        self.params.put_bool(AUTOMATIC_DOWNLOADS, False, block=True)
+      return outcome
+    except UntrackedConflict as conflict:
+      self._pending_conflict = (branch, commit, UntrackedConflict(conflict.target, conflict.paths), selected_commit, rollback, automatic)
+      raise
     except FastUpdateIncompatible:
-      if not automatic:
+      if retry_conflict or (not automatic and (selected_commit is None or rollback)):
         raise
-      return self.normal_update(branch, commit, parked, progress)
+      return self.normal_update(branch, commit, parked, progress, selected_commit=selected_commit)
     finally:
       source.close()
 
-  def normal_update(self, branch: str, commit: str, parked, progress) -> str:
+  def normal_update(self, branch: str, commit: str, parked, progress, *, selected_commit=None) -> str:
     def admitted():
       if not parked() or self.get_commit_hash(BASEDIR) != commit:
         raise FastUpdateError("Update source or parked state changed")
@@ -762,7 +791,7 @@ class Updater:
     self.params.put("UpdaterState", "checking...", block=True)
     if phone_uplink_active():
       raise FastUpdateError("Software downloads are disabled while using phone internet")
-    if not self.fetch_update():
+    if not self.fetch_update(selected_commit=selected_commit, admitted=admitted):
       raise FastUpdateError("Target branch is no longer available")
     admitted()
     self.params.put_bool("UpdateAvailable", True, block=True)
@@ -801,8 +830,22 @@ class Updater:
     # Validate using the running updater before checking out or executing any update.
     # A branch containing gitlinks or an invalid dependency manifest is not installable.
     fetched_commit = selected_commit or self.branches[branch]
+    restore_origin = None
+    if self._update_source is not None:
+      if self._require_forward_update and not official_origin(self._update_source):
+        installed_origin = run(['git', 'remote', 'get-url', 'origin'], BASEDIR).strip()
+        if official_origin(installed_origin):
+          restore_origin = installed_origin
+      if restore_origin is not None or official_origin(self._update_source):
+        run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
+    check_forward = self._require_forward_update and selected_commit is None and branch == self.get_branch(BASEDIR)
     run(['git', 'fetch', '--progress', '--depth=1', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
          'origin', f'+{fetched_commit}:refs/remotes/origin/{branch}'], OVERLAY_MERGED, progress=git_progress)
+    if check_forward:
+      def lineage_git(*args):
+        return run(['git', *args], OVERLAY_MERGED)
+      if not update_is_forward(lineage_git, self.get_commit_hash(BASEDIR), fetched_commit):
+        raise FastUpdateError('This update host has no verified forward update for the installed branch')
     # Validate before checkout or executing any target code. Legacy returns are
     # restricted to known release branches and must already support this OS.
     legacy_return = validate_update_revision(OVERLAY_MERGED, fetched_commit, branch)
@@ -829,11 +872,13 @@ class Updater:
     ]
     r = [run(cmd, OVERLAY_MERGED, download=cmd[1] in ('checkout', 'reset'), progress=apply_progress) for cmd in cmds]
     validate_update_revision(OVERLAY_MERGED, "HEAD", branch)
+    if restore_origin is not None:
+      run(['git', 'config', 'remote.origin.url', restore_origin], OVERLAY_MERGED)
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
-    # TODO: show agnos download progress
     if AGNOS and not legacy_return:
-      handle_agnos_update()
+      self.progress('agnos', 'Checking AGNOS operating system update...', background=background)
+      handle_agnos_update(progress=lambda detail, percent: self.progress('agnos', detail, background=background, percent=percent))
 
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...", block=True)
@@ -903,7 +948,8 @@ def main() -> None:
       # Attempt an update
       exception = None
       fast_requested = requested in (
-        UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
+        UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK,
+        UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
       )
       try:
         if fast_requested:
@@ -915,6 +961,8 @@ def main() -> None:
             updater.fast_update(*fast_target, download_only=True)
           elif requested == UserRequest.VERSIONS:
             updater.fast_update(*fast_target, versions_only=True)
+          elif requested == UserRequest.RETRY_CONFLICT:
+            updater.fast_update(*fast_target, retry_conflict=True)
           elif requested == UserRequest.UPDATE:
             updater.fast_update(*fast_target, automatic=True)
           else:

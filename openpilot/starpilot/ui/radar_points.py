@@ -1,12 +1,12 @@
-"""Radar points on the road view: one dot per object, colored by which source saw it.
+"""Camera and radar points on the road view: one dot per object, colored by which source saw it.
 
-red = camera objects (radarTracks), blue = radar (XCP Array B overlay), purple = a camera object that XCP radar
-confirms (ConfirmTracker): drawn exactly where the red dot would be, so confirming changes only the color. The XCP
-points that confirm it and other camera objects on the same car are not drawn. XCP points are rotated by the ego yaw
-since they were read (YawHistory).
+red = camera objects (radarTracks; on Bosch Hondas the Bosch LKAS Camera's list, not the radar), blue = radar (XCP
+Array B overlay), purple = a camera object that XCP radar confirms (ConfirmTracker): drawn exactly where the red dot
+would be, so confirming changes only the color. The XCP points that confirm it and other camera objects on the same
+car are not drawn. XCP points are rotated by the ego yaw since they were read (YawHistory).
 
 Off by default. The choice is the optional `radarPoints` boolean in the onroad layout document, set from
-"Radar Point Display" in the appearance settings. Display only: this never touches radar or control code.
+"Camera & Radar Points" in the appearance settings. Display only: this never touches radar or control code.
 """
 
 from collections import deque
@@ -14,10 +14,13 @@ import json
 import math
 from pathlib import Path
 import time
+from typing import Any
 
 import numpy as np
 
 SERVICE = "radarTracks"
+XCP_SERVICE = "xcpRadar"
+XCP_UI_EXTRAP_CAP_NS = 600_000_000
 DOCUMENT_KEY = "radarPoints"
 FILL_COLOR = (255, 40, 40, 230)
 XCP_FILL_COLOR = (40, 110, 255, 230)
@@ -225,6 +228,32 @@ def project_radar_points(
   ))
 
 
+def _points_from_xcp_radar(
+  x: Any, cap_ns: int = XCP_UI_EXTRAP_CAP_NS
+) -> tuple[int, list[tuple[float, float, float, float, int]]]:
+  """Decode and extrapolate valid UI points from an XcpRadar capnp message (matches logger._ui_points)."""
+  snap_ns = int(x.monoNs)
+  v_ego = float(x.vEgo)
+  raw_pts: list[tuple[float, float, float, float, int]] = []
+  for s in getattr(x, "targets", ()) or ():
+    lat_ns = int(s.latUpdatedNs)
+    if lat_ns <= 0 or bool(s.ghost) or int(s.age) < 3:
+      continue
+    d_rel, v_rel = float(s.dRelM), float(s.vRelMps)
+    y_rel, vy_rel = float(s.yRelM), float(s.vyRelMps)
+    if not (math.isfinite(d_rel) and math.isfinite(v_rel) and math.isfinite(y_rel) and math.isfinite(vy_rel)):
+      continue
+    age_kin = min(max(snap_ns - int(s.kinUpdatedNs), 0), cap_ns)
+    age_lat = min(max(snap_ns - lat_ns, 0), cap_ns)
+    d_ui = d_rel + v_rel * (age_kin / 1e9)
+    y_ui = y_rel + vy_rel * (age_lat / 1e9)
+    if d_ui > 0.0 and (v_ego < 3.0 or abs(v_ego + v_rel) >= 1.5 or abs(y_ui) < 2.2):
+      rtid = int(s.radarTrackId)
+      tid = rtid if rtid > 0 else int(s.slot)
+      raw_pts.append((round(d_ui, 2), round(y_ui, 2), round(age_kin / 1e9, 3), round(age_lat / 1e9, 3), tid))
+  return snap_ns, raw_pts
+
+
 class RadarPointsRenderer:
   """Draws the dots for one model renderer. `enabled` is set by the road view before each frame.
 
@@ -250,7 +279,7 @@ class RadarPointsRenderer:
     self._xcp_path = Path(xcp_path) if xcp_path is not None else None
     self._key = None
     self._points = NO_POINTS
-    self._xcp_file_sig: tuple[int, int] | None = None
+    self._xcp_file_sig: tuple[Any, ...] | None = None
     self._xcp_raw_mono_ns = 0
     self._xcp_raw_points: list[tuple[float, float, float, float, int]] = []
     self._xcp_key = None
@@ -298,34 +327,49 @@ class RadarPointsRenderer:
     self._key, self._points = key, screen
     return screen
 
-  def _read_xcp_snapshot(self, now_ns: int) -> tuple[tuple[int, int] | None, list[tuple[float, float, float, float, int]]]:
-    if self._xcp_path is None:
-      return None, []
-    try:
-      st = self._xcp_path.stat()
-    except OSError:
-      self._xcp_file_sig = None
-      self._xcp_raw_mono_ns = 0
-      self._xcp_raw_points = []
-      return None, []
-    sig = (int(getattr(st, "st_ino", 0)), int(st.st_mtime_ns))
-    if sig != self._xcp_file_sig:
-      try:
-        data = json.loads(self._xcp_path.read_bytes())
-        raw_mono = int(data["mono_ns"])
-        raw_pts = []
-        for k, p in enumerate(data.get("points", ())):
-          if len(p) < 2:
-            continue
-          # [d, y] (old files) or [d, y, age_kin_s, age_lat_s, id]; without an id the index stands in
-          full = len(p) >= 5
-          raw_pts.append((float(p[0]), float(p[1]), float(p[2]) if full else 0.0, float(p[3]) if full else 0.0,
-                          int(p[4]) if full else -1 - k))
-        self._xcp_file_sig = sig
-        self._xcp_raw_mono_ns = raw_mono
-        self._xcp_raw_points = raw_pts
-      except Exception:
+  def _read_xcp_snapshot(self, now_ns: int, sm=None) -> tuple[tuple[Any, ...] | None, list[tuple[float, float, float, float, int]]]:
+    recv_frame_map = getattr(sm, "recv_frame", None) if sm is not None else None
+    if sm is not None and isinstance(recv_frame_map, dict) and XCP_SERVICE in recv_frame_map:
+      recv_frame = int(recv_frame_map[XCP_SERVICE])
+      if recv_frame <= 0:
         return None, []
+      sig: tuple[Any, ...] = ("sm", recv_frame)
+      if sig != self._xcp_file_sig:
+        try:
+          raw_mono, raw_pts = _points_from_xcp_radar(sm[XCP_SERVICE])
+          self._xcp_file_sig = sig
+          self._xcp_raw_mono_ns = raw_mono
+          self._xcp_raw_points = raw_pts
+        except Exception:
+          return None, []
+    else:
+      if self._xcp_path is None:
+        return None, []
+      try:
+        st = self._xcp_path.stat()
+      except OSError:
+        self._xcp_file_sig = None
+        self._xcp_raw_mono_ns = 0
+        self._xcp_raw_points = []
+        return None, []
+      sig = (int(getattr(st, "st_ino", 0)), int(st.st_mtime_ns))
+      if sig != self._xcp_file_sig:
+        try:
+          data = json.loads(self._xcp_path.read_bytes())
+          raw_mono = int(data["mono_ns"])
+          raw_pts = []
+          for k, p in enumerate(data.get("points", ())):
+            if len(p) < 2:
+              continue
+            # [d, y] (old files) or [d, y, age_kin_s, age_lat_s, id]; without an id the index stands in
+            full = len(p) >= 5
+            raw_pts.append((float(p[0]), float(p[1]), float(p[2]) if full else 0.0, float(p[3]) if full else 0.0,
+                            int(p[4]) if full else -1 - k))
+          self._xcp_file_sig = sig
+          self._xcp_raw_mono_ns = raw_mono
+          self._xcp_raw_points = raw_pts
+        except Exception:
+          return None, []
     if not self._xcp_raw_points or (now_ns - self._xcp_raw_mono_ns) > XCP_STALE_NS or self._xcp_raw_mono_ns > now_ns + 500_000_000:
       return None, []
     return sig, self._xcp_raw_points
@@ -340,7 +384,7 @@ class RadarPointsRenderer:
       self._xcp_key = None
       return NO_POINTS
     now = time.monotonic_ns() if now_ns is None else int(now_ns)
-    sig, raw_pts = self._read_xcp_snapshot(now)
+    sig, raw_pts = self._read_xcp_snapshot(now, sm=sm)
     if sig is None:
       self._xcp_key = None
       return NO_POINTS
@@ -387,9 +431,9 @@ class RadarPointsRenderer:
     except Exception:
       pass
 
-  def _raw_xcp(self, now_ns: int) -> tuple[list[int], np.ndarray]:
+  def _raw_xcp(self, now_ns: int, sm=None) -> tuple[list[int], np.ndarray]:
     """XCP points in the car frame of now_ns: each is rotated by the ego yaw since it was read."""
-    sig, raw_pts = self._read_xcp_snapshot(now_ns)
+    sig, raw_pts = self._read_xcp_snapshot(now_ns, sm=sm)
     if sig is None:
       return [], NO_POINTS
     file_ns = self._xcp_raw_mono_ns
@@ -415,7 +459,7 @@ class RadarPointsRenderer:
     now = time.monotonic_ns() if now_ns is None else int(now_ns)
     self._update_yaw(sm, now)
     cam_ids, cam = self._raw_camera(sm)
-    _, xcp = self._raw_xcp(now)
+    _, xcp = self._raw_xcp(now, sm=sm)
     purple, red, blue = self._tracker.update(cam_ids, cam, xcp, now)
     small = (max(2.5, self._radius * 0.72), max(4.0, self._outline_radius * 0.72))
     outline = rl.Color(*OUTLINE_COLOR)
