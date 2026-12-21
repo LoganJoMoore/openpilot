@@ -1412,7 +1412,7 @@ class FeatureSettingsOwner:
       rows.append(engage_at_set_speed)
       if engage_at_set_speed.value == "On":
         rows.append(self._engage_speed_row(self.authority("preferences")))
-      downhill_allowed = allowed and self.authority("long") and self._value(PLANNER_SELECTION_KEY)[0] == "1"
+      downhill_allowed = allowed and self.authority("long")  # both planners apply it
       downhill = self._bool_row(DOWNHILL_KEY, "Coast Downhills", downhill_allowed,
                                 "Lets gravity carry the car above set speed without targeting a higher speed. Changes apply while driving.")
       rows.append(downhill)
@@ -1835,8 +1835,7 @@ class FeatureSettingsOwner:
         return False
       if key in (*BOOST_STRENGTH_KEYS.values(), BOOST_KEYS["traffic"]) and self._value(PLANNER_SELECTION_KEY)[0] != "1":
         return False
-      if key in (DOWNHILL_KEY, SURPLUS_KEY) and (self._value(PLANNER_SELECTION_KEY)[0] != "1" or
-          key == SURPLUS_KEY and self._value(DOWNHILL_KEY)[0] != "1"):
+      if key == SURPLUS_KEY and self._value(DOWNHILL_KEY)[0] != "1":
         return False
       if key == "reset_profiles":
         if not request.confirmation or self._document()[2]:

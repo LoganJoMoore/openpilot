@@ -87,7 +87,7 @@ class TestPlannerSelection(unittest.TestCase):
     self.assertIn('openpilot.starpilot.longitudinal.upstream.mpc', imports)
     self.assertNotIn('openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc', imports)
     self.assertEqual({value for value in imports if value and value.startswith('openpilot.starpilot.')}, {
-      'openpilot.starpilot.longitudinal.upstream.mpc', 'openpilot.starpilot.longitudinal.cruise_ceiling',
+      'openpilot.starpilot.longitudinal.upstream.mpc', 'openpilot.starpilot.longitudinal.cruise_ceiling', 'openpilot.starpilot.longitudinal.downhill_coast',
       'openpilot.starpilot.longitudinal.set_speed_assist.controller', 'openpilot.starpilot.longitudinal.set_speed_assist.hook',
     })
 

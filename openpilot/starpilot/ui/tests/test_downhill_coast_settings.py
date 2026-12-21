@@ -1,11 +1,15 @@
+import pytest
+
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.downhill_coast import KEY, SURPLUS_KEY, read_surplus
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, row_change
 
 
-def test_downhill_toggle_and_slider_share_the_planner_settings(tmp_path):
+@pytest.mark.parametrize('starpilot_planner', [True, False])
+def test_downhill_toggle_and_slider_share_the_planner_settings(tmp_path, starpilot_planner):
   params = Params(str(tmp_path))
+  params.put_bool('UseStarPilotLongitudinalPlanner', starpilot_planner, block=True)
   owner = FeatureSettingsOwner(params, lambda group: group in ('long', 'parked_preferences', 'preferences'),
                                vehicle_fingerprint=lambda: 'TEST_CAR')
 

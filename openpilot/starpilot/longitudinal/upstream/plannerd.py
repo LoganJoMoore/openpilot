@@ -38,6 +38,9 @@ def main():
   from openpilot.starpilot.longitudinal.developer_tuning import read_tuning
   longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP))
   replay = 'REPLAY' in os.environ
+  # Coast Downhills. Not with ICBM: there the stock ACC does the braking.
+  downhill_available = CP.openpilotLongitudinalControl and not (icbm_planner or CP.passive or CP.dashcamOnly or CP.notCar)
+  downhill_read_ns = -1_000_000_000
   conditional = ConditionalPlannerHost(params) if feature_enabled(params, CP, 'conditional', os.environ) else None
   slc = SavedSlcLifecycle(params, CP, os.environ) if slc_transport_capable(CP, os.environ) else None
   native_inputs = ['carControl', 'carState', 'controlsState', 'vehicleParameters', 'radarState', 'modelV2', 'selfdriveState']
@@ -62,6 +65,9 @@ def main():
     while True:
       if slc is not None and not replay:
         slc.refresh(time.monotonic_ns(), pending_actions=pending_actions, pending_cruise=pending_cruise)
+      if downhill_available and not 0 <= time.monotonic_ns() - downhill_read_ns < 1_000_000_000:
+        downhill_read_ns = time.monotonic_ns()
+        longitudinal_planner.downhill_coast.refresh(params)
       sm.update()
       if sm.updated['modelV2']:
         clocks = paired_clocks_ns() if conditional is not None and not replay else None

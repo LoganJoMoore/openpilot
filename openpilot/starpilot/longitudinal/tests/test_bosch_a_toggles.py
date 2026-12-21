@@ -315,7 +315,7 @@ class TestUpstreamPlanner(unittest.TestCase):
         raise InterruptedError('bounded end of mocked loop')
     with patch.object(plannerd, 'config_realtime_process'), \
          patch.object(plannerd, 'Params', return_value=SimpleNamespace(get=lambda key, **kwargs: b'CP')), \
-         patch.object(plannerd.messaging, 'log_from_bytes', return_value=BOSCH_A), \
+         patch.object(plannerd.messaging, 'log_from_bytes', return_value=SimpleNamespace(**{**vars(BOSCH_A), 'passive': True})), \
          patch.object(plannerd, 'LongitudinalPlanner', side_effect=lambda cp, **kw: calls.append(kw)), \
          patch.object(plannerd, 'LaneDepartureWarning', return_value=object()), \
          patch.object(plannerd.messaging, 'PubMaster'), \
