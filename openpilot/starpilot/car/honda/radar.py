@@ -339,6 +339,37 @@ XCP_VC_MAX_DD_FRAC = 0.35
 XCP_VC_PERSIST_S = 1.0
 
 
+# XCP_ACCEPT_LOW_CONF (CR-V road evidence: route 1d0dbbb037cf4572/0000001d--f6f5f505d1, 8 bookmarked surges behind 60-120 m leads at
+#   65-78 mph). The Array B flags word marks a target's confidence band; 0x1000 alone is the "low" band (no 0x0F00 / 0x0080 bits), and
+#   the xcp_radar_logger notes it is set on about half of real fallback frames (route 00000105). Gating on it dropped the locked lead
+#   target for seconds at a time (bookmark 5: XCP 74-76 m agreeing with vision 73-76 m, rejected; the camera-list point read 64-70 m
+#   and 2-3 m/s more closing), so leadOne flipped camera <-> XCP 4-7 times in 30 s with 4-14 m range steps, and on bookmarks 4 and 6
+#   XCP was never used. With this flag only the ghost bit (0x0020) rejects a target; every other gate (stage, age, kin age, lateral,
+#   dd/dv bands, near-release, EB1) is unchanged. False = the prior 0x1020 gate.
+XCP_ACCEPT_LOW_CONF: bool = True
+XCP_FLAG_GHOST = 0x0020
+#   XCP_DROPOUT_HOLD (same route): when the locked XCP target stops matching for a moment (a gate fails for a few frames, the
+#     firmware re-slots it), the track used to fall straight back to the camera-list point and its 5-14 m shorter range, then jump
+#     back when XCP re-qualified. With this flag the track keeps publishing the XCP lead, its range advanced by the held XCP vRel,
+#     for up to XCP_DROPOUT_HOLD_S after the last match, but only through a real dropout: the locked slot's target is missing from
+#     the snapshot, or no longer measured, or its kinematics are stale. A target XCP still reads freshly but the gates refused stays
+#     refused. The hold also ends at once when the near-release condition holds against the predicted range (the camera point or
+#     the vision lead >5 m nearer, as _xcp_near_release_cond decides), when the camera point reads more than XCP_ASSIST_MAX_DV_MPS
+#     more closing than the held XCP vRel, when the track was released or its slot is refused (EB1), when another track took the
+#     same XCP slot, or when the point leaves the lane. A closer or faster-closing camera / vision reading therefore always wins.
+#     False = prior behavior.
+XCP_DROPOUT_HOLD: bool = True
+XCP_DROPOUT_HOLD_S = 1.5
+XCP_FLAG_LOW_CONF = 0x1000
+
+
+def _xcp_flags_reject(t: dict[str, Any]) -> bool:
+  """True when the target's ghost marker (or, without XCP_ACCEPT_LOW_CONF, its low-confidence band) rules it out."""
+  flags = int(t.get("flags", 0))
+  reject_mask = XCP_FLAG_GHOST | (0 if XCP_ACCEPT_LOW_CONF else XCP_FLAG_LOW_CONF)
+  return bool(t.get("ghost", False)) or (flags & reject_mask) != 0
+
+
 def _xcp_vision_corroborates(xd: float, pd: float, py: float, vision_d: float | None) -> bool:
   """XCP_VISION_CORROBORATE: the vision lead backs a farther XCP range over the camera point's (see the flag)."""
   if not XCP_VISION_CORROBORATE or vision_d is None or not math.isfinite(vision_d):
@@ -409,7 +440,7 @@ def _xcp_target_qualifies(
     return False, math.inf
   if kin_age_ms > XCP_ASSIST_MAX_KIN_AGE_MS:
     return False, math.inf
-  if bool(t.get("ghost", False)) or (flags & 0x1020) != 0:
+  if _xcp_flags_reject(t):
     return False, math.inf
   if age < XCP_ASSIST_MIN_AGE:
     return False, math.inf
@@ -500,7 +531,7 @@ def _xcp_link_keep_ok(t: dict[str, Any], point, vision_ds: list[float] | None = 
   try:
     if float(t.get("kin_age_ms", 9999.0)) >= LEAD_STAB_XCP_LINK_KIN_AGE_MS:
       return False
-    if bool(t.get("ghost", False)) or (int(t.get("flags", 0)) & 0x1020) != 0:
+    if _xcp_flags_reject(t):
       return False
     xd = float(t["dRel_m"])
     xy = float(t["yRel_m"])
@@ -625,6 +656,8 @@ class Track:
     self.xcp_vc_since_ns = 0   # when XCP_VISION_CORROBORATE's agreement began holding continuously (0 = not holding)
     self.xcp_kin_sig: Any = None
     self.xcp_v_lead: float = float(v_lead)
+    self.xcp_match_ns = 0      # XCP_DROPOUT_HOLD: when the locked XCP target last matched (0 = never)
+    self.xcp_match_d = 0.0     # XCP_DROPOUT_HOLD: the XCP range published at that match
 
   def update(
     self,
@@ -848,7 +881,7 @@ def _xcp_target_by_slot(snapshot: dict[str, Any] | None, slot_key: tuple[Any, An
 
 def xcp_bridge_target_ok(t: dict[str, Any], y_ref: float) -> bool:
   """The XCP gates for a bridged lead: measured, not ghost, fresh kinematics, old enough, laterally where the lead was, in lane."""
-  if t.get("stage") != "measured" or bool(t.get("ghost", False)) or (int(t.get("flags", 0)) & 0x1020) != 0:
+  if t.get("stage") != "measured" or _xcp_flags_reject(t):
     return False
   try:
     kin_age_ms, age = float(t.get("kin_age_ms", 9999.0)), int(t.get("age", 0))
@@ -1548,6 +1581,37 @@ class BoschALeadPolicy:
       matched[identifier] = t
     return matched
 
+  @staticmethod
+  def _xcp_dropout_hold_d(identifier: int, track: Track, point, now_ns: int, matches: dict[int, dict[str, Any]],
+                          release_ids: set[int] | None, refuse_keys: dict[int, tuple[Any, Any]] | None, vision_ds: list[float],
+                          v_ego: float, snapshot: dict[str, Any] | None) -> float | None:
+    """XCP_DROPOUT_HOLD: the range to keep publishing for a locked track whose XCP target did not match this cycle, or None."""
+    if not (XCP_DROPOUT_HOLD and track.xcp_active and track.xcp_slot_key is not None and track.xcp_match_ns > 0):
+      return None
+    t = _xcp_target_by_slot(snapshot, track.xcp_slot_key)
+    if t is not None and t.get("stage") == "measured" and not _xcp_flags_reject(t):
+      try:
+        if float(t.get("kin_age_ms", 9999.0)) <= XCP_ASSIST_MAX_KIN_AGE_MS:
+          return None  # XCP still reads this target freshly and the gates refused it: not a dropout
+      except (TypeError, ValueError):
+        pass
+    dt = (now_ns - track.xcp_match_ns) * 1e-9
+    if not 0.0 <= dt <= XCP_DROPOUT_HOLD_S:
+      return None
+    if (release_ids and identifier in release_ids) or (refuse_keys and refuse_keys.get(identifier) == track.xcp_slot_key):
+      return None
+    for other, t in matches.items():
+      if other != identifier and (t.get("slot"), t.get("rtid", t.get("radar_track_id"))) == track.xcp_slot_key:
+        return None
+    if abs(float(point.yRel)) > XCP_ASSIST_LOCKED_CLOSING_MAX_ABS_Y_M:
+      return None
+    if (float(track.xcp_v_lead) - v_ego) - float(point.vRel) > XCP_ASSIST_MAX_DV_MPS:
+      return None  # the camera point reads the lead closing clearly faster: the more urgent reading wins
+    d_pred = track.xcp_match_d + (float(track.xcp_v_lead) - v_ego) * dt
+    if not math.isfinite(d_pred) or d_pred <= 0.0 or _xcp_near_release_cond(d_pred, float(point.dRel), vision_ds):
+      return None
+    return d_pred
+
   @classmethod
   def _match_xcp_for_point(cls, point, xcp_snapshot: dict[str, Any] | None, v_ego: float) -> dict[str, Any] | None:
     if point is None or xcp_snapshot is None:
@@ -1781,11 +1845,19 @@ class BoschALeadPolicy:
             track.xcp_active = True
             track.last_xcp_match = xcp_match
             track.update(d_pub, point.yRel, v_rel_hold, v_lead_hold, measured_base, False, hist_d_rel=point.dRel)
+          track.xcp_match_ns = now_ns
+          track.xcp_match_d = d_pub
           a_base = float(track.base_kf.x[ACCEL][0]) if track.base_cnt > 0 else 0.0
           if a_base > -2.0 and track.aLeadK <= -2.0:
             track.aLeadK = XCP_ASSIST_LATCH_GUARD_ACCEL
         else:
-          if track.xcp_active:
+          d_hold = self._xcp_dropout_hold_d(identifier, track, point, now_ns, matches, release_ids, refuse_keys, vision_ds,
+                                            float(radar.v_ego_hist[0]), xcp_snapshot)
+          if d_hold is not None:
+            v_lead_hold = float(track.xcp_v_lead)
+            track.update(d_hold, point.yRel, v_lead_hold - float(radar.v_ego_hist[0]), v_lead_hold, measured_base, False,
+                         hist_d_rel=point.dRel)
+          elif track.xcp_active:
             track.kf.set_x([[float(track.base_kf.x[SPEED][0])], [float(track.base_kf.x[ACCEL][0])]])
             track.xcp_active = False
             track.last_xcp_match = None

@@ -90,10 +90,14 @@ def test_bridge_needs_vision_agreement_and_a_vision_lead():
     assert out.get('radar', False) is False  # XCP never creates a lead without vision corroboration
 
 
-@pytest.mark.parametrize('kw', [{'ghost': True}, {'kin_age_ms': 250.0}, {'age': 3}, {'stage': 'stale'}, {'yRel_m': 1.9}, {'flags': 0x1000}])
+@pytest.mark.parametrize('kw', [{'ghost': True}, {'kin_age_ms': 250.0}, {'age': 3}, {'stage': 'stale'}, {'yRel_m': 1.9}, {'flags': 0x0020}])
 def test_bridge_gates_reject(kw):
   assert xcp_bridge_target_ok(target(44.0), 0.2)
   assert not xcp_bridge_target_ok(target(44.0, **kw), 0.9 if kw.get('yRel_m') == 1.9 else 0.2)
+
+
+def test_bridge_gate_accepts_low_confidence_band():
+  assert xcp_bridge_target_ok(target(44.0, flags=0xF040), 0.2)  # XCP_ACCEPT_LOW_CONF: 0x1000 alone no longer rejects
 
 
 def test_bridge_gate_lateral_and_in_lane():
@@ -351,6 +355,7 @@ def test_link_keep_drops_when_link_is_stale(monkeypatch):
 
 @pytest.mark.parametrize('kw', [{'stage': 'coasting'}, {'kin_age_ms': 160.0}])
 def test_link_keep_drops_when_target_not_fresh_measured(monkeypatch, kw):
+  monkeypatch.setattr(radar_mod, 'XCP_DROPOUT_HOLD', False)  # a coasting target is a dropout the hold covers (test_xcp_low_conf_and_dropout_hold)
   step = _lk_setup(monkeypatch)
   step(10.00, [_lk_t(28.2)])
   assert not step(10.20, [_lk_t(38.0, op=None, **kw)]).xcp_active
