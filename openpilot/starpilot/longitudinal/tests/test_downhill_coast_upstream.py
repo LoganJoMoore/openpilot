@@ -9,7 +9,7 @@ import pytest
 
 from openpilot.common.constants import CV
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling
-from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, KEY, SURPLUS_KEY, read_coast_fit
+from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, KEY, RollDown, SURPLUS_KEY, read_coast_fit
 from openpilot.starpilot.longitudinal.set_speed_assist.controller import SetSpeedAssistController
 from openpilot.starpilot.longitudinal.set_speed_assist.tests.helpers import FakeParams
 from openpilot.starpilot.longitudinal.set_speed_assist.tests.test_planner_hook import CARS, car_params, make_frame
@@ -199,7 +199,7 @@ def test_upstream_process_refreshes_the_setting(available, monkeypatch, tmp_path
   (tmp_path / KEY).write_bytes(b'1')
   (tmp_path / SURPLUS_KEY).write_bytes(b'5.0')
   cp = SimpleNamespace(brand='test', openpilotLongitudinalControl=available, passive=False, dashcamOnly=False, notCar=False)
-  owner = SimpleNamespace(downhill_coast=DownhillCoast())
+  owner = SimpleNamespace(downhill_coast=DownhillCoast(), roll_down=RollDown())
   sm = Mock()
   sm.update.side_effect = InterruptedError
   for name, value in (('config_realtime_process', Mock()), ('LongitudinalPlanner', lambda *a, **k: owner), ('LaneDepartureWarning', Mock()),

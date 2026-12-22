@@ -5,6 +5,7 @@ from openpilot.starpilot.saved_source import read_saved
 
 KEY = 'CoastDownhills'
 SURPLUS_KEY = 'DownhillSpeedSurplus'
+ROLL_KEY = 'CoastToLowerSpeed'
 MAX_SURPLUS_MPH = 25
 MIN_DOWNHILL_PITCH = -math.atan(.01)   # orientationNED pitch, negative = nose down
 MAX_PITCH = math.radians(20.)
@@ -14,11 +15,25 @@ GRAVITY = 9.81
 FIT_KEYS = ('HondaCoastC0', 'HondaCoastC2', 'HondaCoastSamples')
 FIT_MIN_SAMPLES = 200
 FIT_MIN_DECEL, FIT_MAX_DECEL = .1, .7
+# Coast to Lower Speeds: slowing to a lower target never goes gentler than this, so a descent still gets the car there (m/s^2)
+ROLL_MIN_DECEL = .15
+
+
+def free_accel(fit: tuple[float, float] | None, speed: float, pitch: float) -> float:
+  """The car's accel with no pedals at this speed and pitch (negative pitch = nose down)."""
+  if fit is None:
+    return -5.65 * math.sin(pitch) - .3  # same fit as the planner's get_coast_accel
+  decel = min(max(fit[0] + fit[1] * speed ** 2, FIT_MIN_DECEL), FIT_MAX_DECEL)
+  return -GRAVITY * math.sin(pitch) - decel
+
+
+def _enabled(params, key: str) -> bool:
+  return read_saved(params, key, 8) == (b'1', True) and read_saved(params, 'SafeMode', 8) in ((None, True), (b'0', True))
 
 
 def read_surplus(params) -> float:
   try:
-    if read_saved(params, KEY, 8) != (b'1', True) or read_saved(params, 'SafeMode', 8) not in ((None, True), (b'0', True)):
+    if not _enabled(params, KEY):
       return 0.
     raw, readable = read_saved(params, SURPLUS_KEY, 32)
     surplus = float(raw) if raw is not None else 0.
@@ -71,10 +86,7 @@ class DownhillCoast:
     self.fit = read_coast_fit(params) if self.surplus_mps > 0. else None
 
   def free_accel(self, speed: float, pitch: float) -> float:
-    if self.fit is None:
-      return -5.65 * math.sin(pitch) - .3  # same fit as the planner's get_coast_accel
-    decel = min(max(self.fit[0] + self.fit[1] * speed ** 2, FIT_MIN_DECEL), FIT_MAX_DECEL)
-    return -GRAVITY * math.sin(pitch) - decel
+    return free_accel(self.fit, speed, pitch)
 
   def update(self, *, allowed: bool, set_speed: float, speed: float, accel: float, pitch: float, limit: float,
              delay: float) -> float | None:
@@ -92,3 +104,31 @@ class DownhillCoast:
     if not self.active:
       return None
     return min(self.free_accel(speed, pitch), limit - (speed + max(0., accel) * max(0., delay)))
+
+
+class RollDown:
+  """Coast to Lower Speeds for the upstream planner: when the target speed drops below the car's speed (the driver lowered
+  the set speed, or the speed limit controller applied a lower limit), the cruise candidate slows the car at its own
+  free-rolling rate instead of braking at up to A_CRUISE_MIN. Near the target the ordinary cruise response is already gentler
+  than the floor, so the car settles onto the target as before. On a descent the floor is ROLL_MIN_DECEL, so it still slows.
+  Lead and model candidates are never changed, so a lead, a stop or a curve still brakes as hard as it needs.
+  """
+  def __init__(self):
+    self.enabled = False
+    self.fit: tuple[float, float] | None = None
+    self.active = False
+
+  def refresh(self, params):
+    try:
+      self.enabled = _enabled(params, ROLL_KEY)
+    except (OSError, RuntimeError, TypeError, ValueError):
+      self.enabled = False
+    self.fit = read_coast_fit(params) if self.enabled else None
+
+  def update(self, *, allowed: bool, target: float, speed: float, pitch: float) -> float | None:
+    """Return the lowest accel the cruise candidate may ask for while above the target, or None for ordinary cruise."""
+    self.active = bool(allowed and self.enabled and all(map(math.isfinite, (target, speed, pitch))) and
+                       MIN_SET_SPEED <= target < speed and abs(pitch) <= MAX_PITCH)
+    if not self.active:
+      return None
+    return min(free_accel(self.fit, speed, pitch), -ROLL_MIN_DECEL)

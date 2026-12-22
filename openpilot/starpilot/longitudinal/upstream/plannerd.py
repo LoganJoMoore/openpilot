@@ -68,6 +68,7 @@ def main():
       if downhill_available and not 0 <= time.monotonic_ns() - downhill_read_ns < 1_000_000_000:
         downhill_read_ns = time.monotonic_ns()
         longitudinal_planner.downhill_coast.refresh(params)
+        longitudinal_planner.roll_down.refresh(params)
       sm.update()
       if sm.updated['modelV2']:
         clocks = paired_clocks_ns() if conditional is not None and not replay else None
