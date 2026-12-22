@@ -116,3 +116,97 @@ class PitchOffsetLearner:
     new = self._offset + alpha * (residual - self._offset)
     self._offset = max(-PITCH_OFFSET_LIMIT, min(PITCH_OFFSET_LIMIT, new))
     self.windows_used += 1
+
+
+# GPS slope check on the pitch handed to the car (CC.orientationNED[1]). Route 0000001f (2026-12-21, CR-V): the calibrated
+# pitch read 4-5 % downhill for 5-15 s at a time on flat or climbing road (GPS altitude and vertical speed agree), so the Honda
+# gas lost the gravity term it thought it had and the car fell 7-15 mph under the set speed. The GNSS velocity grade
+# (-vNED down / horizontal speed) followed the altitude within ~1 %. While that grade is good the pitch is held within
+# GRADE_TOLERANCE of it; without it the pitch passes through unchanged.
+GRADE_TOLERANCE = 0.015         # |tan(pitch) - GPS grade| allowed; covers GNSS velocity lag on real grade changes
+GRADE_TAU = 1.0                 # s, low-pass on the GPS grade
+GRADE_MIN_SPEED = 10.0          # m/s horizontal: below it the grade (vertical / horizontal speed) is too noisy
+GRADE_MAX_SPEED_ACCURACY = 1.0  # m/s, GNSS speed accuracy at or above this discards the sample
+GRADE_MAX_AGE = 1.0             # s since the last good sample that the full check applies
+# A GNSS outage (route 0000001f bookmark 6: 13 s without a fix at 60 mph, pitch read 5 % downhill) keeps the last good grade
+# for up to GRADE_HOLD_S, with the tolerance widened by GRADE_HOLD_WIDEN per second past GRADE_MAX_AGE; then the check lets go.
+GRADE_HOLD_S = 15.0             # s
+GRADE_HOLD_WIDEN = 0.0015       # grade per s (15 s outage: 1.5 % -> 3.6 %)
+GRADE_WARMUP = 1.0              # s of consecutive good samples before the check is used
+GRADE_MAX_DT = 2.5              # s, a longer gap between good samples restarts the filter
+GRADE_MAX = 0.15                # |grade| above this is treated as a bad sample
+
+
+class GpsGradeGuard:
+  """Holds the pitch within GRADE_TOLERANCE of the low-passed GNSS velocity grade while that grade is fresh and good."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self) -> None:
+    self.grade: float | None = None
+    self._start_t = 0.0
+    self._last_t: float | None = None
+    self._warm = False      # the held grade had GRADE_WARMUP of good samples behind it
+    self._broken = False    # a bad sample since the last good one: the next good sample restarts the filter
+    self._held: tuple[float, float] | None = None  # (grade, time) of the last warm filter, used while a restart warms up
+
+  def _bad(self) -> None:
+    self._broken = True
+
+  def update(self, t: float, v_ned, speed_accuracy: float, gps_valid: bool) -> None:
+    try:
+      vn, ve, vd = (float(x) for x in v_ned)
+    except (TypeError, ValueError):
+      self._bad()
+      return
+    horizontal = math.hypot(vn, ve)
+    if (not gps_valid or not all(math.isfinite(x) for x in (t, vn, ve, vd, speed_accuracy)) or
+        speed_accuracy >= GRADE_MAX_SPEED_ACCURACY or horizontal < GRADE_MIN_SPEED):
+      self._bad()
+      return
+    grade = -vd / horizontal
+    if abs(grade) > GRADE_MAX:
+      self._bad()
+      return
+    dt = None if self._last_t is None else t - self._last_t
+    if self._broken or dt is None or not 0.0 < dt <= GRADE_MAX_DT:
+      if self._warm and self.grade is not None and self._last_t is not None:
+        self._held = (self.grade, self._last_t)
+      self.grade, self._start_t, self._broken = grade, t, False
+    else:
+      self.grade += min(1.0, dt / GRADE_TAU) * (grade - self.grade)
+    self._last_t = t
+    if t - self._start_t >= GRADE_WARMUP:
+      self._warm, self._held = True, None
+    elif self._start_t == t:
+      self._warm = False
+
+  def tolerance(self, now: float) -> float | None:
+    """The allowed |tan(pitch) - grade| now, or None when the check does not apply."""
+    ref = self._reference()
+    if ref is None or not math.isfinite(now):
+      return None
+    age = now - ref[1]
+    if not 0.0 <= age <= GRADE_HOLD_S:
+      return None
+    return GRADE_TOLERANCE + GRADE_HOLD_WIDEN * max(0.0, age - GRADE_MAX_AGE)
+
+  def _reference(self) -> tuple[float, float] | None:
+    """(grade, time of its last good sample) the check compares against: the warm filter, else the held one."""
+    if self._warm and self.grade is not None and self._last_t is not None:
+      return self.grade, self._last_t
+    return self._held
+
+  def active(self, now: float) -> bool:
+    return self.tolerance(now) is not None
+
+  def apply(self, pitch: float, now: float) -> float:
+    """The pitch to hand to the car: unchanged unless the GPS grade is active and disagrees by more than the tolerance."""
+    tol = self.tolerance(now)
+    if not math.isfinite(pitch) or tol is None:
+      return pitch
+    grade = self._reference()[0]
+    lo, hi = grade - tol, grade + tol
+    t = math.tan(pitch)
+    return pitch if lo <= t <= hi else math.atan(min(max(t, lo), hi))
