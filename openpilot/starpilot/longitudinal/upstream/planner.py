@@ -19,7 +19,7 @@ from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.starpilot.longitudinal.set_speed_assist.controller import SetSpeedAssistController
 from openpilot.starpilot.longitudinal.set_speed_assist.hook import e2e_candidate as set_speed_assist_candidate
 from openpilot.starpilot.longitudinal.cruise_ceiling import select_cruise_ceiling
-from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollDown
+from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollDown, must_slow
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -233,6 +233,11 @@ class LongitudinalPlanner:
       is_e2e=bool(sm['selfdriveState'].experimentalMode), reset_state=bool(reset_state),
       lead_gate=self.boost_lead_gate, curve_offset=curve_offset)
     self.accel_boost_added = 0.0 if self.set_speed_assist_active else float(output_a_target_e2e - unboosted_e2e)
+    # Coast instead of braking (CoastToLowerSpeed): the model slows no harder than the car coasts unless it has to
+    e2e_floor = self.model_coast_floor(sm, curve_offset, blocked=bool(
+      reset_state or self.fcw or output_should_stop_mpc or output_should_stop_e2e))
+    if e2e_floor is not None:
+      output_a_target_e2e = max(output_a_target_e2e, e2e_floor)
 
     # Stock Brake Feel depth cap on the lead MPC candidate only (no need floor here; the build rate is in step()); d2 t1297.6 red-light let-off, 2026-11-15
     lead_a = output_a_target_mpc
@@ -305,6 +310,20 @@ class LongitudinalPlanner:
                sm.all_checks(['carState', 'carControl', 'controlsState', 'radarState', 'modelV2']))
     return self.roll_down.update(allowed=bool(allowed), target=v_cruise, speed=cs.vEgo,
                                  pitch=orientation[1] if len(orientation) == 3 else math.nan)
+
+  def model_coast_floor(self, sm, curve_offset, *, blocked):
+    """Coast instead of braking: the floor for the e2e candidate when slowing is not needed (no stop, lead or curve), or None."""
+    if not self.roll_down.enabled:
+      return None
+    cs, orientation, model, lead = sm['carState'], sm['carControl'].orientationNED, sm['modelV2'], sm['radarState'].leadOne
+    allowed = (not blocked and len(orientation) == 3 and
+               not (sm['controlsState'].forceDecel or cs.standstill or cs.gasPressed or cs.brakePressed) and
+               sm.all_checks(['carState', 'carControl', 'controlsState', 'radarState', 'modelV2']))
+    if not allowed:
+      return None
+    need = must_slow(v_ego=cs.vEgo, plan_t=model.velocity.t, plan_v=model.velocity.x, plan_yaw_rate=model.orientationRate.z,
+                     lead_present=bool(lead.present), lead_d=float(lead.dRel), lead_v=float(lead.vLead), curve_offset=float(curve_offset))
+    return self.roll_down.model_floor(allowed=True, speed=cs.vEgo, pitch=orientation[1], need=need)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')

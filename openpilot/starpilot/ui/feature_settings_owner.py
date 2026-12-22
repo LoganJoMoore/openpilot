@@ -1418,10 +1418,10 @@ class FeatureSettingsOwner:
       rows.append(downhill)
       if downhill.value == "On":
         rows.append(self._number_row(SURPLUS_KEY, "Maximum Speed Above Set Speed", downhill_allowed, level=SettingLevel.ADVANCED))
-      rows.append(self._bool_row(ROLL_KEY, "Coast to Lower Speeds", downhill_allowed and self._value(PLANNER_SELECTION_KEY)[0] != "1",
-                                 "When you lower the set speed or a lower speed limit applies, the car coasts down to it instead " +
-                                 "of braking. Leads, stops and curves still brake as needed. Upstream planner only. " +
-                                 "Changes apply while driving."))
+      rows.append(self._bool_row(ROLL_KEY, "Coast Instead of Braking", downhill_allowed and self._value(PLANNER_SELECTION_KEY)[0] != "1",
+                                 "Coasts whenever slowing is not required: a lower set speed or speed limit, running over the set " +
+                                 "speed, or the model easing off. Leads, stops, stop lights and curves still brake as needed. " +
+                                 "Upstream planner only. Changes apply while driving."))
       rows.append(self._bool_row(LOW_SPEED_CRUISE_ON_SET, "Low-Speed Cruise Start", self.authority("preferences"),
                                 reason="Lets StarPilot SET at your current speed down to the vehicle’s minimum engagement speed. " +
                                        "Factory cruise still uses the car’s minimum speed."))

@@ -1,5 +1,6 @@
-"""Coast to Lower Speeds on the upstream planner: a lower set speed or speed limit is reached by coasting, not braking.
-The MPC solve is replaced by a clear road; everything else is the real planner."""
+"""Coast Instead of Braking (CoastToLowerSpeed) on the upstream planner: a lower set speed or speed limit is reached by
+coasting, and the model's own slowing coasts unless a stop, lead or curve needs it. The MPC solve is replaced by a clear
+road; everything else is the real planner."""
 import math
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -8,7 +9,7 @@ import pytest
 
 from openpilot.common.constants import CV
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling
-from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, ROLL_KEY, ROLL_MIN_DECEL, RollDown
+from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, ROLL_KEY, ROLL_MIN_DECEL, RollDown, must_slow
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 from openpilot.starpilot.longitudinal.tests.test_downhill_coast_upstream import FIT, free_roll, new_planner, pitch
 from openpilot.starpilot.longitudinal.upstream import planner, plannerd
@@ -66,6 +67,8 @@ def step(owner, tick, *, speed, set_speed, grade=0., a_model=.3, change=None, ce
   sm['carState'].vCruise = set_speed / CV.KPH_TO_MS
   sm['carControl'].orientationNED = [0., pitch(grade), 0.]
   sm['selfdriveState'].experimentalMode = True
+  sm['modelV2'].velocity.x = [speed] * 33
+  sm['modelV2'].velocity.t = [10. * i / 32 for i in range(33)]
   if change is not None:
     change(sm)
   owner.update(sm, cruise_ceiling=ceiling)
@@ -107,10 +110,66 @@ def test_downhill_still_slows_to_the_target():
   assert abs(speeds[-1] - LOW) < 1. * MPH
 
 
-def test_model_braking_still_wins():
-  _, targets, owner = drive(True, seconds=3., a_model=-1.5)
+def test_model_braking_with_a_stop_ahead_still_wins():
+  def stop_ahead(sm): sm['modelV2'].velocity.x = [sm['carState'].vEgo * (1 - i / 40) for i in range(33)]
+  _, targets, owner = drive(True, seconds=3., a_model=-1.5, change=stop_ahead)
   assert owner.roll_down.active
   assert targets[-1] == pytest.approx(-1.5, abs=.05)
+
+
+SPEED = 70 * MPH  # route 1f 81:42 / 84:55 / 87:26: the model braked at -0.5..-0.7 at the set speed, no stop, lead or curve
+
+
+def cruise_at_set(enabled, a_model, change=None, seconds=3.):
+  owner = new_planner(0., SPEED)
+  owner.roll_down.enabled, owner.roll_down.fit = enabled, FIT
+  for tick in range(1, int(seconds / .05)):
+    target = step(owner, tick, speed=SPEED, set_speed=SPEED, a_model=a_model, change=change)
+  return target
+
+
+def test_model_slowing_without_need_coasts():
+  assert cruise_at_set(False, -.7) == pytest.approx(-.7, abs=.05)
+  assert cruise_at_set(True, -.7) == pytest.approx(free_roll(SPEED, 0.), abs=.02)
+  assert cruise_at_set(True, -.1) == pytest.approx(-.1, abs=.05)  # gentler than a coast: unchanged
+  assert cruise_at_set(True, .3) > 0.  # never touches positive requests
+
+
+def lead(d, v_rel):
+  def change(sm):
+    sm['radarState'].leadOne.present, sm['radarState'].leadOne.dRel = True, d
+    sm['radarState'].leadOne.vLead = sm['carState'].vEgo + v_rel
+  return change
+
+
+@pytest.mark.parametrize('case', ['stop ahead', 'near lead', 'closing lead', 'curve', 'model stop', 'gas'])
+def test_model_slowing_that_is_needed_still_brakes(case):
+  change = {
+    'stop ahead': lambda sm: setattr(sm['modelV2'].velocity, 'x', [SPEED * (1 - i / 40) for i in range(33)]),
+    'near lead': lead(40., 0.),
+    'closing lead': lead(120., -3.),
+    'curve': lambda sm: setattr(sm['modelV2'].orientationRate, 'z', [.08] * 33),
+    'model stop': lambda sm: setattr(sm['modelV2'].action, 'shouldStop', True),
+    'gas': lambda sm: setattr(sm['carState'], 'gasPressed', True),
+  }[case]
+  assert cruise_at_set(True, -.7, change) == pytest.approx(cruise_at_set(False, -.7, change), abs=1e-6)
+
+
+def test_far_steady_lead_does_not_count_as_a_need():
+  assert cruise_at_set(True, -.7, lead(150., 0.)) == pytest.approx(free_roll(SPEED, 0.), abs=.02)
+
+
+def test_must_slow():
+  base = dict(v_ego=30., plan_t=[i * .5 for i in range(20)], plan_v=[30.] * 20, plan_yaw_rate=[0.] * 20,
+              lead_present=False, lead_d=0., lead_v=0., curve_offset=0.)
+  assert not must_slow(**base)
+  for change in ({'plan_v': [30.] * 10 + [17.] * 10}, {'plan_v': [30.] * 10 + [21.] * 10}, {'plan_v': []}, {'plan_v': [math.nan] * 20},
+                 {'lead_present': True, 'lead_d': 80., 'lead_v': 30.}, {'lead_present': True, 'lead_d': 170., 'lead_v': 28.},
+                 {'curve_offset': -.1}, {'plan_yaw_rate': [.06] * 20}, {'plan_t': None}):
+    assert must_slow(**(base | change)), change
+  for change in ({'lead_present': True, 'lead_d': 200., 'lead_v': 28.}, {'lead_present': True, 'lead_d': 100., 'lead_v': 31.},
+                 {'plan_yaw_rate': [0.] * 13 + [.2] * 7}):  # a curve past 6 s is not yet a need
+    assert not must_slow(**(base | change)), change
 
 
 @pytest.mark.parametrize('case', ['model-stop', 'force-decel', 'gas', 'brake', 'stale', 'no-pitch'])

@@ -17,6 +17,41 @@ FIT_MIN_SAMPLES = 200
 FIT_MIN_DECEL, FIT_MAX_DECEL = .1, .7
 # Coast to Lower Speeds: slowing to a lower target never goes gentler than this, so a descent still gets the car there (m/s^2)
 ROLL_MIN_DECEL = .15
+# Coast instead of braking (same setting): the model's own slowing (Experimental mode) is held at the coast floor unless the
+# car has to slow. "Has to" (must_slow): a stop ahead in the model plan, a relevant lead, or a curve.
+STOP_PLAN_FRACTION = .6     # the model plan's lowest speed below this share of vEgo: a stop (light, sign) is ahead
+STOP_PLAN_DROP = 8.         # m/s, or this far below vEgo
+LEAD_TIME_GAP = 2.5         # s, a lead nearer than this gap (+ LEAD_MIN_DIST) is followed by its own rules
+LEAD_MIN_DIST = 15.         # m
+LEAD_CLOSING_V = 1.         # m/s, a lead slower than vEgo by this ...
+LEAD_CLOSING_TIME = 6.      # s ... within this time gap is being approached
+CURVE_LAT_ACCEL = 1.5       # m/s^2, model plan lateral accel above this within CURVE_HORIZON_S is a curve
+CURVE_HORIZON_S = 6.
+
+
+def must_slow(*, v_ego: float, plan_t, plan_v, plan_yaw_rate, lead_present: bool, lead_d: float, lead_v: float,
+              curve_offset: float) -> bool:
+  """True when slowing is needed: a stop ahead, a relevant lead or a curve. Missing or bad model data counts as needed."""
+  try:
+    plan_v, plan_t, plan_yaw_rate = list(plan_v), list(plan_t), list(plan_yaw_rate)
+  except TypeError:
+    return True
+  if not plan_v or not all(map(math.isfinite, (v_ego, *plan_v))):
+    return True
+  low = min(plan_v)
+  if low < STOP_PLAN_FRACTION * v_ego or low < v_ego - STOP_PLAN_DROP:
+    return True
+  if lead_present and math.isfinite(lead_d) and math.isfinite(lead_v):
+    if lead_d < LEAD_TIME_GAP * v_ego + LEAD_MIN_DIST or (lead_v < v_ego - LEAD_CLOSING_V and lead_d < LEAD_CLOSING_TIME * v_ego):
+      return True
+  if not math.isfinite(curve_offset) or curve_offset < 0.:
+    return True
+  for t, v, r in zip(plan_t, plan_v, plan_yaw_rate, strict=False):
+    if t > CURVE_HORIZON_S:
+      break
+    if not math.isfinite(r) or abs(r) * v > CURVE_LAT_ACCEL:
+      return True
+  return False
 
 
 def free_accel(fit: tuple[float, float] | None, speed: float, pitch: float) -> float:
@@ -134,4 +169,15 @@ class RollDown:
                        MIN_SET_SPEED <= target < speed and abs(pitch) <= MAX_PITCH)
     if not self.active:
       return None
+    return self.coast_floor(speed, pitch)
+
+  def coast_floor(self, speed: float, pitch: float) -> float:
+    """The gentlest slowing allowed: the car's own coast, never gentler than ROLL_MIN_DECEL (a descent still slows)."""
     return min(free_accel(self.fit, speed, pitch), -ROLL_MIN_DECEL)
+
+  def model_floor(self, *, allowed: bool, speed: float, pitch: float, need: bool) -> float | None:
+    """Coast instead of braking for the model's (e2e) candidate: its floor, or None when slowing is needed or not allowed."""
+    if not (allowed and self.enabled and not need and all(map(math.isfinite, (speed, pitch))) and
+            speed >= MIN_SET_SPEED and abs(pitch) <= MAX_PITCH):
+      return None
+    return self.coast_floor(speed, pitch)
