@@ -157,6 +157,7 @@ DESCRIPTIONS = {
   'LongPitch': 'Compensates acceleration and braking for road grade.',
   'CoastDownhills': 'Lets the car coast above set speed on descents within the configured allowance.',
   'DownhillSpeedSurplus': 'Sets how far above set speed downhill coasting can go.',
+  'MatchDashSpeed': 'Holds the set speed as the dashboard speedometer shows it instead of the wheel-speed estimate.',
   'CoastToLowerSpeed': 'Coasts instead of braking whenever slowing is not required (lower set speed or speed limit, over the set speed, the model easing off). Leads, stops, stop lights and curves still brake as needed.',
   'GMLongitudinalTune': 'Selects the supported vehicle speed-control response tune.',
   'TruckTuning': 'Softens small acceleration requests, reduces grade correction and smooths light braking on supported GM trucks.',

@@ -477,5 +477,6 @@
   "wheel:VeryLongStarButtonControl",
   "CoastDownhills",
   "DownhillSpeedSurplus",
-  "CoastToLowerSpeed"
+  "CoastToLowerSpeed",
+  "MatchDashSpeed"
 ]

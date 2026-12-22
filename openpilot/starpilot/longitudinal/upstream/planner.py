@@ -20,6 +20,7 @@ from openpilot.starpilot.longitudinal.set_speed_assist.controller import SetSpee
 from openpilot.starpilot.longitudinal.set_speed_assist.hook import e2e_candidate as set_speed_assist_candidate
 from openpilot.starpilot.longitudinal.cruise_ceiling import select_cruise_ceiling
 from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollDown, must_slow
+from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -112,6 +113,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.downhill_coast = DownhillCoast()  # plannerd refreshes its settings; off by default
     self.roll_down = RollDown()  # Coast to Lower Speeds; plannerd refreshes it; off by default
+    self.dash_speed = DashSpeedRatio(dt)  # Match Dashboard Speed; plannerd refreshes it
     self.allow_throttle = True
     self.cruise_ceiling_mps = math.inf
 
@@ -142,6 +144,10 @@ class LongitudinalPlanner:
     self.cruise_ceiling_mps = cruise_ceiling.speed_mps if ceiling.status == 'above_driver' else math.inf
     if ceiling.effective_mps is not None:
       v_cruise = ceiling.effective_mps
+    # Match Dashboard Speed: targets are in dashboard terms; vEgo reads off by the learned dashboard/vEgo ratio
+    self.dash_speed.update(float(sm['carState'].vEgo), float(sm['carState'].vEgoCluster), float(sm['carState'].aEgo))
+    v_cruise = self.dash_speed.to_planner(v_cruise)
+    self.cruise_ceiling_mps = self.dash_speed.to_planner(self.cruise_ceiling_mps)
     if sm['controlsState'].forceDecel:
       v_cruise = 0.0
 

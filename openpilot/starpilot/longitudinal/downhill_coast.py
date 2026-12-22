@@ -10,6 +10,7 @@ MAX_SURPLUS_MPH = 25
 MIN_DOWNHILL_PITCH = -math.atan(.01)   # orientationNED pitch, negative = nose down
 MAX_PITCH = math.radians(20.)
 MIN_SET_SPEED = 5.  # m/s
+SET_SPEED_CHANGE = .2  # m/s; smaller moves (Match Dashboard Speed's slow ratio) are not a driver set-speed change
 GRAVITY = 9.81
 # The car's own zero-pedal decel on level road, learned by Honda Coast Before Braking: decel = c0 + c2 * v^2
 FIT_KEYS = ('HondaCoastC0', 'HondaCoastC2', 'HondaCoastSamples')
@@ -136,7 +137,7 @@ class DownhillCoast:
       return None
     if pitch <= MIN_DOWNHILL_PITCH:
       self.active = True
-    elif set_speed != self.set_speed:
+    elif abs(set_speed - self.set_speed) > SET_SPEED_CHANGE:
       self.active = False  # the driver changed the set speed off the descent: go to it normally
     self.set_speed = set_speed
     if not self.active:

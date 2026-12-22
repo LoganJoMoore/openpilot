@@ -4,6 +4,7 @@ from openpilot.selfdrive.car.cruise import ENGAGE_AT_SET_SPEED_KEY, LOW_SPEED_CR
 from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY, MASTER_KEY as CURVE_MASTER_KEY, NO_LEAD_KEY as CURVE_NO_LEAD_KEY
 from openpilot.starpilot.lateral.lane_centering import STRENGTH_MAX
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY, MAX_SURPLUS_MPH, ROLL_KEY
+from openpilot.starpilot.longitudinal.dash_speed import KEY as DASH_SPEED_KEY
 from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, BOOST_STRENGTH_KEYS, MAX_BOOST_PERCENT, KEY as NUDGE_KEY
 from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_APPROACH_KEY
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEAD_TAKEOFF_KEY
@@ -37,6 +38,7 @@ BOOL_DEFAULTS = {
   LEAD_TAKEOFF_KEY: False,
   DOWNHILL_KEY: False,
   ROLL_KEY: True,
+  DASH_SPEED_KEY: True,
   NUDGE_KEY: True,
   LOW_SPEED_CRUISE_ON_SET: False,
   "DisengageOnAccelerator": False,
