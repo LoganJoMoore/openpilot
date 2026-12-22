@@ -1,4 +1,5 @@
 import math
+from collections import deque
 
 PITCH_OFFSET_KEY = "LivePitchOffset"
 PITCH_OFFSET_LIMIT = 0.03       # rad, clamp on the learned offset (and bound on a restored value)
@@ -118,95 +119,80 @@ class PitchOffsetLearner:
     self.windows_used += 1
 
 
-# GPS slope check on the pitch handed to the car (CC.orientationNED[1]). Route 0000001f (2026-12-21, CR-V): the calibrated
-# pitch read 4-5 % downhill for 5-15 s at a time on flat or climbing road (GPS altitude and vertical speed agree), so the Honda
-# gas lost the gravity term it thought it had and the car fell 7-15 mph under the set speed. The GNSS velocity grade
-# (-vNED down / horizontal speed) followed the altitude within ~1 %. While that grade is good the pitch is held within
-# GRADE_TOLERANCE of it; without it the pitch passes through unchanged.
-GRADE_TOLERANCE = 0.015         # |tan(pitch) - GPS grade| allowed; covers GNSS velocity lag on real grade changes
-GRADE_TAU = 1.0                 # s, low-pass on the GPS grade
-GRADE_MIN_SPEED = 10.0          # m/s horizontal: below it the grade (vertical / horizontal speed) is too noisy
-GRADE_MAX_SPEED_ACCURACY = 1.0  # m/s, GNSS speed accuracy at or above this discards the sample
-GRADE_MAX_AGE = 1.0             # s since the last good sample that the full check applies
-# A GNSS outage (route 0000001f bookmark 6: 13 s without a fix at 60 mph, pitch read 5 % downhill) keeps the last good grade
-# for up to GRADE_HOLD_S, with the tolerance widened by GRADE_HOLD_WIDEN per second past GRADE_MAX_AGE; then the check lets go.
-GRADE_HOLD_S = 15.0             # s
-GRADE_HOLD_WIDEN = 0.0015       # grade per s (15 s outage: 1.5 % -> 3.6 %)
-GRADE_WARMUP = 1.0              # s of consecutive good samples before the check is used
-GRADE_MAX_DT = 2.5              # s, a longer gap between good samples restarts the filter
-GRADE_MAX = 0.15                # |grade| above this is treated as a bad sample
+# GPS correction of a pitch that stays wrong, on the pitch handed to the car (CC.orientationNED[1]).
+# Route 0000001f (CR-V): the calibrated pitch read 2-5 % downhill for minutes, so the Honda gas lost its gravity term and the
+# car fell under the set speed. Route 00000020: the pitch was right and followed every hill, while the GNSS velocity grade
+# (-vNED down / horizontal speed) arrived ~3 s late; holding the pitch near that grade tick by tick cut real 4-6 % climbs to
+# 0-3 % and lost 3-5 mph. So GNSS never replaces the pitch: it is compared with the pitch of BIAS_GPS_DELAY earlier, the
+# difference is averaged over BIAS_TAU, and only the part of that average beyond BIAS_ALLOWED is removed. Hills pass unchanged.
+BIAS_GPS_DELAY = 3.0            # s, GNSS velocity grade behind the pitch (best correlation 2.5-3.5 s on route 00000020)
+BIAS_TAU = 30.0                 # s of good samples, average of the difference
+BIAS_ALLOWED = 0.01             # grade; GNSS itself was off by ~0.8 % on average on route 00000020
+BIAS_MAX = 0.06                 # grade, limit on the average
+BIAS_MIN_SPEED = 10.0           # m/s horizontal: below it the grade (vertical / horizontal speed) is too noisy
+BIAS_MAX_SPEED_ACCURACY = 1.0   # m/s, GNSS speed accuracy at or above this discards the sample
+BIAS_MAX_DT = 2.5               # s, a longer gap between good samples is not counted as time
+BIAS_MAX_GRADE = 0.15           # |grade| above this is treated as a bad sample
+BIAS_MAX_DIFF = 0.12            # |tan(pitch) - grade| above this is treated as a bad sample
+BIAS_HISTORY_DT = 0.05          # s between kept pitch samples
+BIAS_HISTORY_MATCH = 0.2        # s, a kept pitch sample must be this close to the delayed time
 
 
-class GpsGradeGuard:
-  """Holds the pitch within GRADE_TOLERANCE of the low-passed GNSS velocity grade while that grade is fresh and good."""
+class GpsPitchBias:
+  """Slow pitch error against the delayed GNSS velocity grade. No good GNSS: the last average is kept, not grown."""
 
   def __init__(self):
     self.reset()
 
   def reset(self) -> None:
-    self.grade: float | None = None
-    self._start_t = 0.0
-    self._last_t: float | None = None
-    self._warm = False      # the held grade had GRADE_WARMUP of good samples behind it
-    self._broken = False    # a bad sample since the last good one: the next good sample restarts the filter
-    self._held: tuple[float, float] | None = None  # (grade, time) of the last warm filter, used while a restart warms up
+    self.bias = 0.0                       # average of tan(pitch) - GNSS grade
+    self._last_t: float | None = None     # time of the last good GNSS sample
+    self._history: deque[tuple[float, float]] = deque()  # (time, tan(pitch)) as handed to apply()
 
-  def _bad(self) -> None:
-    self._broken = True
+  @property
+  def correction(self) -> float:
+    """The grade removed from the pitch: the part of the average beyond BIAS_ALLOWED."""
+    return math.copysign(max(0.0, abs(self.bias) - BIAS_ALLOWED), self.bias)
+
+  def _pitch_grade_at(self, t: float) -> float | None:
+    while len(self._history) > 1 and self._history[1][0] <= t:
+      self._history.popleft()
+    if not self._history:
+      return None
+    near = min(list(self._history)[:2], key=lambda s: abs(s[0] - t))
+    return near[1] if abs(near[0] - t) <= BIAS_HISTORY_MATCH else None
 
   def update(self, t: float, v_ned, speed_accuracy: float, gps_valid: bool) -> None:
+    """Once per GNSS fix."""
     try:
       vn, ve, vd = (float(x) for x in v_ned)
     except (TypeError, ValueError):
-      self._bad()
+      return
+    if not gps_valid or not all(math.isfinite(x) for x in (t, vn, ve, vd, speed_accuracy)):
       return
     horizontal = math.hypot(vn, ve)
-    if (not gps_valid or not all(math.isfinite(x) for x in (t, vn, ve, vd, speed_accuracy)) or
-        speed_accuracy >= GRADE_MAX_SPEED_ACCURACY or horizontal < GRADE_MIN_SPEED):
-      self._bad()
+    if speed_accuracy >= BIAS_MAX_SPEED_ACCURACY or horizontal < BIAS_MIN_SPEED:
       return
     grade = -vd / horizontal
-    if abs(grade) > GRADE_MAX:
-      self._bad()
+    pitch_grade = self._pitch_grade_at(t - BIAS_GPS_DELAY)
+    if pitch_grade is None or abs(grade) > BIAS_MAX_GRADE or abs(pitch_grade - grade) > BIAS_MAX_DIFF:
       return
-    dt = None if self._last_t is None else t - self._last_t
-    if self._broken or dt is None or not 0.0 < dt <= GRADE_MAX_DT:
-      if self._warm and self.grade is not None and self._last_t is not None:
-        self._held = (self.grade, self._last_t)
-      self.grade, self._start_t, self._broken = grade, t, False
-    else:
-      self.grade += min(1.0, dt / GRADE_TAU) * (grade - self.grade)
+    dt = 0.0 if self._last_t is None else t - self._last_t
     self._last_t = t
-    if t - self._start_t >= GRADE_WARMUP:
-      self._warm, self._held = True, None
-    elif self._start_t == t:
-      self._warm = False
-
-  def tolerance(self, now: float) -> float | None:
-    """The allowed |tan(pitch) - grade| now, or None when the check does not apply."""
-    ref = self._reference()
-    if ref is None or not math.isfinite(now):
-      return None
-    age = now - ref[1]
-    if not 0.0 <= age <= GRADE_HOLD_S:
-      return None
-    return GRADE_TOLERANCE + GRADE_HOLD_WIDEN * max(0.0, age - GRADE_MAX_AGE)
-
-  def _reference(self) -> tuple[float, float] | None:
-    """(grade, time of its last good sample) the check compares against: the warm filter, else the held one."""
-    if self._warm and self.grade is not None and self._last_t is not None:
-      return self.grade, self._last_t
-    return self._held
-
-  def active(self, now: float) -> bool:
-    return self.tolerance(now) is not None
+    if 0.0 < dt <= BIAS_MAX_DT:
+      self.bias += dt / BIAS_TAU * (pitch_grade - grade - self.bias)
+      self.bias = max(-BIAS_MAX, min(BIAS_MAX, self.bias))
 
   def apply(self, pitch: float, now: float) -> float:
-    """The pitch to hand to the car: unchanged unless the GPS grade is active and disagrees by more than the tolerance."""
-    tol = self.tolerance(now)
-    if not math.isfinite(pitch) or tol is None:
+    """Every control tick: remembers this pitch for the delayed comparison and returns the pitch to hand to the car."""
+    if not math.isfinite(pitch) or not math.isfinite(now):
       return pitch
-    grade = self._reference()[0]
-    lo, hi = grade - tol, grade + tol
-    t = math.tan(pitch)
-    return pitch if lo <= t <= hi else math.atan(min(max(t, lo), hi))
+    grade = math.tan(pitch)
+    if self._history and now < self._history[-1][0]:
+      self._history.clear()
+    if not self._history or now - self._history[-1][0] >= BIAS_HISTORY_DT:
+      self._history.append((now, grade))
+      while now - self._history[0][0] > BIAS_GPS_DELAY + 2.0:
+        self._history.popleft()
+    correction = self.correction
+    return pitch if correction == 0.0 else math.atan(grade - correction)

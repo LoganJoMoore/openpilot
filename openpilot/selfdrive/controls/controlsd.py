@@ -32,7 +32,7 @@ from openpilot.selfdrive.controls.lib.honda_angle_timing import lateral_smooth_s
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
-from openpilot.selfdrive.locationd.pitch_offset import (GpsGradeGuard, PitchOffsetLearner, SAVE_PERIOD as PITCH_OFFSET_SAVE_PERIOD,
+from openpilot.selfdrive.locationd.pitch_offset import (GpsPitchBias, PitchOffsetLearner, SAVE_PERIOD as PITCH_OFFSET_SAVE_PERIOD,
                                                          load_pitch_offset, save_pitch_offset)
 from openpilot.starpilot.car.hyundai.lateral_fault import LateralFaultLatch
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
@@ -230,8 +230,8 @@ class Controls:
     self.pitch_offset_learner = PitchOffsetLearner(load_pitch_offset(self.params))
     self.pitch_offset_last_save = time.monotonic()
     self.pitch_offset_last_saved = self.pitch_offset_learner.offset
-    # Holds the pitch handed to the car within a tolerance of the GNSS velocity grade while that grade is good (pitch_offset.py)
-    self.gps_grade_guard = GpsGradeGuard()
+    # Removes a pitch error that persists against the delayed GNSS velocity grade; hills pass unchanged (pitch_offset.py)
+    self.gps_pitch_bias = GpsPitchBias()
 
     from openpilot.starpilot.longitudinal.developer_tuning import read_tuning
     self.LoC = LongControl(self.CP, startup_preferences=self.vehicle_startup_preferences,
@@ -347,8 +347,8 @@ class Controls:
                                        float(gps.altitude), float(gps.verticalAccuracy))
     if self.sm.updated[gps_service]:
       gps = self.sm[gps_service]
-      self.gps_grade_guard.update(self.sm.logMonoTime[gps_service] * 1e-9, list(gps.vNED), float(gps.speedAccuracy),
-                                  bool(self.sm.valid[gps_service] and gps.hasFix))
+      self.gps_pitch_bias.update(self.sm.logMonoTime[gps_service] * 1e-9, list(gps.vNED), float(gps.speedAccuracy),
+                                 bool(self.sm.valid[gps_service] and gps.hasFix))
     self.save_pitch_offset()
 
   def save_pitch_offset(self, force=False):
@@ -957,7 +957,7 @@ class Controls:
     if self.calibrated_pose is not None:
       orientation_ned = self.calibrated_pose.orientation.xyz.tolist()
       orientation_ned[1] -= self.pitch_offset_learner.offset  # roll and yaw untouched
-      orientation_ned[1] = self.gps_grade_guard.apply(orientation_ned[1], self.sm.logMonoTime['carState'] * 1e-9)
+      orientation_ned[1] = self.gps_pitch_bias.apply(orientation_ned[1], self.sm.logMonoTime['carState'] * 1e-9)
       CC.orientationNED = orientation_ned
       CC.angularVelocity = self.calibrated_pose.angular_velocity.xyz.tolist()
 
