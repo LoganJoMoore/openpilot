@@ -48,6 +48,9 @@ def test_refresh_reads_the_setting_and_safe_mode(tmp_path):
   params = SimpleNamespace(get_param_path=lambda key: tmp_path / key)
   owner = RollDown()
   owner.refresh(params)
+  assert owner.enabled  # default on: an absent key is on
+  (tmp_path / ROLL_KEY).write_bytes(b'0')
+  owner.refresh(params)
   assert not owner.enabled
   (tmp_path / ROLL_KEY).write_bytes(b'1')
   owner.refresh(params)

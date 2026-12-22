@@ -27,8 +27,11 @@ def free_accel(fit: tuple[float, float] | None, speed: float, pitch: float) -> f
   return -GRAVITY * math.sin(pitch) - decel
 
 
-def _enabled(params, key: str) -> bool:
-  return read_saved(params, key, 8) == (b'1', True) and read_saved(params, 'SafeMode', 8) in ((None, True), (b'0', True))
+def _enabled(params, key: str, default: bool = False) -> bool:
+  """The saved toggle; an absent key is its registry default (params_keys.h)."""
+  saved = read_saved(params, key, 8)
+  return (saved == (b'1', True) or (default and saved == (None, True))) and \
+    read_saved(params, 'SafeMode', 8) in ((None, True), (b'0', True))
 
 
 def read_surplus(params) -> float:
@@ -111,7 +114,7 @@ class RollDown:
   the set speed, or the speed limit controller applied a lower limit), the cruise candidate slows the car at its own
   free-rolling rate instead of braking at up to A_CRUISE_MIN. Near the target the ordinary cruise response is already gentler
   than the floor, so the car settles onto the target as before. On a descent the floor is ROLL_MIN_DECEL, so it still slows.
-  Lead and model candidates are never changed, so a lead, a stop or a curve still brakes as hard as it needs.
+  Lead and model candidates are never changed, so a lead, a stop or a curve still brakes as hard as it needs. Default on.
   """
   def __init__(self):
     self.enabled = False
@@ -120,7 +123,7 @@ class RollDown:
 
   def refresh(self, params):
     try:
-      self.enabled = _enabled(params, ROLL_KEY)
+      self.enabled = _enabled(params, ROLL_KEY, default=True)  # default on
     except (OSError, RuntimeError, TypeError, ValueError):
       self.enabled = False
     self.fit = read_coast_fit(params) if self.enabled else None

@@ -36,7 +36,7 @@ BOOL_DEFAULTS = {
   LEAD_APPROACH_KEY: False,
   LEAD_TAKEOFF_KEY: False,
   DOWNHILL_KEY: False,
-  ROLL_KEY: False,
+  ROLL_KEY: True,
   NUDGE_KEY: True,
   LOW_SPEED_CRUISE_ON_SET: False,
   "DisengageOnAccelerator": False,
