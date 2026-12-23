@@ -33,6 +33,7 @@ from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEA
 from openpilot.starpilot.longitudinal.encouragement import BOOST_DEFAULT_PERCENT, BOOST_KEYS, BOOST_STRENGTH_KEYS, KEY as NUDGE_KEY, MAX_BOOST_PERCENT
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY, ROLL_KEY
 from openpilot.starpilot.longitudinal.dash_speed import KEY as DASH_SPEED_KEY
+from openpilot.starpilot.longitudinal.highway_follow import KEY as HIGHWAY_FOLLOW_KEY
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
 from openpilot.starpilot.longitudinal.set_speed_assist.controller import PARAM as SET_SPEED_ASSIST_KEY
 from openpilot.selfdrive.car.cruise import (ENGAGE_AT_SET_SPEED_KEY, ENGAGE_SPEED_DEFAULT_MPH, ENGAGE_SPEED_KEY, ENGAGE_SPEED_MAX_MPH,
@@ -1427,6 +1428,11 @@ class FeatureSettingsOwner:
                                  "Holds the set speed as your dashboard speedometer shows it. Without it the car holds openpilot's " +
                                  "wheel-speed estimate, which can read a few percent off the dashboard. Upstream planner only. " +
                                  "Changes apply while driving."))
+      follow_row = self._number_row(HIGHWAY_FOLLOW_KEY, "Closer Highway Following",
+                                    downhill_allowed and self._value(PLANNER_SELECTION_KEY)[0] != "1")
+      rows.append(replace(follow_row, reason=follow_row.reason or
+                          "Shortens the following time above 60 mph for every personality, fading in from 45 mph and never " +
+                          "below 1 second. 0 is no change. Upstream planner only. Changes apply while driving."))
       rows.append(self._bool_row(LOW_SPEED_CRUISE_ON_SET, "Low-Speed Cruise Start", self.authority("preferences"),
                                 reason="Lets StarPilot SET at your current speed down to the vehicle’s minimum engagement speed. " +
                                        "Factory cruise still uses the car’s minimum speed."))
@@ -1793,7 +1799,8 @@ class FeatureSettingsOwner:
       group = "long"
     elif key in BOOL_DEFAULTS or key in FLOAT_SPECS or key in (*SOURCE_PRIORITY_KEYS, *ADVANCE_KEYS, 'SLCConfirmation', PEDAL_OVERRIDE_KEY):
       source_key = key
-      long_key = (key in ("CustomPersonalities", "ForceStops", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, ROLL_KEY, DASH_SPEED_KEY, *DRIVE_MODE_KEYS) or
+      long_key = (key in ("CustomPersonalities", "ForceStops", "ForceStopDistanceOffset", DOWNHILL_KEY, SURPLUS_KEY, ROLL_KEY, DASH_SPEED_KEY,
+                          HIGHWAY_FOLLOW_KEY, *DRIVE_MODE_KEYS) or
                   "Personality" in key or key.endswith(("Follow", "FollowHigh")) or "Jerk" in key)
       if key in ("ShowSpeedLimits", "AlwaysAllowUploads", *SOURCE_PRIORITY_KEYS) or (key == "ForceStops" and request.value == "Off"):
         group = "preferences"

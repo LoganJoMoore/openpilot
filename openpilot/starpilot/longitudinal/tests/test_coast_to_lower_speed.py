@@ -13,6 +13,7 @@ from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, ROLL_
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 from openpilot.starpilot.longitudinal.tests.test_downhill_coast_upstream import FIT, free_roll, new_planner, pitch
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
+from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow
 from openpilot.starpilot.longitudinal.upstream import planner, plannerd
 from openpilot.starpilot.longitudinal.set_speed_assist.tests.test_planner_hook import make_frame
 
@@ -198,7 +199,7 @@ def test_ordinary_cruise_when_not_allowed(case):
 def test_upstream_process_refreshes_the_setting(available, monkeypatch, tmp_path):
   (tmp_path / ROLL_KEY).write_bytes(b'1')
   cp = SimpleNamespace(brand='test', openpilotLongitudinalControl=available, passive=False, dashcamOnly=False, notCar=False)
-  owner = SimpleNamespace(downhill_coast=DownhillCoast(), roll_down=RollDown(), dash_speed=DashSpeedRatio())
+  owner = SimpleNamespace(downhill_coast=DownhillCoast(), roll_down=RollDown(), dash_speed=DashSpeedRatio(), highway_follow=HighwayFollow())
   sm = Mock()
   sm.update.side_effect = InterruptedError
   for name, value in (('config_realtime_process', Mock()), ('LongitudinalPlanner', lambda *a, **k: owner), ('LaneDepartureWarning', Mock()),

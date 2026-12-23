@@ -111,6 +111,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DownhillSpeedSurplus", {PERSISTENT, FLOAT, "0.0"}},
     {"CoastToLowerSpeed", {PERSISTENT, BOOL, "1"}},
     {"MatchDashSpeed", {PERSISTENT, BOOL, "1"}},
+    {"HighwayFollowReduction", {PERSISTENT, FLOAT, "0.15"}},
     {"SwitchbackModeCooldown", {PERSISTENT, FLOAT, "5.0"}},
     {"CustomCruise", {PERSISTENT, FLOAT, "1.0"}},
     {"CustomCruiseLong", {PERSISTENT, FLOAT, "5.0"}},

@@ -21,6 +21,7 @@ from openpilot.starpilot.longitudinal.set_speed_assist.hook import e2e_candidate
 from openpilot.starpilot.longitudinal.cruise_ceiling import select_cruise_ceiling
 from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollDown, must_slow
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
+from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -114,6 +115,7 @@ class LongitudinalPlanner:
     self.downhill_coast = DownhillCoast()  # plannerd refreshes its settings; off by default
     self.roll_down = RollDown()  # Coast to Lower Speeds; plannerd refreshes it; off by default
     self.dash_speed = DashSpeedRatio(dt)  # Match Dashboard Speed; plannerd refreshes it
+    self.highway_follow = HighwayFollow()  # Closer Highway Following; plannerd refreshes it; no change until then
     self.allow_throttle = True
     self.cruise_ceiling_mps = math.inf
 
@@ -189,7 +191,7 @@ class LongitudinalPlanner:
       if human_acceleration.applies(sm['selfdriveState'].personality):
         bosch_a_mpc['acceleration_max'] = human_acceleration.cap(human_accel_base, v_cruise, v_ego)
     # ---- end BOSCH-A HOOK ----
-    self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality, **bosch_a_mpc)
+    self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality, **bosch_a_mpc, **self.highway_follow.mpc_args())
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)

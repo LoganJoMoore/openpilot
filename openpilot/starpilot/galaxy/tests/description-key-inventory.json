@@ -478,5 +478,6 @@
   "CoastDownhills",
   "DownhillSpeedSurplus",
   "CoastToLowerSpeed",
-  "MatchDashSpeed"
+  "MatchDashSpeed",
+  "HighwayFollowReduction"
 ]
