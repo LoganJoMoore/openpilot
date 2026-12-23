@@ -41,6 +41,8 @@ def main():
   # Coast Downhills. Not with ICBM: there the stock ACC does the braking.
   downhill_available = CP.openpilotLongitudinalControl and not (icbm_planner or CP.passive or CP.dashcamOnly or CP.notCar)
   downhill_read_ns = -1_000_000_000
+  if downhill_available:
+    longitudinal_planner.dash_speed.restore(params, CP.carFingerprint)
   conditional = ConditionalPlannerHost(params) if feature_enabled(params, CP, 'conditional', os.environ) else None
   slc = SavedSlcLifecycle(params, CP, os.environ) if slc_transport_capable(CP, os.environ) else None
   native_inputs = ['carControl', 'carState', 'controlsState', 'vehicleParameters', 'radarState', 'modelV2', 'selfdriveState']
@@ -70,6 +72,8 @@ def main():
         longitudinal_planner.downhill_coast.refresh(params)
         longitudinal_planner.roll_down.refresh(params)
         longitudinal_planner.dash_speed.refresh(params)
+        if not replay:
+          longitudinal_planner.dash_speed.persist(params)
         longitudinal_planner.highway_follow.refresh(params)
       sm.update()
       if sm.updated['modelV2']:

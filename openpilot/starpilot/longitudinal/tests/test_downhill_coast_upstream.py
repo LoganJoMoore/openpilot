@@ -200,7 +200,7 @@ def test_higher_speed_limit_caps_the_allowance():
 def test_upstream_process_refreshes_the_setting(available, monkeypatch, tmp_path):
   (tmp_path / KEY).write_bytes(b'1')
   (tmp_path / SURPLUS_KEY).write_bytes(b'5.0')
-  cp = SimpleNamespace(brand='test', openpilotLongitudinalControl=available, passive=False, dashcamOnly=False, notCar=False)
+  cp = SimpleNamespace(brand='test', carFingerprint='TEST_CAR', openpilotLongitudinalControl=available, passive=False, dashcamOnly=False, notCar=False)
   owner = SimpleNamespace(downhill_coast=DownhillCoast(), roll_down=RollDown(), dash_speed=DashSpeedRatio(), highway_follow=HighwayFollow())
   sm = Mock()
   sm.update.side_effect = InterruptedError

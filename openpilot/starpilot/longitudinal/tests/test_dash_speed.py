@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.common.constants import CV
-from openpilot.starpilot.longitudinal.dash_speed import KEY, MIN_SPEED, RATIO_MAX, DashSpeedRatio, read_enabled
+from openpilot.starpilot.longitudinal.dash_speed import KEY, MIN_SPEED, RATIO_KEY, RATIO_MAX, DashSpeedRatio, read_enabled
 from openpilot.starpilot.longitudinal.tests.test_downhill_coast_upstream import new_planner, pitch
 from openpilot.starpilot.longitudinal.set_speed_assist.tests.test_planner_hook import make_frame
 
@@ -76,3 +76,72 @@ def test_planner_holds_the_dashboard_on_the_set_speed():
   assert dash == pytest.approx(72., abs=.3)
   v_old, dash_old = hold(False)
   assert v_old == pytest.approx(72., abs=.3) and dash_old == pytest.approx(72. * RATIO, abs=.3)  # the reported gap
+
+
+class SavedParams:
+  def __init__(self, root):
+    self.root, self.writes = root, 0
+
+  def get_param_path(self, key):
+    return self.root / key
+
+  def put(self, key, value):
+    self.writes += 1
+    (self.root / key).write_text(value)
+
+
+def learned():
+  owner = tracker()
+  owner.fingerprint = 'CRV'
+  for _ in range(400):
+    owner.update(30., 30. * RATIO, 0.)
+  return owner
+
+
+def test_next_drive_starts_with_the_saved_ratio_and_keeps_adjusting(tmp_path):
+  params = SavedParams(tmp_path)
+  learned().persist(params, 100.)
+  owner = tracker()
+  owner.restore(params, 'CRV')
+  assert owner.to_planner(40. * MPH) == pytest.approx(40. * MPH / RATIO, rel=1e-4)  # before any learning, below MIN_SPEED too
+  owner.update(30., 30. * 1.05, 0.)
+  assert owner.ratio == pytest.approx(RATIO, abs=.0005)  # one odd sample barely moves it
+  for _ in range(4000):
+    owner.update(30., 30. * 1.01, 0.)
+  assert owner.ratio == pytest.approx(1.01, abs=.001)
+
+
+@pytest.mark.parametrize('raw', [None, b'', b'CRV:', b'CRV:nan', b'CRV:1.2', b'CRV:x', b'1.03', b'OTHER:1.03', b'\xff:1.03'])
+def test_missing_bad_or_other_car_value_starts_fresh(tmp_path, raw):
+  if raw is not None:
+    (tmp_path / RATIO_KEY).write_bytes(raw)
+  owner = tracker()
+  owner.restore(SavedParams(tmp_path), 'CRV')
+  assert owner.ratio == 1. and owner.samples == 0
+
+
+def test_saves_only_a_warmed_changed_ratio_once_a_minute(tmp_path):
+  params = SavedParams(tmp_path)
+  cold = tracker()
+  cold.fingerprint = 'CRV'
+  cold.update(30., 30. * RATIO, 0.)
+  cold.persist(params, 0.)
+  assert params.writes == 0
+  owner = learned()
+  owner.persist(params, 0.)
+  owner.persist(params, 500.)  # unchanged
+  owner.ratio += .01
+  owner.persist(params, 30.)   # too soon
+  assert params.writes == 1
+  owner.persist(params, 61.)
+  assert params.writes == 2
+  owner.enabled, owner.ratio = False, 1.
+  owner.persist(params, 500.)
+  assert params.writes == 2
+
+
+def test_a_failed_save_does_not_stop_the_planner(tmp_path):
+  class Broken(SavedParams):
+    def put(self, key, value):
+      raise KeyError(key)
+  learned().persist(Broken(tmp_path), 0.)

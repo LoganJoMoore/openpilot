@@ -198,7 +198,7 @@ def test_ordinary_cruise_when_not_allowed(case):
 @pytest.mark.parametrize('available', [True, False])
 def test_upstream_process_refreshes_the_setting(available, monkeypatch, tmp_path):
   (tmp_path / ROLL_KEY).write_bytes(b'1')
-  cp = SimpleNamespace(brand='test', openpilotLongitudinalControl=available, passive=False, dashcamOnly=False, notCar=False)
+  cp = SimpleNamespace(brand='test', carFingerprint='TEST_CAR', openpilotLongitudinalControl=available, passive=False, dashcamOnly=False, notCar=False)
   owner = SimpleNamespace(downhill_coast=DownhillCoast(), roll_down=RollDown(), dash_speed=DashSpeedRatio(), highway_follow=HighwayFollow())
   sm = Mock()
   sm.update.side_effect = InterruptedError

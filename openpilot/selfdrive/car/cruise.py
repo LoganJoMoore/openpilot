@@ -146,6 +146,7 @@ class VCruiseHelper:
     self.slc_pcm = False  # live Speed Limit Controller writes SET on that Tesla
     self.intervals = CruiseIntervals()
     self.low_speed_on_set = False
+    self.match_dash = False  # Match Dashboard Speed: SET takes the dashboard's number; card keeps it current
     self.v_cruise_kph = V_CRUISE_UNSET
     self.v_cruise_cluster_kph = V_CRUISE_UNSET
     self.v_cruise_kph_last = 0
@@ -162,6 +163,18 @@ class VCruiseHelper:
     self.slc_wheel_press: SlcWheelContext | None = None
     self.slc_wheel_tap: SlcWheelContext | None = None
     self.slc_stop_kph: float | None = None  # SLC's limit plus offset; a step never skips over it
+
+  def current_speed_kph(self, CS, is_metric: bool) -> float:
+    """The speed SET takes: vEgo, or with match_dash the whole number the dashboard shows when it is plausible."""
+    if self.match_dash:
+      dash, wheel = float(CS.vEgoCluster), float(CS.vEgo)
+      if math.isfinite(dash) and math.isfinite(wheel) and wheel > 0. and 0.9 <= dash / wheel <= 1.1:
+        return float(round(dash * CV.MS_TO_KPH)) if is_metric else round(round(dash * CV.MS_TO_MPH) * CV.MPH_TO_KPH, 1)
+    return CS.vEgo * CV.MS_TO_KPH
+
+  def _fresh_set_kph(self, CS, is_metric: bool, floor: float):
+    speed = float(np.clip(self.current_speed_kph(CS, is_metric), floor, V_CRUISE_MAX))
+    return round(speed, 1) if self.match_dash else int(round(speed))
 
   @property
   def floor_kph(self) -> float:
@@ -379,7 +392,7 @@ class VCruiseHelper:
 
     # If set is pressed while overriding, clip cruise speed to minimum of vEgo
     if CS.gasPressed and button_type in (ButtonType.decelCruise, ButtonType.setCruise):
-      self.v_cruise_kph = max(self.v_cruise_kph, CS.vEgo * CV.MS_TO_KPH)
+      self.v_cruise_kph = max(self.v_cruise_kph, self.current_speed_kph(CS, is_metric))
 
     self.v_cruise_kph = np.clip(round(self.v_cruise_kph, 1), self.floor_kph, V_CRUISE_MAX)
     self.v_cruise_cluster_kph = self.v_cruise_kph
@@ -474,12 +487,12 @@ class VCruiseHelper:
       self.apply_slc_target(slc_target_mps, is_metric)
       return True
     elif keep_speed and CS.vEgo * CV.MS_TO_KPH >= V_CRUISE_MIN:
-      self.v_cruise_kph = int(round(np.clip(CS.vEgo * CV.MS_TO_KPH, V_CRUISE_MIN, V_CRUISE_MAX)))
+      self.v_cruise_kph = self._fresh_set_kph(CS, is_metric, V_CRUISE_MIN)
     else:
       floor = validated_initial_cruise_speed(initial_speed)
       if self.low_speed_on_set and math.isfinite(self.CP.minEnableSpeed):
         floor = max(V_CRUISE_MIN, math.ceil(self.CP.minEnableSpeed * CV.MS_TO_KPH))
-      self.v_cruise_kph = int(round(np.clip(CS.vEgo * CV.MS_TO_KPH, floor, V_CRUISE_MAX)))
+      self.v_cruise_kph = self._fresh_set_kph(CS, is_metric, floor)
 
     self.v_cruise_cluster_kph = self.v_cruise_kph
     return False

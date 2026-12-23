@@ -57,6 +57,14 @@ def init_late(card):
   card.set_speed_assist = read_set_speed_assist(card.params)
   card.engage_speed_mph = read_engage_speed_mph(card.params)
   card.stock_planner = not read_selection(card.params).starpilot  # latched for the drive, as plannerd reads it
+  card.match_dash_speed = read_match_dash(card)
+
+
+def read_match_dash(card) -> bool:
+  """SET takes the dashboard speed only where the planner also holds it: upstream planner, openpilot-owned set speed."""
+  from openpilot.starpilot.longitudinal.dash_speed import read_enabled
+  return bool(getattr(card, 'stock_planner', False) and card.CP.openpilotLongitudinalControl and not card.CP.pcmCruise and
+              read_enabled(card.params))
 
 
 def refresh(card):
@@ -64,6 +72,7 @@ def refresh(card):
   card.engage_at_set_speed = read_engage_at_set_speed(card.params)
   card.set_speed_assist = read_set_speed_assist(card.params)
   card.engage_speed_mph = read_engage_speed_mph(card.params)
+  card.match_dash_speed = read_match_dash(card)
 
 
 def slc_cp(card):

@@ -903,6 +903,7 @@ class Car:
       helper.apply_slc_target(target, self.is_metric)
 
   def update_cruise_speed(self, CS, pending=None, *, wheel_context: SlcWheelContext | None = None):
+    self.v_cruise_helper.match_dash = getattr(self, 'match_dash_speed', False)
     self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric, pending,
                                        slc_enabled=getattr(self, 'slc_control_enabled', getattr(self, 'slc_replay', False)),
                                        wheel_context=wheel_context)
