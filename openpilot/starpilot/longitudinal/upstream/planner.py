@@ -9,7 +9,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.starpilot.longitudinal.upstream.mpc import LongitudinalMpc, LongitudinalPlanSource
+from openpilot.starpilot.longitudinal.upstream.mpc import LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW
 from openpilot.starpilot.longitudinal.upstream.mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
@@ -21,7 +21,9 @@ from openpilot.starpilot.longitudinal.set_speed_assist.hook import e2e_candidate
 from openpilot.starpilot.longitudinal.cruise_ceiling import select_cruise_ceiling
 from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollDown, must_slow
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
-from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow
+from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
+from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
+from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -116,6 +118,8 @@ class LongitudinalPlanner:
     self.roll_down = RollDown()  # Coast to Lower Speeds; plannerd refreshes it; off by default
     self.dash_speed = DashSpeedRatio(dt)  # Match Dashboard Speed; plannerd refreshes it
     self.highway_follow = HighwayFollow()  # Closer Highway Following; plannerd refreshes it; no change until then
+    self.cruise_trim = CruiseTrim(dt)
+    self.cruise_in_charge = False
     self.allow_throttle = True
     self.cruise_ceiling_mps = math.inf
 
@@ -220,8 +224,12 @@ class LongitudinalPlanner:
     roll_accel = self.roll_accel(sm, v_cruise, ceiling, blocked=bool(
       reset_state or self.fcw or output_should_stop_mpc or output_should_stop_e2e))
 
+    trim = self.cruise_trim.update(v_cruise, v_ego, float(sm['carState'].aEgo), cruising=self.cruise_in_charge, allowed=bool(
+      not reset_state and ceiling.effective_mps is None and not sm['controlsState'].forceDecel and
+      not (sm['carState'].gasPressed or sm['carState'].brakePressed)))
+
     a_cruise_prev = self.a_cruise  # Set Speed Assist's floor takes last frame's cruise candidate
-    self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise, v_ego,
+    self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise + trim, v_ego,
                                      self.a_cruise, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle,
                                      predicted_speed=(self.v_desired_filter.x if ceiling.effective_mps is None and
@@ -254,12 +262,19 @@ class LongitudinalPlanner:
         lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, target=float(output_a_target_mpc),
         v_ego=v_ego, stopping=bool(output_should_stop_mpc), standstill=bool(sm['carState'].standstill),
         reset_state=bool(reset_state), fcw=bool(self.fcw), floor=False)
+      if self.bosch_a_long.stock_feel and not (reset_state or self.fcw or output_should_stop_mpc or self.bosch_a_long.emergency):
+        t_follow = follow_time(get_T_FOLLOW(sm['selfdriveState'].personality), v_ego, self.highway_follow.reduction)
+        model_leads, model_v = sm['modelV2'].leadsV3, sm['modelV2'].velocity.x
+        camera_v = (v_ego + float(model_leads[0].v[0]) - float(model_v[0])
+                    if len(model_leads) and model_leads[0].prob > .5 and len(model_leads[0].v) and len(model_v) else None)
+        lead_a = far_lead_floor((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(lead_a), v_ego, t_follow, camera_v)
     candidates = [(lead_a, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     if sm['selfdriveState'].experimentalMode:
       candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
+    self.cruise_in_charge = self.mpc.source == LongitudinalPlanSource.cruise
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
     # ---- BOSCH-A HOOK 3/3: last shapers before the final clip, in StarPilot's order (HumanAcceleration cap, then
     # the Stock Brake Feel step). Inert on any car that is not a verified Bosch-A Honda. ----
@@ -274,6 +289,8 @@ class LongitudinalPlanner:
       self.a_cruise = min(self.a_cruise, get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise, v_ego,
                                                           self.a_cruise, steer_angle_without_offset, self.CP,
                                                           self.dt, accel_coast, self.allow_throttle, jerk_limit=False))
+    if self.bosch_a_long is not None and self.bosch_a_long.stock_feel and not reset_state:
+      output_a_target = near_lead_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego)
     if self.bosch_a_long is not None:
       output_a_target = self.bosch_a_long.step(
         lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, prev=float(a_prev),

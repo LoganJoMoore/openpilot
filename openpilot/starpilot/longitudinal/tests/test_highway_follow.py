@@ -20,14 +20,24 @@ PERSONALITIES = {log.LongitudinalPersonality.relaxed: 1.75, log.LongitudinalPers
 def test_city_speed_is_unchanged_and_highway_is_shorter(base):
   assert follow_time(base, 0., MAX_REDUCTION) == follow_time(base, FADE_SPEED[0], MAX_REDUCTION) == base
   assert follow_time(base, FADE_SPEED[1], .15) == follow_time(base, 40., .15) == pytest.approx(base - .15)
-  assert follow_time(base, 40., MAX_REDUCTION) == pytest.approx(base - .25)
+  assert follow_time(base, 40., .25) == pytest.approx(base - .25)
+  assert follow_time(base, 40., MAX_REDUCTION) == pytest.approx(max(1., base - .5))
 
 
-def test_fade_never_shrinks_the_gap_in_meters_as_speed_rises():
+@pytest.mark.parametrize('reduction', np.linspace(.05, MAX_REDUCTION, 10))
+def test_fade_never_shrinks_the_gap_in_meters_as_speed_rises(reduction):
   speeds = np.linspace(0., 45., 451)
   for base in PERSONALITIES.values():
-    gaps = [v * follow_time(base, v, MAX_REDUCTION) for v in speeds]
-    assert np.all(np.diff(gaps) > 0.)
+    gaps = [v * follow_time(base, v, reduction) for v in speeds]
+    assert np.all(np.diff(gaps) > -1e-9)
+
+
+def test_settings_up_to_the_old_maximum_are_unchanged():
+  for base in PERSONALITIES.values():
+    for reduction in (.05, .1, .15, .2, .25):
+      for v in np.linspace(0., 45., 451):
+        share = min(1., max(0., (v - FADE_SPEED[0]) / (FADE_SPEED[1] - FADE_SPEED[0])))
+        assert follow_time(base, v, reduction) == pytest.approx(max(1., base - reduction * share))
 
 
 def test_never_below_one_second_and_bad_values_change_nothing():
@@ -43,7 +53,7 @@ def test_saved_value(tmp_path):
   params = Params(str(tmp_path))
   path = params.get_param_path(KEY)
   assert read_reduction(params) == DEFAULT
-  for raw, expected in ((b'0.0', 0.), (b'0.25', .25), (b'0.3', 0.), (b'-0.1', 0.), (b'nan', 0.), (b'x', 0.), (b'', 0.)):
+  for raw, expected in ((b'0.0', 0.), (b'0.25', .25), (b'0.5', .5), (b'0.55', 0.), (b'-0.1', 0.), (b'nan', 0.), (b'x', 0.), (b'', 0.)):
     with open(path, 'wb') as f:
       f.write(raw)
     assert read_reduction(params) == expected
@@ -93,11 +103,11 @@ def test_setting_row_works_while_driving(tmp_path, starpilot_planner):
 
   current = row()
   assert current.available is not starpilot_planner
-  assert (float(current.value), current.minimum, current.maximum, current.step, current.unit) == (.15, 0., .25, .05, 's')
+  assert (float(current.value), current.minimum, current.maximum, current.step, current.unit) == (.15, 0., .5, .05, 's')
   if starpilot_planner:
     return
-  assert owner.apply(FeatureSettingsRequest(KEY, current.source, '0.25', vehicle_fingerprint='TEST_CAR'))
-  assert read_reduction(params) == .25
-  assert not owner.apply(FeatureSettingsRequest(KEY, row().source, '0.3', vehicle_fingerprint='TEST_CAR'))
+  assert owner.apply(FeatureSettingsRequest(KEY, current.source, '0.5', vehicle_fingerprint='TEST_CAR'))
+  assert read_reduction(params) == .5
+  assert not owner.apply(FeatureSettingsRequest(KEY, row().source, '0.55', vehicle_fingerprint='TEST_CAR'))
   assert owner.apply(FeatureSettingsRequest(KEY, row().source, '0', vehicle_fingerprint='TEST_CAR'))
   assert read_reduction(params) == 0.

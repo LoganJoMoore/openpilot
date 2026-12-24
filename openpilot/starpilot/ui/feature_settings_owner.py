@@ -1431,8 +1431,9 @@ class FeatureSettingsOwner:
       follow_row = self._number_row(HIGHWAY_FOLLOW_KEY, "Closer Highway Following",
                                     downhill_allowed and self._value(PLANNER_SELECTION_KEY)[0] != "1")
       rows.append(replace(follow_row, reason=follow_row.reason or
-                          "Shortens the following time above 60 mph for every personality, fading in from 45 mph and never " +
-                          "below 1 second. 0 is no change. Upstream planner only. Changes apply while driving."))
+                          "Shortens the following time at highway speeds for every personality, fading in from 45 mph and never " +
+                          "below 1 second, which Aggressive reaches at 0.25 and Standard at 0.45. 0 is no change. " +
+                          "Upstream planner only. Changes apply while driving."))
       rows.append(self._bool_row(LOW_SPEED_CRUISE_ON_SET, "Low-Speed Cruise Start", self.authority("preferences"),
                                 reason="Lets StarPilot SET at your current speed down to the vehicle’s minimum engagement speed. " +
                                        "Factory cruise still uses the car’s minimum speed."))
