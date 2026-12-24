@@ -16,6 +16,12 @@ def _no_source_dwell(monkeypatch):
   monkeypatch.setattr(radar_mod, 'LEAD_STAB_DWELL', False)
 
 
+@pytest.fixture(autouse=True)
+def _no_lead_range(monkeypatch):
+  # These tests pin the stages before XCP_LEAD_RANGE (test_xcp_lead_range.py), which sets the final range.
+  monkeypatch.setattr(radar_mod, 'XCP_LEAD_RANGE', False)
+
+
 KALMAN_PARAMS = KalmanParams(DT_MDL)
 
 

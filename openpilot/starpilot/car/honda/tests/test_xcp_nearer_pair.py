@@ -11,6 +11,12 @@ from openpilot.starpilot.car.honda.radar import RADAR_TO_CAMERA, Track, XcpRange
 V_EGO = 25.0
 
 
+@pytest.fixture(autouse=True)
+def _no_lead_range(monkeypatch):
+  # These tests pin the stages before XCP_LEAD_RANGE (test_xcp_lead_range.py), which sets the final range.
+  monkeypatch.setattr(radar_mod, 'XCP_LEAD_RANGE', False)
+
+
 def step(xr, xcp, point, vision, prob=0.99, active=True):
   track = Track(8, V_EGO, KalmanParams(DT_MDL))
   track.update(xcp, 0.0, -0.5, V_EGO - 0.5, True, True, hist_d_rel=point)

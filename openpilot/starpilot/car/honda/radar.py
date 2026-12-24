@@ -18,6 +18,7 @@ from openpilot.starpilot.car.honda.radar_camera_slow_bound import CameraSlowBoun
 from openpilot.starpilot.car.honda.radar_camera_witness import (CAMERA_PROB_MIN, RADAR_TO_CAMERA, TREND_SAMPLES,
                                                                CameraWitness, camera_contradiction, camera_passed_ratio,
                                                                closing_ttc, range_slope, urgent)
+from openpilot.starpilot.car.honda.radar_lead_range import LeadRange, XcpTarget
 
 if TYPE_CHECKING:
   from openpilot.selfdrive.controls.radard import KalmanParams
@@ -334,6 +335,11 @@ XCP_NP_AGREE_FRAC = 0.08
 XCP_NP_ENTER_S = 0.4
 XCP_NP_EXIT_S = 0.3
 XCP_NP_REARM_S = 3.0           # within this long after it last held it re-enters at once: the firmware flips one lead between two slots
+#   XCP_LEAD_RANGE: pick leadOne's XCP target by the median of the three sources and filter its range (radar_lead_range.py has the design and
+#     the evidence; replay only, not road tested). Runs after everything above, dRel only. False = prior behavior.
+XCP_LEAD_RANGE: bool = True
+XCP_LR_VISION_PROB_MIN = 0.5
+XCP_LR_MIN_AGE = 2
 #   XCP_VISION_CORROBORATE (CR-V road evidence: route 1d0dbbb037cf4572/0000001b--4ca2d7548e t=3984-4008, 66-75 mph behind one lead). The camera
 #     list point read the lead 12-17 m short (56 m, then 52-61 m) while XCP and the vision lead agreed (XCP 68.5 / vision 68.7). The lock held only
 #     on the exit band (dd 9.0 of max 10.1); when the firmware moved op_track_id from slot 7 to slot 12 (t=3986.46, 3990.76) the lock dropped and
@@ -941,6 +947,7 @@ class XcpRangeAuthority:
     self.near_pair = [False, False]                            # XCP_NEARER_PAIR holds; also for replay/debug
     self.near_pair_t = [0.0, 0.0]                              # s the enter (or, while it holds, the exit) condition has lasted
     self.near_pair_last = [-math.inf, -math.inf]               # self._t when it last held
+    self.lead_range = LeadRange(dt)                            # XCP_LEAD_RANGE, leadOne only
     self.kin_ramp = [False, False]                             # for replay/debug: this cycle's vRel/vLead/vLeadK/aLeadK are mid-ramp
 
   @staticmethod
@@ -1183,8 +1190,41 @@ class XcpRangeAuthority:
       h.append((self._t, float(model_leads[0].x[0])))
       while h and self._t - h[0][0] > LEAD_STAB_STOP_WINDOW_S:
         h.popleft()
-    return [self._kin_blend(index, self._blend(index, self._bridge_lead(index, lead, tracks, snapshot, v_ego), tracks, model_leads, model_v_ego))
-            for index, lead in enumerate(output)]
+    out = [self._kin_blend(index, self._blend(index, self._bridge_lead(index, lead, tracks, snapshot, v_ego), tracks, model_leads, model_v_ego))
+           for index, lead in enumerate(output)]
+    if XCP_LEAD_RANGE and model_leads is not None:
+      out[0] = self._lead_range(out[0], tracks, snapshot, model_leads)
+    return out
+
+  def _lead_range(self, lead: dict[str, Any], tracks: dict[int, Track], snapshot, model_leads) -> dict[str, Any]:
+    """XCP_LEAD_RANGE: the picked and filtered dRel for leadOne. The blend state above keeps running on its own range."""
+    if not lead.get('present', False):
+      self.lead_range.reset()
+      return lead
+    m = model_leads[0]
+    vision = (float(m.x[0]) - RADAR_TO_CAMERA, -float(m.y[0])) if float(m.prob) > XCP_LR_VISION_PROB_MIN else None
+    if vision is not None and not all(math.isfinite(x) for x in vision):
+      vision = None
+    # the range history stays on the camera-list series while XCP holds the track's dRel
+    points = [(t.range_history[-1], float(t.yRel)) for t in tracks.values() if t.range_history and math.isfinite(t.range_history[-1])]
+    targets = []
+    for t in (snapshot or {}).get('targets') or ():
+      try:
+        x = XcpTarget((t.get('slot'), t.get('rtid', t.get('radar_track_id'))), float(t['dRel_m']), float(t['yRel_m']), float(t['vRel_mps']))
+        fresh = float(t.get('kin_age_ms', math.inf)) <= XCP_ASSIST_MAX_KIN_AGE_MS and int(t.get('age', 0)) >= XCP_LR_MIN_AGE
+      except (AttributeError, KeyError, TypeError, ValueError):
+        continue
+      if fresh and x.d > 1.0 and t.get('stage') == 'measured' and not _xcp_flags_reject(t) and all(math.isfinite(v) for v in x[1:]):
+        targets.append(x)
+    track = tracks.get(int(lead.get('radarTrackId', -1))) if lead.get('radar', False) else None
+    # without a list point: the source's own range (d_src), not the blended or dwell-held dRel, or a cut-in would pass two ramps in a row
+    base_d = track.range_history[-1] if track is not None and track.range_history else self.d_src[0]
+    d = self.lead_range.update(lead, base_d, points, targets, vision)
+    if d == lead['dRel']:
+      return lead
+    lead = dict(lead)
+    lead['dRel'] = d
+    return self._stop_bound(0, lead, model_leads)
 
 
 def weak_lead_distance_ratio(track: Track, lead: capnp._DynamicStructReader, model_v_ego: float) -> float:
