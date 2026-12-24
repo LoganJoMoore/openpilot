@@ -234,6 +234,7 @@ class TestUpstreamPlanner(unittest.TestCase):
     stock = upstream(BOSCH_A)
     self.assertIsNotNone(stock.bosch_a_long)
     self.assertTrue(stock.bosch_a_long.stock_feel)
+    stock.pedal_smoothing.limit_rise = lambda prev, target, *args, **kwargs: target  # tested in test_pedal_smoothing
     seen = []
     original = stock.bosch_a_long.step
     def spy(**kwargs):

@@ -100,6 +100,9 @@ class LongitudinalPlanner:
     # Bosch-A brake release smoothing + short plan read-ahead (always on for Bosch-A Hondas; bosch_a_release.py).
     from openpilot.starpilot.longitudinal.bosch_a_release import BoschARelease
     self.bosch_a_release = BoschARelease(CP, dt)
+    # Less gas / brake back-and-forth (always on for Bosch-A Hondas, radar on or vision-only; pedal_smoothing.py).
+    from openpilot.starpilot.longitudinal.pedal_smoothing import PedalSmoothing
+    self.pedal_smoothing = PedalSmoothing(CP, dt)
     # Bosch-A stop hold + no gas inside the stop gap (always on for Bosch-A Hondas with the radar; bosch_a_stop_gap.py).
     from openpilot.starpilot.longitudinal.bosch_a_stop_gap import BoschAStopGap
     self.bosch_a_stop_gap = BoschAStopGap(CP, dt)
@@ -126,6 +129,7 @@ class LongitudinalPlanner:
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
     self.output_a_target = init_a
+    self.a_command = init_a  # output_a_target after the command filter: what the car gets, never fed back into the plan
     self.output_should_stop = False
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -187,15 +191,16 @@ class LongitudinalPlanner:
     # ---- BOSCH-A HOOK 2/3: HumanFollowing lead paths and the HumanAcceleration MPC cap (StarPilot planner: the
     # mpc.update call). Empty (stock call) unless the car passes human_following.enabled_for. ----
     bosch_a_mpc = {}
+    mpc_radar_state = self.pedal_smoothing.radar_state(sm['radarState'], v_ego)
     if self.bosch_a_model_leads is not None:
       human_following, human_acceleration, qualified_model_leads, clock_ns = self.bosch_a_human
       human_accel_base = ACCEL_MAX if sm['selfdriveState'].experimentalMode else get_max_accel(v_ego)
       model = qualified_model_leads(sm, clock_ns(), self.bosch_a_model_leads)
-      bosch_a_mpc = {'lead_paths': human_following.upstream_lead_paths(model, sm['radarState'], self.mpc.x0[1])}
+      bosch_a_mpc = {'lead_paths': human_following.upstream_lead_paths(model, sm['radarState'], self.mpc.x0[1], mpc_radar_state)}
       if human_acceleration.applies(sm['selfdriveState'].personality):
         bosch_a_mpc['acceleration_max'] = human_acceleration.cap(human_accel_base, v_cruise, v_ego)
     # ---- end BOSCH-A HOOK ----
-    self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality, **bosch_a_mpc, **self.highway_follow.mpc_args())
+    self.mpc.update(mpc_radar_state, personality=sm['selfdriveState'].personality, **bosch_a_mpc, **self.highway_follow.mpc_args())
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -298,12 +303,19 @@ class LongitudinalPlanner:
         standstill=bool(sm['carState'].standstill), reset_state=bool(reset_state), fcw=bool(self.fcw))
     output_a_target = self.bosch_a_release.smooth(float(a_prev), float(output_a_target),
                                                  reset=bool(reset_state or sm['carState'].standstill))
+    output_a_target = self.pedal_smoothing.limit_rise(float(a_prev), float(output_a_target), v_ego,
+                                                      bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker),
+                                                      reset=bool(reset_state or sm['carState'].standstill))
     output_a_target, self.output_should_stop = self.bosch_a_stop_gap.step(
       lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, target=float(output_a_target),
       should_stop=bool(self.output_should_stop), v_ego=v_ego, standstill=bool(sm['carState'].standstill),
       reset_state=bool(reset_state))
     # ---- end BOSCH-A HOOK ----
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, self.accel_ceiling)
+    self.a_command = self.pedal_smoothing.output(
+      float(self.output_a_target), v_ego, (sm['radarState'].leadOne, sm['radarState'].leadTwo),
+      lead_in_charge=self.mpc.source not in (LongitudinalPlanSource.cruise, LongitudinalPlanSource.e2e),
+      reset=bool(reset_state or self.fcw or self.output_should_stop or sm['carState'].standstill))
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 
@@ -368,7 +380,7 @@ class LongitudinalPlanner:
     longitudinalPlan.longitudinalPlanSource = self.mpc.source
     longitudinalPlan.fcw = self.fcw
 
-    longitudinalPlan.aTarget = float(self.output_a_target)
+    longitudinalPlan.aTarget = float(self.a_command)
     longitudinalPlan.shouldStop = bool(self.output_should_stop)
     longitudinalPlan.allowBrake = True
     longitudinalPlan.allowThrottle = bool(self.allow_throttle)
