@@ -3,12 +3,12 @@
 The Accord on the angle-loop EPS firmware (39990-TVA,A16x / A34x) takes the angle it publishes on 0x14A as its setpoint,
 and that angle is not linear in the road-wheel angle. VehicleModel steers in a centre-equivalent (linear) angle with one
 steer ratio, so latcontrol_angle maps its angle through this table before sending it. The modified-EPS angle mode
-(meps/) steers in the EPS's own rack-linear angle and needs no map.
+(meps/) steers in the EPS's own rack-linear angle and needs no map, except a small measured one on the 5G CR-V.
 """
 
 import math
 
-from opendbc.car.honda.values import HondaFlags
+from opendbc.car.honda.values import CAR, HondaFlags
 
 
 def _piecewise(x, xp, fp):
@@ -105,6 +105,21 @@ def get_honda_vgr_inverse(flags, understeer_correction=False):
   if understeer_correction:
     return ACCORD_ANGLE_LOOP_FIRMWARE_VGR_LINEAR_BP, ACCORD_ANGLE_LOOP_FIRMWARE_VGR_ANGLE_BP
   return ACCORD_ANGLE_LOOP_MEASURED_VGR_LINEAR_BP, ACCORD_ANGLE_LOOP_MEASURED_VGR_ANGLE_BP
+
+
+# 5G CR-V on the modified-EPS angle mode. The EPS angle (0x6A2) is rack-linear, but the car's path is not linear in it: the
+# gyro's curvature over the angle-based one (steady wheel, eight routes, 2026-12-15..23) is 1.00 at 15-40 deg, 1.05 at 40-80,
+# 1.05 at 80-120, 1.07 at 120-170, 1.07 at 170-250 and 1.06 past that, the same left and right. Without it tight turns were
+# driven 5-7 % tighter than asked and controlsState.curvature did not show it. Kept a little under the measurement.
+CRV_5G_MEPS_GAIN_BP = [0., 30., 60., 100., 145., 250., 500.]
+CRV_5G_MEPS_GAIN = [1.0, 1.0, 1.04, 1.05, 1.06, 1.065, 1.065]
+CRV_5G_MEPS_ANGLE_BP = [float(a) for a in range(501)]
+CRV_5G_MEPS_LINEAR_BP = [a * _piecewise(a, CRV_5G_MEPS_GAIN_BP, CRV_5G_MEPS_GAIN) for a in CRV_5G_MEPS_ANGLE_BP]
+
+
+def get_meps_vgr_inverse(car_fingerprint):
+  """The measured curvature map of a car on the modified-EPS angle mode, or None (only the 5G CR-V has one)."""
+  return (CRV_5G_MEPS_LINEAR_BP, CRV_5G_MEPS_ANGLE_BP) if car_fingerprint == CAR.HONDA_CRV_5G else None
 
 
 # Two coordinates, and it matters which one a value is in:

@@ -46,7 +46,11 @@ def test_angle_profile_car_uses_the_plain_vehicle_model_when_linear(candidate, f
     cs = types.SimpleNamespace(steeringAngleDeg=0., vEgo=v, steeringPressed=False, steeringRateDeg=0.)
     return lac.update(True, cs, vm, params, False, k, False, 0.)[1]
   for v, k in ((5., 0.02), (15., 0.004), (30., -0.001)):
-    assert desired(k, v) == pytest.approx(math.degrees(vm.get_steer_from_curvature(-k, v, 0.)))
+    linear = math.degrees(vm.get_steer_from_curvature(-k, v, 0.))
+    if candidate == CAR.HONDA_CRV_5G and abs(linear) > 30.:  # its measured map (steer_ratio.py) turns the wheel a little less
+      assert 0.94 < desired(k, v) / linear < 1.0
+    else:
+      assert desired(k, v) == pytest.approx(linear)
   # paramsd's live ratio carries straight through (the VM it updates is the one passed in)
   vm.update_params(1.0, 17.0)
   assert desired(0.004, 15.) == pytest.approx(math.degrees(vm.get_steer_from_curvature(-0.004, 15., 0.)))
@@ -64,3 +68,17 @@ def test_honda_meps_angle_mode_uses_the_raw_linear_angle_without_the_vgr_table()
   cp = rdx_cp(fw=b'39990+TRW+A020\x00\x00', candidate=CAR.HONDA_CLARITY)
   lac = create_lateral_controller(cp, CarInterface(cp), 0.01, mode=None)
   assert type(lac) is LatControlAngle and lac.vgr_inverse is None
+
+
+def test_crv_5g_map_is_monotonic_small_and_reversible():
+  from opendbc.car.honda.steer_ratio import get_meps_vgr_inverse, vgr_linear_to_physical, vgr_physical_to_linear
+  inverse = get_meps_vgr_inverse(CAR.HONDA_CRV_5G)
+  previous = 0.
+  for linear in range(1, 500):
+    physical = vgr_linear_to_physical(linear, inverse)
+    assert physical > previous and linear / 1.07 < physical <= linear + 1e-6
+    assert vgr_linear_to_physical(-linear, inverse) == pytest.approx(-physical)
+    assert vgr_physical_to_linear(physical, inverse) == pytest.approx(linear)
+    previous = physical
+  assert vgr_linear_to_physical(25., inverse) == pytest.approx(25.)  # highway angles are unchanged
+  assert all(get_meps_vgr_inverse(car) is None for car, _ in ANGLE_CARS if car != CAR.HONDA_CRV_5G)

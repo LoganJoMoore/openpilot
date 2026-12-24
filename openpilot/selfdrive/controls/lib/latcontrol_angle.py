@@ -3,7 +3,7 @@ import math
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from opendbc.car.honda.honda_meps_angle_mode import angle_mode as honda_angle_mode
-from opendbc.car.honda.steer_ratio import get_honda_vgr_inverse, vgr_linear_to_physical
+from opendbc.car.honda.steer_ratio import get_honda_vgr_inverse, get_meps_vgr_inverse, vgr_linear_to_physical
 from opendbc.car.honda.values import HondaFlags
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.starpilot.car.subaru.angle_tune import _ascent_angle_tracking_target, _ascent_low_speed_angle_target
@@ -27,9 +27,11 @@ class LatControlAngle(LatControl):
     # CP.flags bits are per brand; None (no variable-ratio rack map) leaves the angle as VehicleModel gives it. The Honda
     # modified-EPS angle mode steers in the EPS's raw (rack-linear) angle from 0x6A2, or on the Accord (gateway) from 0x14A
     # through the firmware's own map inverted (opendbc honda/meps/linear_angle.py, tva_angle.py), already linear, so no VGR
-    # table there; Ray's Accord angle-loop EPS takes the published angle and keeps it
+    # table there except the 5G CR-V's small measured one; Ray's Accord angle-loop EPS takes the published angle and keeps it
     self.honda_flags = CP.flags if CP.brand == "honda" and not honda_angle_mode(CP) else None
     self.vgr_inverse = get_honda_vgr_inverse(self.honda_flags) if self.honda_flags is not None else None
+    if CP.brand == "honda" and honda_angle_mode(CP):  # measured on the 5G CR-V: large angles turn tighter than linear
+      self.vgr_inverse = get_meps_vgr_inverse(CP.carFingerprint)
 
   def use_understeer_correction(self, enabled):
     """The HondaAngleUndersteerCorrection setting, read once at startup: the angle-loop Accord's firmware rack map."""
