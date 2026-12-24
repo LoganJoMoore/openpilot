@@ -10,7 +10,7 @@ What it adds over the shared star7 learner in bosch_longitudinal.py:
 
 Tuned on ns against the Civic gas table [0, 2] -> [0, 1600]. star7 keeps its own Civic table [-0.2, 2] -> [0, 1200] (750 until 2026-12-13)
 (Peter's call, 2026-10-22). That pairing has never been driven. Evidence here: static and unit tests only.
-The CR-V 5G also uses it, with its own calibration (CRV_CALIB: owner-archive pitch bias, other fields placeholders; see there).
+The CR-V 5G also uses it, with its own calibration (CRV_CALIB: no pitch bias, hill term scaled by the factor; see there).
 Not ported: the starpilotCarState.gasLearner* log fields (they need cereal changes).
 """
 import math
@@ -52,10 +52,16 @@ class GasLearnerCalib:
   guard_lookup_saturation: bool  # also block factor rise while the gas table (force * factor) is already saturated
   gas_hard_lo: float = HARD_LO  # gas factor floor (wind factor keeps HARD_LO)
   start_gasfactor: float = 1.0  # gas factor a fresh or version-reset learner starts from
+  scale_hill: bool = False  # the factor scales the hill term too (one gas-per-acceleration factor); hill_gain is then unused
 
 
 CIVIC_CALIB = GasLearnerCalib(CIVIC_PITCH_BIAS, CIVIC_HILL_GAS_GAIN, CIVIC_GAS_LEARN_SPEED, False)
-# CR-V 5G: pitch_bias 0.021 rad (+1.2 deg) is the owner's (Aaron's) residual pitch, median over 7 archived routes on
+# CR-V 5G, 2026-12-23: pitch_bias 0 and scale_hill. road_grade.py now takes the mount tilt out of the slope before it gets here, so
+# the old 0.021 rad allowance let the learner run only on +0.1..+4.1 % grades. There the unscaled hill term over-delivers, and the
+# factor was driven from 1.0 to 0.40 (route 00000028), leaving almost no gas on descents: asked +0.27 m/s^2, got -0.06 at 20:00.
+# Fit on that drive (72k frames, residual 0.06 m/s^2): the car needs about 0.7 of the gas the unscaled hill term added, the same
+# ratio the flat-road request needs. On the fitted car, bias 0 + scale_hill gives +0.25 at 20:00. One drive, not road tested.
+# History of the old value: 0.021 rad (+1.2 deg) was the owner's (Aaron's) residual pitch, median over 7 archived routes on
 # GPS-level straight sections (range +0.9..+1.5 deg; reference 0000000b--bac47fd92c seg 11 33-48 s: pitch +1.31 deg,
 # GPS grade -0.02/-0.10 deg). Not yet confirmed by two opposite-direction passes over one stretch. Full-route replay
 # (0000008e, 0000008f, all engaged stretches): bias 0 / 0.013 / 0.021 end 8e at factor 0.80 / 0.71 / 0.66 and pin 8f
@@ -68,8 +74,8 @@ CIVIC_CALIB = GasLearnerCalib(CIVIC_PITCH_BIAS, CIVIC_HILL_GAS_GAIN, CIVIC_GAS_L
 # Report: docs/replays/2026-12-11-crv-gas-learner-fullroute.md.
 # hill_gain 1.0 means the hill term matches the legacy path; learn speed 150 as the Civic (no lag-free 50).
 # Evidence: static + open-loop replay only.
-CRV_PITCH_BIAS = 0.021  # rad
-CRV_CALIB = GasLearnerCalib(CRV_PITCH_BIAS, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.6)
+CRV_PITCH_BIAS = 0.0  # rad
+CRV_CALIB = GasLearnerCalib(CRV_PITCH_BIAS, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.6, scale_hill=True)
 # Odyssey 5G MMR: on the shared learner (learn speed 50, clip 0.1-3.0) the factor wound up from 0.14 to 2.95 in about
 # 16 s during the car's response lag, and the gas it then sent implied 2-6x the accel command (overshoot at 50-57 mph,
 # no driver gas; owner reported a gas slam at highway speed). pitch_bias 0.002 rad is the median device pitch on
@@ -97,7 +103,10 @@ def decay_toward_nominal(v: float) -> float:
 def gas_lookup_accel(gas_pedal_force: float, hill_brake: float, gasfactor: float, min_gas: float,
                      calib: GasLearnerCalib = CIVIC_CALIB) -> float:
   """Input to the gas table. The factor scales the flat-road offset from the gas-on threshold; the hill term is
-  added unscaled, with the Civic hill gain about the pitch bias so flat-road gas is unchanged."""
+  added unscaled, with the Civic hill gain about the pitch bias so flat-road gas is unchanged. With calib.scale_hill the
+  factor scales the hill term as well."""
+  if calib.scale_hill:
+    return (gas_pedal_force - min_gas) * gasfactor + min_gas
   hill_level = math.sin(calib.pitch_bias) * ACCELERATION_DUE_TO_GRAVITY
   return ((gas_pedal_force - hill_brake - min_gas) * gasfactor + min_gas + hill_brake +
           (calib.hill_gain - 1.0) * (hill_brake - hill_level))

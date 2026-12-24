@@ -231,7 +231,7 @@ def test_odyssey_gets_the_learner_with_its_own_calibration():
 
 
 def test_crv_and_civic_calibs_and_learner_class_unchanged():
-  assert gl.CRV_CALIB == gl.GasLearnerCalib(0.021, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.6)
+  assert gl.CRV_CALIB == gl.GasLearnerCalib(0.0, 1.0, 150.0, True, gas_hard_lo=0.3, start_gasfactor=0.6, scale_hill=True)
   assert gl.CIVIC_CALIB == gl.GasLearnerCalib(0.013, 1.1, 150.0, False)
   for car, calib in ((CAR.HONDA_CRV_5G, gl.CRV_CALIB), (CAR.HONDA_CIVIC_BOSCH, gl.CIVIC_CALIB)):
     c = owner(car)
@@ -243,3 +243,25 @@ def test_calib_cars_are_exactly_civic_crv_odyssey_and_accord_stays_shared():
   assert set(GAS_LEARNER_CALIB) == {CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G, CAR.HONDA_ODYSSEY_5G_MMR}
   accord = owner(CAR.HONDA_ACCORD)
   assert accord.civic_learner is None and accord.learner_version is None and accord.learner_start_gas == 1.0
+
+
+def test_crv_learns_on_level_and_both_slope_directions():
+  # The slope arrives with the mount tilt already removed: a level road and mild grades either way must all teach the factor.
+  for grade, learns in ((0.0, True), (0.015, True), (-0.015, True), (0.03, False), (-0.03, False)):
+    c = owner(CAR.HONDA_CRV_5G)
+    drive(c, [0.3] * 60, 0.0, pitch=grade)
+    assert c.civic_learner.learning is learns, grade
+
+
+def test_crv_low_factor_does_not_cut_the_gas_on_a_descent():
+  # Route 00000028 20:00: 62 mph, 3.7 % down, asked +0.27, factor 0.41. The unscaled hill term left no gas.
+  g = ACCELERATION_DUE_TO_GRAVITY
+  hill = -0.037 * g
+  force = 0.27 + hill + 0.12
+  old = dataclasses.replace(gl.CRV_CALIB, scale_hill=False)
+  assert gl.gas_lookup_accel(force, hill, 0.41, -0.2, old) < -0.2  # below the gas-on threshold
+  assert gl.gas_lookup_accel(force, hill, 0.41, -0.2, gl.CRV_CALIB) > -0.2
+  # level road unchanged, and the hill term follows the factor uphill too
+  assert gl.gas_lookup_accel(0.5, 0.0, 0.7, -0.2, gl.CRV_CALIB) == pytest.approx(gl.gas_lookup_accel(0.5, 0.0, 0.7, -0.2, old))
+  up = gl.gas_lookup_accel(0.8, 0.3, 0.7, -0.2, gl.CRV_CALIB) - gl.gas_lookup_accel(0.5, 0.0, 0.7, -0.2, gl.CRV_CALIB)
+  assert up == pytest.approx(0.7 * 0.3)
