@@ -318,6 +318,22 @@ LEAD_STAB_STOP_MARGIN_M = 1.0
 STOP_BOUND_CAMERA_OFFSET_M = 1.52  # camstop median published-minus-vision-x offset on vision-sourced low-speed frames (== RADAR_TO_CAMERA)
 XCP_BRIDGE_VISION_ABS_M = 6.0
 XCP_BRIDGE_VISION_FRAC = 0.15
+#   XCP_NEARER_PAIR (CR-V road evidence: route 1d0dbbb037cf4572/00000028--e0a53a2c86 26:23-26:31, 55 mph behind one lead). The firmware moved
+#     the lead to another XCP slot that read 30.5-31.5 m while the camera-list point and the vision lead agreed on 25-29 m. The gap was
+#     under the 5 m near-release, so XCP kept the range; the lead then slowed and the car closed to 13 m at 45 mph. The mirror of
+#     XCP_VISION_CORROBORATE: when the camera-list point and the vision lead agree with each other and both read nearer than XCP by
+#     more than the margin for XCP_NP_ENTER_S, the published dRel is the farther of those two. A bound only: never farther than XCP
+#     alone, vRel / accel stay XCP's, no lead is created, dropped or coasted (D-041/D-042). Entering and leaving go through the
+#     XCP_RANGE_BLEND_FRAMES blend. False = prior behavior.
+XCP_NEARER_PAIR: bool = True
+XCP_NP_MARGIN_M = 2.0          # both read nearer than XCP by more than max(this, FRAC * XCP range) to enter ...
+XCP_NP_MARGIN_FRAC = 0.06
+XCP_NP_EXIT_SCALE = 0.4        # ... and it holds until the gap is under this share of that margin
+XCP_NP_AGREE_M = 2.0           # the pair agree within max(this, FRAC * their range)
+XCP_NP_AGREE_FRAC = 0.08
+XCP_NP_ENTER_S = 0.4
+XCP_NP_EXIT_S = 0.3
+XCP_NP_REARM_S = 3.0           # within this long after it last held it re-enters at once: the firmware flips one lead between two slots
 #   XCP_VISION_CORROBORATE (CR-V road evidence: route 1d0dbbb037cf4572/0000001b--4ca2d7548e t=3984-4008, 66-75 mph behind one lead). The camera
 #     list point read the lead 12-17 m short (56 m, then 52-61 m) while XCP and the vision lead agreed (XCP 68.5 / vision 68.7). The lock held only
 #     on the exit band (dd 9.0 of max 10.1); when the firmware moved op_track_id from slot 7 to slot 12 (t=3986.46, 3990.76) the lock dropped and
@@ -922,6 +938,9 @@ class XcpRangeAuthority:
     self.dwell_hold = [False, False]                           # for replay/debug: this cycle's lead is held by the dwell
     self.kb: list[dict[str, Any]] = [self._fresh_kin(), self._fresh_kin()]  # LEAD_STAB_KIN_BLEND state
     self.d_src = [0.0, 0.0]
+    self.near_pair = [False, False]                            # XCP_NEARER_PAIR holds; also for replay/debug
+    self.near_pair_t = [0.0, 0.0]                              # s the enter (or, while it holds, the exit) condition has lasted
+    self.near_pair_last = [-math.inf, -math.inf]               # self._t when it last held
     self.kin_ramp = [False, False]                             # for replay/debug: this cycle's vRel/vLead/vLeadK/aLeadK are mid-ramp
 
   @staticmethod
@@ -1035,6 +1054,29 @@ class XcpRangeAuthority:
       return None
     return min(xcp_d, vision_d)
 
+  def _near_pair_d(self, index: int, lead: dict[str, Any], track: Track | None, model_leads) -> float | None:
+    """XCP_NEARER_PAIR: the farther of the camera-list point and the vision lead when both read nearer than XCP, or None."""
+    d = None
+    holds = self.near_pair[index]
+    if XCP_NEARER_PAIR and track is not None and track.range_history and model_leads is not None and float(model_leads[index].prob) >= CAMERA_PROB_MIN:
+      xcp_d, point_d = float(lead['dRel']), track.range_history[-1]  # the history stays on the camera-list series
+      vision_d = float(model_leads[index].x[0]) - RADAR_TO_CAMERA
+      if all(math.isfinite(x) for x in (xcp_d, point_d, vision_d)):
+        far = max(point_d, vision_d)
+        margin = max(XCP_NP_MARGIN_M, XCP_NP_MARGIN_FRAC * xcp_d) * (XCP_NP_EXIT_SCALE if holds else 1.0)
+        if abs(point_d - vision_d) <= max(XCP_NP_AGREE_M, XCP_NP_AGREE_FRAC * far) and xcp_d - far > margin:
+          d = far
+    self.near_pair_t[index] = self.near_pair_t[index] + self.dt if (d is not None) != holds else 0.0
+    rearmed = d is not None and self._t - self.near_pair_last[index] <= XCP_NP_REARM_S
+    if rearmed or self.near_pair_t[index] >= (XCP_NP_EXIT_S if holds else XCP_NP_ENTER_S) - 1e-9:
+      self.near_pair[index], self.near_pair_t[index] = d is not None, 0.0
+    if not self.near_pair[index]:
+      return None
+    if d is not None:
+      self.near_pair_last[index] = self._t
+    # a short disagreement inside the exit wait keeps the last published range, moved by the lead's vRel
+    return d if d is not None else self.pub[index]['last_d'] + float(lead['vRel']) * self.dt
+
   @staticmethod
   def _step(st: dict[str, Any], src: str, d_target: float) -> float:
     """One cycle of the source-handoff blend on state `st` (src / n / start_d / last_d); returns the published dRel."""
@@ -1061,7 +1103,9 @@ class XcpRangeAuthority:
       if LEAD_STAB_BLEND_RESET:  # a lead that returns later starts fresh, not blended from a stale start_d / n
         self.pub[index], self.ref[index] = _fresh_blend_state(), _fresh_blend_state()
       self.last_pub[index], self.pub_src[index], self.dwell_cand[index], self.dwell_n[index] = None, 'none', None, 0
+      self.near_pair[index], self.near_pair_t[index], self.near_pair_last[index] = False, 0.0, -math.inf
       return lead
+    track = None
     if not lead.get('radar', False):
       src = 'vision'
     else:
@@ -1092,9 +1136,16 @@ class XcpRangeAuthority:
     self.pub_src[index] = src
     d_g = self._guard_d(index, lead, model_leads, model_v_ego) if src == 'xcp' else None
     self.guard[index] = d_g is not None
+    tag = '+guard' if d_g is not None else ''
+    if src == 'xcp' and not self.active[index]:
+      d_np = self._near_pair_d(index, lead, track, model_leads)
+      if d_np is not None and (d_g is None or d_np < d_g):
+        d_g, tag = d_np, '+pair'
+    else:
+      self.near_pair[index], self.near_pair_t[index] = False, 0.0
     self.src[index] = src
     d_ref = self._step(ref, src, d_x)  # what the authority publishes without the guard
-    d = self._step(pub, src + '+guard' if d_g is not None else src, d_x if d_g is None else d_g)
+    d = self._step(pub, src + tag, d_x if d_g is None else d_g)
     d = min(d, d_ref)  # a bound: never farther than the authority alone
     pub['last_d'] = d
     if d != d_x:
