@@ -214,3 +214,11 @@ def test_band_lets_go_on_the_side_that_leaves_the_leads_speed():
   assert band([-.1, 0.], slower) == [-.1, -.1]  # ... but a brake may stay
   assert band([-.1, 0.], faster) == [-.1, 0.]
   assert band([.1, 0.], faster) == [.1, .1]
+
+
+def test_band_follows_a_request_back_to_the_leads_speed():
+  slower, faster = lead(80., 27.4), lead(80., 28.6)  # 0.6 m/s off: well inside BAND_LEAVE
+  assert band([.05, 0.], slower)[-1] == pytest.approx(0.)
+  assert band([-.05, 0.], faster)[-1] == pytest.approx(0.)
+  assert band([0., .05], slower)[-1] == 0. and band([0., -.05], faster)[-1] == 0.  # away from it: still held
+  assert band([.05, 0.], lead(80., 27.95))[-1] == .05  # at its speed: held as before

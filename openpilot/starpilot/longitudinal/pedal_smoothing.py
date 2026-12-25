@@ -46,6 +46,7 @@ BAND_V = (8.0, 12.0)        # m/s; off below the first speed, all of it from the
 BAND_NEED = (0.1, 0.35)     # m/s^2 of braking needed (lead_reaction.brake_need): all of it up to the first, off from the second
 BAND_SIZE = (0.4, 0.9)      # m/s^2; all of it for requests up to the first size, off from the second
 BAND_LEAVE = (0.0, 0.8)     # m/s; the side of the band that takes the car away from the lead's speed: whole up to the first difference, shut at the second
+BAND_RETURN = (0.1, 0.5)    # m/s; a request that brings the car back to the lead's speed: held up to the first difference, followed from the second
 # soft_launch
 LAUNCH_STEP = 0.3           # m/s^2 at once ...
 LAUNCH_JERK = 1.5           # m/s^3; ... and the rest at this rate, up to MIN_SPEED
@@ -101,7 +102,8 @@ def soft_launch(prev: float, target: float, v_ego: float, dt: float = DT_MDL) ->
 
 class HoldBand:
   """The command held while the request moves less than BAND around it, like play in a gear. The band closes at once when braking is needed,
-  and on the side that would carry the car farther from the lead's speed (without that it overshot a slowing lead by 4.2 instead of 3.7 mph)."""
+  and on the side that would carry the car farther from the lead's speed (without that it overshot a slowing lead by 4.2 instead of 3.7 mph).
+  A request back towards the lead's speed is not held either: holding it made the car drift 1 mph over and under a steady lead (route 2f 17:00)."""
   def __init__(self):
     self.out: float | None = None
 
@@ -118,6 +120,8 @@ class HoldBand:
     below = band * (1.0 - _ramp(faster, *BAND_LEAVE))
     above = band * (1.0 - _ramp(-faster, *BAND_LEAVE)) * _ramp(ahead, *BAND_GAP_S)
     self.out = min(max(self.out, request - below), request + above)
+    if (request - self.out) * faster > 0.0:
+      self.out += (request - self.out) * _ramp(abs(faster), *BAND_RETURN)
     return self.out
 
 

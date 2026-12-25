@@ -22,7 +22,8 @@ from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 # gas_cap
 STOP_M = 6.0                # m, the MPC's standstill gap
 GAS_TAU_S = 7.0             # s to take the speed difference out over
-GAS_CLOSE_S = 25.0          # s to close the gap beyond the following distance over
+GAS_CLOSE_S = (40.0, 25.0)  # s to close the gap beyond the following distance over: gently while it is only a little long (at 25 s the car
+GAS_CLOSE_M = (10.0, 25.0)  # passed the lead's speed by 1-2 mph and drifted back), ... m; the first up to this much spare gap, the second from this
 GAS_LOOK_S = 2.0            # s ahead; the speed the camera expects the lead to gain by then ...
 GAS_LOOK_SHARE = 0.9        # ... counts this much ...
 GAS_LOOK_MAX = 4.0          # m/s; ... and at most this
@@ -88,6 +89,10 @@ def _spare(lead, t_follow: float) -> float:
   return float(lead.dRel) - (t_follow * float(lead.vLead) + STOP_M)
 
 
+def close_s(spare: float) -> float:
+  return GAS_CLOSE_S[0] + (GAS_CLOSE_S[1] - GAS_CLOSE_S[0]) * _ramp(spare, *GAS_CLOSE_M)
+
+
 def gas_cap(leads, target: float, v_ego: float, t_follow: float, signal: bool = False, model_leads=()) -> float:
   """`target` (m/s^2), lowered to the cap of the most limiting lead."""
   if signal or target <= GAS_FLOOR or v_ego <= GAS_V_MPS[0]:
@@ -98,7 +103,8 @@ def gas_cap(leads, target: float, v_ego: float, t_follow: float, signal: bool = 
       continue
     d, v = float(lead.dRel), float(lead.vLead)
     if math.isfinite(d) and math.isfinite(v):
-      cap = min(cap, (v + expected_gain(lead, model_leads, i) + _spare(lead, t_follow) / GAS_CLOSE_S - v_ego) / GAS_TAU_S)
+      spare = _spare(lead, t_follow)
+      cap = min(cap, (v + expected_gain(lead, model_leads, i) + spare / close_s(spare) - v_ego) / GAS_TAU_S)
   if cap >= target:
     return target
   return target + _ramp(v_ego, *GAS_V_MPS) * (max(cap, GAS_FLOOR) - target)

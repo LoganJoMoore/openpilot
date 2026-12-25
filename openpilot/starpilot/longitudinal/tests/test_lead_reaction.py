@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.starpilot.longitudinal import lead_reaction as lr
-from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, brake_need, expected_gain, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, brake_need, close_s, expected_gain, gas_cap, gentle_brake
 
 T_FOLLOW = 1.25
 V = 20.0
@@ -261,3 +261,9 @@ def test_camera_past_the_old_car_allows_more_but_not_everything():
 def test_bad_readings_keep_the_planners_braking():
   assert change(radar(35.0, float("nan"))) == -0.7
   assert change(radar(float("nan"), 25.2)) == -0.7
+
+
+def test_a_slightly_long_gap_is_closed_more_gently_than_a_long_one():
+  assert close_s(-5.0) == close_s(0.0) == close_s(10.0) == 40.0 and close_s(25.0) == close_s(80.0) == 25.0
+  speeds = [s / close_s(s) for s in range(0, 81)]
+  assert all(b > a for a, b in zip(speeds, speeds[1:], strict=False))  # a longer gap is never closed more slowly
