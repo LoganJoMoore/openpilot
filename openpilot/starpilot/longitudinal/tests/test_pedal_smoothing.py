@@ -88,7 +88,7 @@ def test_average_steadies_a_far_lead_within_its_bound():
 
 
 @pytest.mark.parametrize('l,v_ego', [
-  (lead(38.), 28.),               # 1.4 s gap
+  (lead(33.), 28.),               # 1.2 s gap
   (lead(70., 20.), 28.),          # contact in under 9 s
   (lead(70., 28., -1.2), 28.),    # the lead brakes
   (lead(present=False), 28.),
@@ -165,3 +165,52 @@ def test_path_starts_from_the_averaged_lead():
   model, l = camera_lead(60.)
   path = human_following.build_trajectory(model, l, 28., 28., NS(dRel=60., vLead=25.8))
   assert path[0, 1] == pytest.approx(25.8)
+
+
+def band(requests, l=None, v_ego=28., b=None):
+  b = b or ps.HoldBand()
+  return [b.update(r, v_ego, (l or lead(50.), lead(present=False)), False) for r in requests]
+
+
+def test_band_holds_small_moves_and_follows_large_ones():
+  assert band([0., .05, -.05, .08, -.08]) == [0.] * 5
+  assert band([0., .3])[-1] == pytest.approx(.3 - ps.BAND)
+  assert band([0., -.3])[-1] == pytest.approx(-.3 + ps.BAND)
+
+
+@pytest.mark.parametrize('l,v_ego', [
+  (lead(29.), 28.),               # 1.04 s gap: never above the request
+  (lead(42., 26.5), 28.),         # 1.5 s now, but closing in on a short gap
+  (lead(50., 20.), 28.),          # real braking needed
+  (lead(50., 28., -3.), 28.),     # the lead brakes hard
+  (lead(50.), 7.),                # stop and go
+])
+def test_band_never_holds_a_brake_back_when_it_counts(l, v_ego):
+  for request in (-.05, -.3, -1.):
+    assert band([.1, request], l, v_ego)[-1] <= request
+
+
+def test_band_is_off_without_a_near_lead_for_hard_braking_and_on_reset():
+  for l in (lead(present=False), lead(120.), lead(float('nan'))):
+    assert band([0., .05], l)[-1] == .05
+  assert band([0., -1.5])[-1] == -1.5
+  b = ps.HoldBand()
+  band([0.], b=b)
+  assert b.update(-.05, 28., (lead(50.),), True) == -.05
+
+
+def test_soft_launch_builds_gas_and_never_delays_a_brake():
+  a, out = -.25, []
+  for _ in range(30):
+    a = ps.soft_launch(a, 1.4, 0.)
+    out.append(a)
+  assert out[0] < .4 and out[-1] == 1.4 and max(y - x for x, y in zip(out, out[1:], strict=False)) < .08
+  assert ps.soft_launch(1., .1, 1.) == .1 and ps.soft_launch(0., -2., 1.) == -2. and ps.soft_launch(0., 1.4, 10.) == 1.4
+
+
+def test_band_lets_go_on_the_side_that_leaves_the_leads_speed():
+  slower, faster = lead(80., 26.5), lead(60., 29.5)
+  assert band([.1, 0.], slower) == [.1, 0.]    # the car is faster: no gas held above the request ...
+  assert band([-.1, 0.], slower) == [-.1, -.1]  # ... but a brake may stay
+  assert band([-.1, 0.], faster) == [-.1, 0.]
+  assert band([.1, 0.], faster) == [.1, .1]
