@@ -156,7 +156,8 @@ def test_other_cars_have_no_loop_and_keep_learning(car):
   cp = CarInterface.get_params(car, gen_empty_fingerprint(), [], True, False, False)
   c = BoschLongitudinal(cp, CarControllerParams(cp))
   assert c.gas_response is None
-  assert c.civic_learner is None or c.civic_learner.learn_enabled
+  # the CR-V 5G has a steady gas map in place of the learner (bosch_steady_gas.py)
+  assert c.civic_learner is None or c.civic_learner.learn_enabled == (car != CAR.HONDA_CRV_5G)
 
 
 def acc_frames(car, enabled, monkeypatch, frames=120):

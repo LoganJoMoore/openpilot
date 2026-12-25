@@ -11,6 +11,7 @@ from opendbc.car import ACCEL_MAX_TAKEOFF, ACCELERATION_DUE_TO_GRAVITY, structs
 from opendbc.car.honda import bosch_gas_alpha
 from opendbc.car.honda.bosch_gas_alpha import GasAlphaStore
 from opendbc.car.honda.bosch_gas_learner import gas_lookup_accel
+from opendbc.car.honda import bosch_longitudinal
 from opendbc.car.honda.bosch_longitudinal import get_honda_bosch_wind_brake_mps2, HONDA_BOSCH_RADARLESS
 from opendbc.car.honda.tests.test_bosch_longitudinal import inputs, owner
 from opendbc.car.honda.values import CAR
@@ -42,9 +43,10 @@ def settle(store):
 
 @pytest.mark.parametrize("identity", (CAR.HONDA_ACCORD, CAR.HONDA_CIVIC_2022, CAR.HONDA_CIVIC_BOSCH, CAR.HONDA_CRV_5G,
                                       CAR.HONDA_INSIGHT, CAR.ACURA_RDX_3G))
-def test_alpha_zero_is_identical_to_the_pre_port_gas_path(identity):
+def test_alpha_zero_is_identical_to_the_pre_port_gas_path(identity, monkeypatch):
   """With alpha == 0 (learning held off) accel, force and gas equal the formulas the code used before the port, for
   every input. The reference below is the pre-port arithmetic; vEgo >= 3 and state pid keep the PID/ramp out."""
+  monkeypatch.setattr(bosch_longitudinal, "STEADY_GAS_CARS", frozenset())  # CR-V 5G: the learned path, not the steady map
   controller = owner(identity)
   controller._learn_gas_alpha = lambda *args: None
   min_gas = controller.params.BOSCH_GAS_LOOKUP_BP[0]

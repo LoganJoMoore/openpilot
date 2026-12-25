@@ -244,6 +244,7 @@ def test_the_controller_passes_the_edge_the_wind_and_hill_terms_it_added_to_the_
     return real(self, gas_pedal_force, stopping, long_active, coast_force, wind_force, hill_brake, accel)
 
   monkeypatch.setattr(BL.BoschABrakeEdge, "update", spy)
+  monkeypatch.setattr(BL, "STEADY_GAS_CARS", frozenset())  # the learned path; the CR-V 5G's own path is in test_bosch_steady_gas.py
   controller = make(identity=identity, pitch=pitch)
   cc, cs = frame()
   for request in (-0.3, -0.45, -0.8):

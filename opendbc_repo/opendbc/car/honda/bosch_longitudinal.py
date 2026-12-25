@@ -11,6 +11,8 @@ from opendbc.car.honda.bosch_launch import LaunchGainLearner, LaunchWindow
 from opendbc.car.honda.brake_onset import BRAKE_ONSET_CALIB, BrakeOnsetCompensation, OVERSHOOT_GAIN, OVERSHOOT_TAU_S
 from opendbc.car.honda.bosch_low_speed_brake import LowSpeedBrakeAssist
 from opendbc.car.honda import odyssey_gas_response
+from opendbc.car.honda.bosch_steady_gas import (LOW_GAS_FACTOR, LOW_SPEED, LOW_WIND_FACTOR, STEADY_GAS_CARS, SteadyGas,
+                                                 coast_decel, steady_weight)
 from opendbc.car.honda.bosch_gas_learner import CIVIC_CALIB, CRV_CALIB, ODYSSEY_CALIB, CivicGasLearner, LEARN_VERSION, gas_lookup_accel
 from opendbc.car.honda.values import CAR, HondaFlags
 
@@ -289,6 +291,10 @@ class BoschLongitudinal:
     self.brake_onset = BrakeOnsetCompensation(2 * DT_CTRL, gain=onset_gain, tau_s=onset_tau) if bosch_a else None
     self.brake_edge = BoschABrakeEdge(2 * DT_CTRL) if bosch_a else None
     self.low_speed_brake = LowSpeedBrakeAssist(2 * DT_CTRL) if bosch_a else None
+    # CR-V 5G: measured gas map instead of the learned factors (bosch_steady_gas.py)
+    self.steady_gas = SteadyGas() if bosch_a and cp.carFingerprint in STEADY_GAS_CARS else None
+    if self.steady_gas is not None:
+      self.civic_learner.learn_enabled = False
     # Launch tune: freeze the learner through a launch and boost the launch gas. Off until set_launch_tune
     # applies the saved preference (the launch_tune argument is a test override).
     self.launch_tune_enabled = bool(bosch_a and cp.carFingerprint == CAR.HONDA_ACCORD and launch_tune is True)
@@ -330,7 +336,7 @@ class BoschLongitudinal:
     self.pre_pid_accel = 0.0
     # Learned zero-gas offset (MVL gasalpha), added to the force before the gas lookup; 0.0 = unchanged behaviour.
     self.gas_alpha_store = GasAlphaStore()
-    self.gas_alpha = self.gas_alpha_store.last_saved
+    self.gas_alpha = self.gas_alpha_store.last_saved if self.steady_gas is None else 0.0
     self.set_factors(self.learner_start_gas, 1.0)
 
   def set_launch_tune(self, enabled: bool):
@@ -367,6 +373,8 @@ class BoschLongitudinal:
       self.civic_learner.load(gas, wind)
       self.bosch_gas_factor = self.civic_learner.raw_gasfactor
       self.bosch_wind_factor = self.civic_learner.raw_windfactor
+      if self.steady_gas is not None:  # applied at low speed only; the saved factors above stay as they were
+        self.civic_learner.gasfactor, self.civic_learner.windfactor = LOW_GAS_FACTOR, LOW_WIND_FACTOR
       return
     self.bosch_gas_factor = float(gas) if math.isfinite(gas) and 0.01 <= gas <= 3.0 else 1.0
     self.bosch_wind_factor = float(wind) if math.isfinite(wind) and 0.1 <= wind <= 5.0 else 1.0
@@ -532,6 +540,8 @@ class BoschLongitudinal:
     gas-on threshold, above 1 m/s, long control in pid and no driver gas. Also not while the driver brakes."""
     if self.gas_response is not None:
       return  # the Odyssey gas-response loop owns this error; the saved alpha stays applied but stops learning
+    if self.steady_gas is not None:
+      return
     if not (CC.longActive and CC.actuators.longControlState == LongCtrlState.pid and not CS.out.gasPressed and
             not CS.out.brakePressed and CS.out.vEgo > GAS_ALPHA_MIN_SPEED):
       return
@@ -551,6 +561,9 @@ class BoschLongitudinal:
   def _update_civic(self, CC, CS, hill_brake, wind_brake_mps2, min_gas):
     actuators = CC.actuators
     learner = self.civic_learner
+    steady_weight_now = self._update_steady_gas(CC, CS)
+    if steady_weight_now >= 1.0:
+      return self._steady_output(CC, CS, hill_brake, min_gas)
     wind_force = wind_brake_mps2 * learner.windfactor
     gas_pedal_force = self.accel + hill_brake + wind_force
     at_accel_max = gas_pedal_force >= self.params.BOSCH_ACCEL_MAX
@@ -568,6 +581,9 @@ class BoschLongitudinal:
     lookup = gas_lookup_accel(gas_pedal_force + self.gas_alpha, hill_brake,
                               self.launch_learner.gain if self.launch_open and self.launch_learner is not None else learner.gasfactor, min_gas, learner.calib)
     self.gas = float(np.interp(lookup, self.params.BOSCH_GAS_LOOKUP_BP, self.params.BOSCH_GAS_LOOKUP_V))
+    if steady_weight_now > 0.0:
+      steady = self.steady_gas.gas(self.steady_gas.force(self.accel, hill_brake), CS.out.vEgo, self.params.BOSCH_GAS_LOOKUP_V[-1])
+      self.gas += steady_weight_now * (steady - self.gas)
     self._learn_gas_alpha(CC, CS, gas_pedal_force, min_gas)
     self.gas = min(self.gas, max(60.0, self.bosch_last_gas + 60.0))
     stopping = self.stopping_flag(actuators.longControlState)
@@ -590,7 +606,42 @@ class BoschLongitudinal:
         self.gas_response.reset()
       self._prev_gas_positive = bool(CC.longActive and not self.bosch_braking and not self.coast_withhold and
                                      gas_pedal_force > min_gas and self.gas > 0.0)
-    self.gas_alpha_store.maybe_save(self.gas_alpha)
+    if self.steady_gas is None:
+      self.gas_alpha_store.maybe_save(self.gas_alpha)
+    return self.accel, self.gas, gas_pedal_force, self.bosch_braking
+
+  def _update_steady_gas(self, CC, CS) -> float:
+    """Every tick: keep the trim current. Returns how much of the gas comes from the steady map (0: none)."""
+    if self.steady_gas is None:
+      return 0.0
+    v_ego = CS.out.vEgo
+    active = bool(CC.longActive and CC.actuators.longControlState == LongCtrlState.pid and
+                  not CS.out.gasPressed and not CS.out.brakePressed)
+    gas_on = 0.0 < self.bosch_last_gas < self.params.BOSCH_GAS_LOOKUP_V[-1] and not self.brake_edge.limited
+    self.steady_gas.update(self.accel, CS.out.aEgo, active, learn=gas_on and not self.bosch_braking and v_ego > LOW_SPEED)
+    return 0.0 if self.launch_open else steady_weight(v_ego)
+
+  def _steady_output(self, CC, CS, hill_brake, min_gas):
+    """The gas and brake request from the steady map (bosch_steady_gas.py). The learned factors are neither used nor changed."""
+    v_ego = CS.out.vEgo
+    long_control_state = CC.actuators.longControlState
+    force = self.steady_gas.force(self.accel, hill_brake)
+    decel = coast_decel(v_ego)
+    self.gas = self.steady_gas.gas(force, v_ego, self.params.BOSCH_GAS_LOOKUP_V[-1])
+    self.gas = min(self.gas, max(60.0, self.bosch_last_gas + 60.0))
+    gas_pedal_force = force + decel + min_gas  # the rest of the car code reads this: gas is off at or below min_gas
+    # The map turns the gas off exactly where the car coasts, so the coast band's gas hold is not needed; only its brake thresholds.
+    self._clear_coast_band()
+    stopping = self.stopping_flag(long_control_state)
+    if self.coast_enabled:
+      self.bosch_braking = self.brake_edge.update(force, stopping, CC.longActive, -decel, 0.0, hill_brake, self.accel)
+    else:
+      self.bosch_braking = self.brake_edge.update(gas_pedal_force, stopping, CC.longActive, accel=self.accel)
+    self.gas = self.brake_edge.limit_gas(self.gas)
+    self._update_launch_learner(CS.out.aEgo, long_control_state == LongCtrlState.stopping)
+    if self.coast_enabled:
+      self._update_coast_learner(CC, CS, gas_pedal_force)
+    self.bosch_last_gas = self.gas
     return self.accel, self.gas, gas_pedal_force, self.bosch_braking
 
   def _update_braking(self, gas_pedal_force, stopping, long_active, v_ego=math.inf, driver_pedal=False, wind_force=0.0, hill_brake=0.0):

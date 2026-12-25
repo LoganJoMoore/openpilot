@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, gen_empty_fingerprint, structs
-from opendbc.car.honda import bosch_gas_learner as gl
+from opendbc.car.honda import bosch_gas_learner as gl, bosch_longitudinal
 from opendbc.car.honda.bosch_longitudinal import BoschLongitudinal
 from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR, CarControllerParams
@@ -92,7 +92,8 @@ def _crv_under_delivery(calib, factor=1.4, accel=1.4, ticks=300):
   return c, seen
 
 
-def test_crv_gas_factor_may_not_rise_while_the_gas_table_is_saturated():
+def test_crv_gas_factor_may_not_rise_while_the_gas_table_is_saturated(monkeypatch):
+  monkeypatch.setattr(bosch_longitudinal, "STEADY_GAS_CARS", frozenset())  # the learner; with the steady map it is off
   # Force (accel + wind, ~1.5) is below BOSCH_ACCEL_MAX, but force * factor 1.4 puts the lookup past BP[-1] (the gas sits at 1600).
   c, seen = _crv_under_delivery(gl.CRV_CALIB)
   assert c.civic_learner.learning and c.civic_learner.last_gas_error > 0
@@ -245,7 +246,8 @@ def test_calib_cars_are_exactly_civic_crv_odyssey_and_accord_stays_shared():
   assert accord.civic_learner is None and accord.learner_version is None and accord.learner_start_gas == 1.0
 
 
-def test_crv_learns_on_level_and_both_slope_directions():
+def test_crv_learns_on_level_and_both_slope_directions(monkeypatch):
+  monkeypatch.setattr(bosch_longitudinal, "STEADY_GAS_CARS", frozenset())  # the learner; with the steady map it is off
   # The slope arrives with the mount tilt already removed: a level road and mild grades either way must all teach the factor.
   for grade, learns in ((0.0, True), (0.015, True), (-0.015, True), (0.03, False), (-0.03, False)):
     c = owner(CAR.HONDA_CRV_5G)
