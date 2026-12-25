@@ -21,7 +21,7 @@ def test_city_speed_is_unchanged_and_highway_is_shorter(base):
   assert follow_time(base, 0., MAX_REDUCTION) == follow_time(base, FADE_SPEED[0], MAX_REDUCTION) == base
   assert follow_time(base, FADE_SPEED[1], .15) == follow_time(base, 40., .15) == pytest.approx(base - .15)
   assert follow_time(base, 40., .25) == pytest.approx(base - .25)
-  assert follow_time(base, 40., MAX_REDUCTION) == pytest.approx(max(1., base - .5))
+  assert follow_time(base, 40., MAX_REDUCTION) == pytest.approx(base - .5)
 
 
 @pytest.mark.parametrize('reduction', np.linspace(.05, MAX_REDUCTION, 10))
@@ -37,13 +37,13 @@ def test_settings_up_to_the_old_maximum_are_unchanged():
     for reduction in (.05, .1, .15, .2, .25):
       for v in np.linspace(0., 45., 451):
         share = min(1., max(0., (v - FADE_SPEED[0]) / (FADE_SPEED[1] - FADE_SPEED[0])))
-        assert follow_time(base, v, reduction) == pytest.approx(max(1., base - reduction * share))
+        assert follow_time(base, v, reduction) == pytest.approx(base - reduction * share)
 
 
-def test_never_below_one_second_and_bad_values_change_nothing():
-  assert follow_time(1.1, 40., .25) == 1.0
-  assert follow_time(.9, 40., .25) == .9
-  assert follow_time(1.25, 40., 5.) == 1.0
+def test_no_minimum_and_bad_values_change_nothing():
+  assert follow_time(1.25, 40., .5) == .75
+  assert follow_time(1.45, 40., .5) == pytest.approx(.95)
+  assert follow_time(1.25, 40., 5.) == .75  # never more than MAX_REDUCTION
   for bad in (math.nan, math.inf, -.1, 0.):
     assert follow_time(1.25, 40., bad) == 1.25
   assert follow_time(1.25, math.nan, .15) == 1.25

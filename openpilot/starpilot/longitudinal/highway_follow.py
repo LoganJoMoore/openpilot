@@ -1,9 +1,10 @@
 """Closer Highway Following: a shorter following time at highway speeds for every personality (upstream planner only).
 
 The personality's following time is unchanged up to FADE_SPEED[0], shortened by the setting from FADE_SPEED[1] and faded in
-between, but never so fast that the gap in meters shrinks as speed rises (a large setting is fully in a little above 60 mph). It never
-goes below MIN_FOLLOW, and a time already below that is left alone. The MPC's stopping distance, braking
-comfort and danger-zone terms are unchanged; the danger zone keeps its share of the shorter gap.
+between, but never so fast that the gap in meters shrinks as speed rises (the largest setting is fully in at about 75 mph for
+aggressive, 69 for standard, 63 for relaxed). There is no minimum following time: at MAX_REDUCTION aggressive is 0.75 s and
+standard 0.95 s. The MPC's stopping distance, braking comfort and danger-zone terms are unchanged; the danger zone keeps its
+share of the shorter gap.
 """
 import math
 
@@ -12,8 +13,7 @@ from openpilot.starpilot.saved_source import read_saved
 
 KEY = 'HighwayFollowReduction'
 DEFAULT = 0.15               # s, also the registry default (params_keys.h)
-MAX_REDUCTION = 0.5          # s; MIN_FOLLOW caps it sooner for aggressive (0.25) and standard (0.45)
-MIN_FOLLOW = 1.0             # s
+MAX_REDUCTION = 0.5          # s; the full cut applies to every personality
 FADE_SPEED = (45. * CV.MPH_TO_MS, 60. * CV.MPH_TO_MS)
 
 
@@ -33,8 +33,8 @@ def follow_time(base: float, v_ego: float, reduction: float) -> float:
   if not all(map(math.isfinite, (base, v_ego, reduction))) or reduction <= 0.0:
     return base
   start, end = FADE_SPEED
-  cut = min(reduction, MAX_REDUCTION, max(0.0, base - MIN_FOLLOW))
-  if v_ego <= start or cut <= 0.0:
+  cut = min(reduction, MAX_REDUCTION)
+  if v_ego <= start:
     return base
   target = base - cut * min(1.0, (v_ego - start) / (end - start))
   # A cut this large would make speed * time peak inside the fade and then drop: hold the peak gap until the full cut fits.
