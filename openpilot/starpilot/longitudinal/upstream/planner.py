@@ -24,6 +24,7 @@ from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
+from openpilot.starpilot.longitudinal.lead_reaction import gas_cap
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -298,6 +299,10 @@ class LongitudinalPlanner:
                                                           self.dt, accel_coast, self.allow_throttle, jerk_limit=False))
     if self.bosch_a_long is not None and self.bosch_a_long.stock_feel and not reset_state:
       output_a_target = near_lead_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego)
+    if self.pedal_smoothing.enabled and not reset_state:  # ease off the gas before the car is faster than the lead (lead_reaction.py)
+      output_a_target = gas_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego,
+                                follow_time(get_T_FOLLOW(sm['selfdriveState'].personality), v_ego, self.highway_follow.reduction),
+                                bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker))
     if self.bosch_a_long is not None:
       output_a_target = self.bosch_a_long.step(
         lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, prev=float(a_prev),

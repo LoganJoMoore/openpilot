@@ -90,6 +90,7 @@ class TestPlannerSelection(unittest.TestCase):
       'openpilot.starpilot.longitudinal.upstream.mpc', 'openpilot.starpilot.longitudinal.cruise_ceiling', 'openpilot.starpilot.longitudinal.downhill_coast',
       'openpilot.starpilot.longitudinal.dash_speed', 'openpilot.starpilot.longitudinal.highway_follow',
         'openpilot.starpilot.longitudinal.cruise_trim', 'openpilot.starpilot.longitudinal.lead_comfort',
+        'openpilot.starpilot.longitudinal.lead_reaction',
       'openpilot.starpilot.longitudinal.set_speed_assist.controller', 'openpilot.starpilot.longitudinal.set_speed_assist.hook',
     })
 
