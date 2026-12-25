@@ -1,13 +1,14 @@
 """Smoother following behind a lead (verified Bosch-A Hondas, upstream planner).
 
 The planner copies the lead's speed 2-5 s late, passes it and then corrects the other way: gas, brake, gas (routes 29 6:54, 2d 23:42, 43:33,
-45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Three pieces:
+45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Four pieces:
 
 1. gas_cap: no more gas than brings the car to the lead's speed and closes the spare gap. It only lowers gas and never brakes. The lead's
    speed counts what the camera model expects it to gain (its forecast was 25% closer than the radar's acceleration 4 s ahead), and Launch
    keeps the cap off after a stop until the gap has closed: with it the car fell back to 2.6 s behind a lead that pulled away (was 2.1 s).
 2. gentle_brake: while next to no braking is needed, no harder braking than a gentle return to the gap.
 3. PlanSmoothness: a smoother lead plan while next to no braking is needed.
+4. LaneChangeBrake: no braking to win back the gap to the car being left in a lane change (route 2f 26:19: 65 -> 55 mph, then hard gas).
 
 2 and 3 stop within one cycle once brake_need says real braking is needed, the gap is short or the camera sees a slower lead. All are off
 below GAS_V_MPS[0] (stop and go). Simulation on logged drives and made-up hard brakes only, not road tested."""
@@ -51,6 +52,18 @@ NEED_GAP = (0.7, 4.0)       # s, m; the gap that braking has to keep
 NEED_LOOK_S = 1.5           # s the lead's present braking is assumed to go on
 GAP_LOOK_S = 5.0            # s; gap_ahead looks this far, so that the car does not drift into a short gap while everything is still calm
 LEAD_BRAKES = (-1.3, -0.7)  # m/s^2; a lead braking harder than the first always gets the planner's own braking
+# LaneChangeBrake
+CHANGING = ('laneChangeStarting', 'laneChangeFinishing')
+CHANGE_CLEAR_S = 4.5        # s from the start of a change until the car is out of the old lane (76 changes: 4-5 s) ...
+CHANGE_LEFT_S = 1.5         # ... with never less than this still to go
+CHANGE_KEEP = (0.6, 3.0)    # s, m; the gap to the car being left that must be there until then
+CHANGE_ABORT = (0.6, 1.0)   # m/s^2 of brake_need, what a cancelled change would take: the rule in full up to the first, off from the second
+CHANGE_BEYOND = (10.0, 0.35)  # m, share of the range; the camera's lead this much farther than the radar's: our path no longer leads to that car
+CHANGE_BEYOND_S = 0.3       # s of that before it counts (radar keeps the old car about 2 s longer than the camera)
+CHANGE_ABORT_BEYOND = (1.5, 2.5)  # m/s^2; CHANGE_ABORT from then on
+CHANGE_GAP_S = (0.6, 0.8)   # s; the planner's own braking below the first gap, the rule in full from the second
+CHANGE_MAX_S = 6.0          # s; a change that takes longer gets the planner's own braking again
+CHANGE_JUMP = (4.0, 0.12)   # m, share of the range; a lead whose range jumps by more between two cycles is another car
 
 
 def _ramp(x: float, zero: float, one: float) -> float:
@@ -149,6 +162,54 @@ def gentle_brake(leads, target: float, v_ego: float, t_follow: float, camera_v: 
                  _ramp(d / (t_follow * speed + STOP_M), *EASE_GAP_SHARE))
     gentle = min(gentle, (v + a + (d - (t_follow * v + STOP_M)) / EASE_CLOSE_S - v_ego) / EASE_TAU_S)
   return target + weight * max(0.0, gentle - target)
+
+
+class LaneChangeBrake:
+  """The lead candidate while the car changes lanes: behind the car it was already following, brake for closing in but not to win back the
+  following distance or to match its speed: only the room until the car is out of its lane counts. Any other lead (the one in the new lane) gets
+  the planner's own braking, and so does this one as soon as a cancelled change would take more than moderate braking."""
+  def __init__(self, dt: float = DT_MDL):
+    self.dt = dt
+    self.active_s = 0.0
+    self.beyond_s = 0.0
+    self.d: float | None = None  # range to the car being left; None: no such car, or it is gone
+    self.track = -1
+
+  def _same(self, lead) -> bool:
+    d = float(lead.dRel)
+    return self.d is not None and int(lead.radarTrackId) == self.track and abs(d - self.d) <= max(CHANGE_JUMP[0], CHANGE_JUMP[1] * self.d)
+
+  def update(self, leads, target: float, v_ego: float, changing: bool, camera_v: float | None = None,
+             camera_d: float | None = None) -> float:
+    first = leads[0]
+    if not changing:  # the car ahead now is the one a lane change would leave
+      self.active_s = self.beyond_s = 0.0
+      self.d, self.track = (float(first.dRel), int(first.radarTrackId)) if first.present else (None, -1)
+      return target
+    self.active_s += self.dt
+    if self.d is None or not first.present or not self._same(first):
+      self.d = None
+      return target
+    self.d = float(first.dRel)
+    if self.beyond_s < CHANGE_BEYOND_S - 1e-6:  # stays set for the rest of the change
+      far = camera_d is not None and camera_d - self.d > max(CHANGE_BEYOND[0], CHANGE_BEYOND[1] * self.d)
+      self.beyond_s = self.beyond_s + self.dt if far else 0.0
+    beyond = self.beyond_s >= CHANGE_BEYOND_S - 1e-6
+    present = [lead for lead in leads if lead.present]
+    if (target >= 0.0 or self.active_s > CHANGE_MAX_S or v_ego <= GAS_V_MPS[0] or any(
+        not all(math.isfinite(float(x)) for x in (lead.dRel, lead.vLead, lead.aLeadK)) or
+        abs(float(lead.dRel) - self.d) > max(CHANGE_JUMP[0], CHANGE_JUMP[1] * self.d) for lead in present)):
+      return target
+    left_s = CHANGE_LEFT_S if beyond else max(CHANGE_LEFT_S, CHANGE_CLEAR_S - self.active_s)
+    weight, needed = min(_ramp(v_ego, *GAS_V_MPS), _ramp(self.d / max(v_ego, 5.0), *CHANGE_GAP_S)), 0.0
+    for i, lead in enumerate(present):
+      camera = camera_v if i == 0 and not beyond else None  # beyond: the camera's speed is another car's
+      slow = float(lead.vLead) if camera is None else min(float(lead.vLead), camera)
+      closing = max(0.0, v_ego - slow) + max(0.0, -float(lead.aLeadK)) * NEED_LOOK_S
+      short = CHANGE_KEEP[0] * v_ego + CHANGE_KEEP[1] - (float(lead.dRel) - closing * left_s)
+      needed = min(needed, -2.0 * max(0.0, short) / left_s ** 2)
+      weight = min(weight, 1.0 - _ramp(brake_need(lead, v_ego, camera), *(CHANGE_ABORT_BEYOND if beyond else CHANGE_ABORT)), _ramp(float(lead.aLeadK), *LEAD_BRAKES))
+    return target + weight * max(0.0, needed - target)
 
 
 class PlanSmoothness:

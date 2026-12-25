@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.starpilot.longitudinal import lead_reaction as lr
-from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, Launch, PlanSmoothness, brake_need, expected_gain, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, brake_need, expected_gain, gas_cap, gentle_brake
 
 T_FOLLOW = 1.25
 V = 20.0
@@ -181,3 +181,83 @@ def test_launch_lasts_from_a_stop_until_the_car_has_caught_up():
   assert not [launch.update((NONE, NONE), 8.0, T_FOLLOW) for _ in range(50)][-1]
   assert not launch.update(far, 8.0, T_FOLLOW)
   assert launch.update(caught, 1.0, T_FOLLOW) and not launch.update(caught, 1.0, T_FOLLOW, reset=True)
+
+
+FAST = 27.7  # m/s, 62 mph
+
+
+def radar(d, v, a=0.0, track=23):
+  return SimpleNamespace(present=True, dRel=d, vLead=v, aLeadK=a, radarTrackId=track)
+
+
+def change(first, target=-0.7, seconds=1.0, v_ego=FAST, before=None, second=NONE, camera_v=None, camera_d=None):
+  """The target after `seconds` of a lane change that starts behind `before` (default: the same car)."""
+  rule = LaneChangeBrake()
+  assert rule.update((before or first, NONE), target, v_ego, False) == target
+  for _ in range(round(seconds / lr.DT_MDL)):
+    out = rule.update((first, second), target, v_ego, True, camera_v, camera_d)
+  return out
+
+
+def test_no_braking_for_the_gap_to_the_car_being_left():
+  """Route 2f 26:19: 35 m behind a car 5 mph slower, 0.7 m/s^2 of braking while changing lanes."""
+  assert change(radar(35.0, 25.2)) == pytest.approx(0.0)
+
+
+def test_outside_a_lane_change_nothing_is_changed():
+  rule = LaneChangeBrake()
+  for target in (-3.5, -0.7, 0.0, 0.8):
+    assert rule.update((radar(35.0, 25.2), NONE), target, FAST, False) == target
+    assert rule.update((NONE, NONE), target, FAST, False) == target
+
+
+def test_lane_change_rule_never_brakes_harder_and_never_adds_gas():
+  for d in (12.0, 20.0, 35.0, 60.0):
+    for v_lead in (5.0, 20.0, 27.0, 32.0):
+      for a in (-4.0, -1.0, 0.0):
+        for target in (-3.5, -1.0, -0.2, 0.0, 0.5):
+          out = change(radar(d, v_lead, a), target)
+          assert target <= out <= max(target, 0.0)
+
+
+@pytest.mark.parametrize("first", [
+  radar(35.0, 15.0),        # closing fast
+  radar(35.0, 25.2, -1.5),  # braking hard
+  radar(15.0, 26.0),        # too close
+])
+def test_real_braking_stays_in_a_lane_change(first):
+  assert change(first, -2.0) == -2.0
+
+
+def test_another_car_gets_the_planners_own_braking():
+  old = radar(35.0, 25.2)
+  assert change(radar(35.0, 25.2, track=7), before=old) == -0.7                     # another track
+  assert change(radar(50.0, 25.2), before=old) == -0.7                              # the range jumps
+  assert change(old, before=NONE) == -0.7                                           # nobody ahead when it started
+  assert change(old, second=radar(60.0, 25.2, track=7)) == -0.7                     # a second car
+
+
+def test_a_car_that_was_lost_does_not_come_back_in_the_same_change():
+  rule, old = LaneChangeBrake(), radar(35.0, 25.2)
+  rule.update((old, NONE), -0.7, FAST, False)
+  assert rule.update((old, NONE), -0.7, FAST, True) > -0.7
+  rule.update((NONE, NONE), -0.7, FAST, True)
+  assert rule.update((old, NONE), -0.7, FAST, True) == -0.7
+
+
+def test_a_long_change_and_low_speed_keep_the_planners_braking():
+  assert change(radar(35.0, 25.2), seconds=lr.CHANGE_MAX_S + 0.2) == -0.7
+  assert change(radar(12.0, 7.0), v_ego=8.0) == -0.7
+
+
+def test_camera_past_the_old_car_allows_more_but_not_everything():
+  near = radar(28.0, 23.9, -0.6)
+  assert change(near, -0.9, 3.5) == -0.9
+  assert change(near, -0.9, 3.5, camera_v=FAST, camera_d=60.0) > -0.6
+  assert change(near, -0.9, 0.2, camera_v=FAST, camera_d=60.0) == change(near, -0.9, 0.2, camera_v=FAST)  # not from a short glitch
+  assert change(radar(22.0, 15.0, -0.6), -3.0, 3.5, camera_v=FAST, camera_d=60.0) == -3.0
+
+
+def test_bad_readings_keep_the_planners_braking():
+  assert change(radar(35.0, float("nan"))) == -0.7
+  assert change(radar(float("nan"), 25.2)) == -0.7

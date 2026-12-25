@@ -11,6 +11,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.starpilot.longitudinal.upstream.mpc import LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW
 from openpilot.starpilot.longitudinal.upstream.mpc import T_IDXS as T_IDXS_MPC
+from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
@@ -24,7 +25,7 @@ from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
-from openpilot.starpilot.longitudinal.lead_reaction import Launch, PlanSmoothness, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import CHANGING, LaneChangeBrake, Launch, PlanSmoothness, gas_cap, gentle_brake
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -106,6 +107,7 @@ class LongitudinalPlanner:
     self.pedal_smoothing = PedalSmoothing(CP, dt)
     self.plan_smoothness = PlanSmoothness(dt)  # smoother lead plan while little braking is needed (lead_reaction.py)
     self.launch = Launch(dt)
+    self.lane_change_brake = LaneChangeBrake(dt)
     # Bosch-A stop hold + no gas inside the stop gap (always on for Bosch-A Hondas with the radar; bosch_a_stop_gap.py).
     from openpilot.starpilot.longitudinal.bosch_a_stop_gap import BoschAStopGap
     self.bosch_a_stop_gap = BoschAStopGap(CP, dt)
@@ -281,6 +283,8 @@ class LongitudinalPlanner:
       if self.bosch_a_long.stock_feel and not (reset_state or self.fcw or output_should_stop_mpc or self.bosch_a_long.emergency):
         lead_a = far_lead_floor(leads, float(lead_a), v_ego, t_follow, camera_v)
         lead_a = gentle_brake(leads, float(lead_a), v_ego, t_follow, camera_v)
+        lead_a = self.lane_change_brake.update(leads, float(lead_a), v_ego, str(sm['modelV2'].meta.laneChangeState) in CHANGING, camera_v,
+                                               None if camera_v is None or not len(model_leads[0].x) else float(model_leads[0].x[0]) - RADAR_TO_CAMERA)
     candidates = [(lead_a, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     if sm['selfdriveState'].experimentalMode:
