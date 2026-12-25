@@ -9,7 +9,7 @@ import pytest
 
 from openpilot.common.constants import CV
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling
-from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, ROLL_KEY, ROLL_MIN_DECEL, RollDown, must_slow
+from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, ROLL_KEY, ROLL_MIN_DECEL, RollDown, SETTLE_GAIN, must_slow, scaled_surplus
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 from openpilot.starpilot.longitudinal.tests.test_downhill_coast_upstream import FIT, free_roll, new_planner, pitch
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
@@ -110,6 +110,40 @@ def test_downhill_still_slows_to_the_target():
   speeds, targets, _ = drive(True, seconds=90., grade=.05)
   assert min(targets) >= -ROLL_MIN_DECEL - .02
   assert abs(speeds[-1] - LOW) < 1. * MPH
+
+
+def test_does_not_dip_under_the_target():
+  speeds, _, _ = drive(True, seconds=60.)
+  assert min(speeds) > LOW - .3 * MPH
+
+
+def test_eases_onto_the_target():
+  assert sample(roll(), speed=LOW + .5) == pytest.approx(-SETTLE_GAIN * .5)
+  assert roll().update(allowed=True, target=LOW, speed=LOW + .5, pitch=0., accel=-.4) == pytest.approx(-SETTLE_GAIN * .1)
+
+
+def test_descent_past_the_allowance_brakes():
+  owner, target = roll(), 25 * MPH
+  allowance = scaled_surplus(10 * MPH, target)
+  assert 3 * MPH < allowance < 4 * MPH
+  kwargs = dict(allowed=True, target=target, pitch=pitch(.12), surplus=10 * MPH)
+  assert owner.update(speed=target - .1, **kwargs) is None
+  assert owner.update(speed=target + allowance - .1, **kwargs) == pytest.approx(-ROLL_MIN_DECEL)
+  assert owner.update(speed=target + allowance + 1., **kwargs) == pytest.approx(-1.)
+
+
+def test_a_lowered_target_on_a_descent_still_rolls():
+  owner = roll()
+  for speed in (45 * MPH, 44 * MPH, 43 * MPH):  # far over the allowance, but never faster than before
+    assert owner.update(allowed=True, target=25 * MPH, speed=speed, pitch=pitch(.05), surplus=10 * MPH) == pytest.approx(-ROLL_MIN_DECEL)
+  assert owner.update(allowed=True, target=25 * MPH, speed=50 * MPH, pitch=pitch(.05), surplus=10 * MPH) < -1.
+
+
+def test_predicted_speed_never_counts_as_above_the_target_from_under_it():
+  assert roll().cruise_speed(LOW + .4, LOW - .2, LOW) == LOW
+  assert roll().cruise_speed(LOW - .4, LOW - .2, LOW) == LOW - .4
+  assert roll().cruise_speed(LOW + .4, LOW + .1, LOW) == LOW + .4
+  assert roll(enabled=False).cruise_speed(LOW + .4, LOW - .2, LOW) == LOW + .4
 
 
 def test_model_braking_with_a_stop_ahead_still_wins():

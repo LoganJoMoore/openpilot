@@ -226,7 +226,7 @@ class LongitudinalPlanner:
     downhill_accel = self.downhill_accel(sm, v_cruise, ceiling, action_t, blocked=bool(
       reset_state or self.fcw or output_should_stop_mpc or output_should_stop_e2e or curve_offset < 0.0))
 
-    roll_accel = self.roll_accel(sm, v_cruise, ceiling, blocked=bool(
+    roll_accel = self.roll_accel(sm, v_cruise, ceiling, action_t, blocked=bool(
       reset_state or self.fcw or output_should_stop_mpc or output_should_stop_e2e))
 
     trim = self.cruise_trim.update(v_cruise, v_ego, float(sm['carState'].aEgo), cruising=self.cruise_in_charge, allowed=bool(
@@ -237,8 +237,8 @@ class LongitudinalPlanner:
     self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise + trim, v_ego,
                                      self.a_cruise, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle,
-                                     predicted_speed=(self.v_desired_filter.x if ceiling.effective_mps is None and
-                                                      not sm['controlsState'].forceDecel else None),
+                                     predicted_speed=(self.roll_down.cruise_speed(self.v_desired_filter.x, v_ego, v_cruise)
+                                                      if ceiling.effective_mps is None and not sm['controlsState'].forceDecel else None),
                                      downhill_accel=downhill_accel, roll_accel=roll_accel)
     cruise_should_stop = should_stop(v_ego, self.a_cruise, self.stop_speed)
 
@@ -253,6 +253,8 @@ class LongitudinalPlanner:
       a_cruise_prev=a_cruise_prev, a_cruise=self.a_cruise, v_target=v_cruise,
       is_e2e=bool(sm['selfdriveState'].experimentalMode), reset_state=bool(reset_state),
       lead_gate=self.boost_lead_gate, curve_offset=curve_offset)
+    if not self.set_speed_assist_active:  # Bosch-A Hondas: no boost while the model brakes at low speed (pedal_smoothing.boost_share)
+      output_a_target_e2e = self.pedal_smoothing.boost(float(unboosted_e2e), float(output_a_target_e2e), v_ego)
     self.accel_boost_added = 0.0 if self.set_speed_assist_active else float(output_a_target_e2e - unboosted_e2e)
     # Coast instead of braking (CoastToLowerSpeed): the model slows no harder than the car coasts unless it has to
     e2e_floor = self.model_coast_floor(sm, curve_offset, blocked=bool(
@@ -336,7 +338,7 @@ class LongitudinalPlanner:
     return self.downhill_coast.update(allowed=bool(allowed), set_speed=v_cruise, speed=cs.vEgo, accel=cs.aEgo,
                                       pitch=orientation[1] if len(orientation) == 3 else math.nan, limit=limit, delay=action_t)
 
-  def roll_accel(self, sm, v_cruise, ceiling, *, blocked):
+  def roll_accel(self, sm, v_cruise, ceiling, action_t, *, blocked):
     """Coast to Lower Speeds: the floor for the cruise candidate while above a lower target, or None."""
     if not self.roll_down.enabled:
       self.roll_down.active = False
@@ -345,8 +347,8 @@ class LongitudinalPlanner:
     allowed = (not blocked and ceiling.status in ('absent', 'above_driver', 'applied') and len(orientation) == 3 and
                not (sm['controlsState'].forceDecel or cs.standstill or cs.gasPressed or cs.brakePressed) and
                sm.all_checks(['carState', 'carControl', 'controlsState', 'radarState', 'modelV2']))
-    return self.roll_down.update(allowed=bool(allowed), target=v_cruise, speed=cs.vEgo,
-                                 pitch=orientation[1] if len(orientation) == 3 else math.nan)
+    return self.roll_down.update(allowed=bool(allowed), target=v_cruise, speed=cs.vEgo, accel=cs.aEgo, delay=action_t,
+                                 pitch=orientation[1] if len(orientation) == 3 else math.nan, surplus=self.downhill_coast.surplus_mps)
 
   def model_coast_floor(self, sm, curve_offset, *, blocked):
     """Coast instead of braking: the floor for the e2e candidate when slowing is not needed (no stop, lead or curve), or None."""

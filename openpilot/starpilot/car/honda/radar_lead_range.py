@@ -44,6 +44,11 @@ FILT_FARTHER_MPS = 5.0         # the range grows at most this much faster than v
 FILT_FARTHER_OPEN_MPS = 40.0   # ... or this much, once readings stayed FILT_LEFT_M farther for FILT_LEFT_S (the lead left)
 FILT_LEFT_M = 4.0
 FILT_LEFT_S = 1.0
+FILT_NEW_LEAD_M = 8.0          # the lead's list point and vision both read more than max(this, FRAC * range) farther for FILT_NEW_LEAD_S:
+FILT_NEW_LEAD_FRAC = 0.25      # the lead is another car now, so the old car's range is dropped (route 29 8:40: 19 m kept for over 1 s on a car
+FILT_NEW_LEAD_S = 0.2          # 55 m away during a lane change)
+FILT_NEW_LEAD_AGREE_M = 4.0    # the two readings must be within max(this, FRAC * vision) of each other
+FILT_NEW_LEAD_AGREE_FRAC = 0.12
 FILT_DROP_M = 3.0              # a reading nearer by more than max(this, FRAC * reading) is taken whole once confirmed: another source
 FILT_DROP_FRAC = 0.05          # agrees, or FILT_DROP_FRAMES in a row, or it is inside FILT_DROP_NOW_M
 FILT_DROP_FRAMES = 3
@@ -194,6 +199,18 @@ class LeadRange:
     self.pick, self.filt = RangePick(self.dt), RangeFilter(self.dt)
     self.raw_d: float | None = None  # for replay/debug: the picked range before the filter
     self.src = 'none'                # for replay/debug
+    self.new_lead_n = 0
+
+  def _new_lead(self, lead: dict, base_d: float, vision_d: float | None) -> bool:
+    """True once the lead is clearly another, farther car than the one the filter holds."""
+    x = self.filt.x
+    if x is None or vision_d is None or not lead.get('radar', False):
+      self.new_lead_n = 0
+      return False
+    farther = min(base_d, vision_d) - x > max(FILT_NEW_LEAD_M, FILT_NEW_LEAD_FRAC * x)
+    agree = abs(base_d - vision_d) <= max(FILT_NEW_LEAD_AGREE_M, FILT_NEW_LEAD_AGREE_FRAC * vision_d)
+    self.new_lead_n = self.new_lead_n + 1 if farther and agree else 0
+    return self.new_lead_n >= round(FILT_NEW_LEAD_S / self.dt)
 
   def update(self, lead: dict, base_d: float, points: list[tuple[float, float]], targets: list[XcpTarget], vision: tuple[float, float] | None) -> float:
     """The dRel to publish. `lead` is the lead as published so far, base_d its list range (or its own dRel), points the camera-list
@@ -207,6 +224,8 @@ class LeadRange:
     reach = max(PICK_POINT_DD_ABS_M, PICK_POINT_DD_FRAC * ref)
     near = [d for d, py in points if abs(py - y) < PICK_MAX_DY_M and abs(d - ref) < reach]
     point_d = min(near, key=lambda d: abs(d - ref)) if near else None
+    if self._new_lead(lead, base_d, vision_d):
+      self.pick, self.filt, self.new_lead_n = RangePick(self.dt), RangeFilter(self.dt), 0
     in_lane = {t.key: t for t in targets if abs(t.y - y) < PICK_MAX_DY_M}
     base_src = 'camera' if lead.get('radar', False) else 'vision'
     d = self.raw_d = self.pick.update(in_lane, point_d, vision_d, lead_d, base_d, base_src, float(lead['vLeadK']))

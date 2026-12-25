@@ -125,6 +125,20 @@ def test_close_range_is_never_much_farther_than_the_incoming_lead():
   assert max(run(lr, 2.0, d=20.0, point=30.0, vision=30.0, targets=[target(1, 30.0)])) <= 20.0 + CAP_FARTHER_M + 1e-6
 
 
+def test_a_new_farther_lead_drops_the_old_range_at_once():
+  lr = LeadRange()
+  run(lr, 2.0, d=19.0, point=19.0, vision=20.0)
+  out = run(lr, 0.5, d=55.0, point=55.0, vision=54.0)
+  assert out[2] < 21.0 and out[4] == pytest.approx(55.0, abs=0.5)  # 0.2 s: the list point and vision agree on another car
+
+
+@pytest.mark.parametrize('point,vision,radar', [(55.0, 20.0, True), (19.0, 54.0, True), (40.0, 60.0, True), (55.0, None, True), (55.0, 54.0, False)])
+def test_without_both_cameras_agreeing_the_old_range_is_kept(point, vision, radar):
+  lr = LeadRange()
+  run(lr, 2.0, d=19.0, point=19.0, vision=20.0)
+  assert run(lr, 0.5, d=point, point=point, vision=vision, radar=radar)[-1] < 23.0
+
+
 def test_non_finite_input_passes_the_lead_through_and_resets():
   lr = LeadRange()
   run(lr, 1.0)

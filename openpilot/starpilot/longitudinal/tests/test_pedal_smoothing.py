@@ -109,6 +109,15 @@ def test_average_starts_again_on_another_car():
   assert avg.update(lead(60., 23.), 24.).vLead == pytest.approx(23.)  # much slower car
 
 
+def test_no_boost_while_the_model_brakes_at_low_speed():
+  owner = ps.PedalSmoothing(CP)
+  assert owner.boost(-.3, -.05, 0.) == pytest.approx(-.3)
+  assert owner.boost(-.1, .1, 3.) == pytest.approx(0.)  # half way
+  assert owner.boost(.2, .5, 0.) == pytest.approx(.5)  # launches keep all of it
+  assert owner.boost(-.3, -.05, 11.) == pytest.approx(-.05)  # at speed as before
+  assert ps.PedalSmoothing(NS(**{**vars(CP), 'brand': 'toyota'})).boost(-.3, -.05, 0.) == -.05
+
+
 def test_only_on_verified_bosch_a():
   on, off = ps.PedalSmoothing(CP), ps.PedalSmoothing(NS(**{**vars(CP), 'brand': 'toyota'}))
   state = NS(leadOne=lead(70., 28.4), leadTwo=lead(90.))

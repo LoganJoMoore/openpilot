@@ -9,7 +9,7 @@ import pytest
 
 from openpilot.common.constants import CV
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling
-from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, KEY, RollDown, SURPLUS_KEY, read_coast_fit
+from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, KEY, RollDown, SURPLUS_KEY, read_coast_fit, scaled_surplus
 from openpilot.starpilot.longitudinal.set_speed_assist.controller import SetSpeedAssistController
 from openpilot.starpilot.longitudinal.set_speed_assist.tests.helpers import FakeParams
 from openpilot.starpilot.longitudinal.set_speed_assist.tests.test_planner_hook import CARS, car_params, make_frame
@@ -21,6 +21,7 @@ from openpilot.starpilot.longitudinal.upstream import mpc, planner, plannerd
 MPH = CV.MPH_TO_MS
 SET_SPEED = 55 * MPH
 SURPLUS = 5 * MPH
+ALLOWANCE = scaled_surplus(SURPLUS, SET_SPEED)  # what the setting allows at this set speed
 FIT = (.325, .000237)  # a learned CR-V fit
 
 
@@ -45,10 +46,16 @@ def sample(owner, *, speed=SET_SPEED + 1., grade=.05, set_speed=SET_SPEED, allow
 def test_tracks_the_free_rolling_accel_up_to_the_allowance():
   for grade in (.02, .05, .08):
     assert sample(coast(), grade=grade) == pytest.approx(free_roll(SET_SPEED + 1., grade))
-  assert sample(coast(), speed=SET_SPEED + SURPLUS, grade=.08) == pytest.approx(0.)
-  assert sample(coast(), speed=SET_SPEED + SURPLUS + 1., grade=.08) == pytest.approx(-1.)
-  assert sample(coast(), speed=SET_SPEED + SURPLUS - .1, grade=.08, accel=1.) == pytest.approx(-.2)
+  assert sample(coast(), speed=SET_SPEED + ALLOWANCE, grade=.08) == pytest.approx(0.)
+  assert sample(coast(), speed=SET_SPEED + ALLOWANCE + 1., grade=.08) == pytest.approx(-1.)
+  assert sample(coast(), speed=SET_SPEED + ALLOWANCE - .1, grade=.08, accel=1.) == pytest.approx(-.2)
   assert sample(coast(), speed=SET_SPEED + 2., grade=.08, limit=SET_SPEED + 1.) == pytest.approx(-1.)
+
+
+@pytest.mark.parametrize('set_mph,share', [(15, .35), (25, .35), (47.5, .675), (70, 1.), (80, 1.)])
+def test_allowance_shrinks_at_lower_set_speeds(set_mph, share):
+  assert scaled_surplus(10., set_mph * MPH) == pytest.approx(10. * share)
+  assert scaled_surplus(0., set_mph * MPH) == 0.
 
 
 def test_starts_only_on_a_descent_and_covers_the_run_out():
@@ -140,7 +147,7 @@ def drive(surplus, grades, *, seconds=30., **kwargs):
 
 def test_steep_hill_builds_speed_and_holds_the_allowance():
   over, targets = drive(SURPLUS, lambda t: .08)
-  assert 4. < max(over) <= 5.1 and over[-1] > 4.
+  assert .8 * ALLOWANCE / MPH < max(over) <= ALLOWANCE / MPH + .1 and over[-1] > .8 * ALLOWANCE / MPH
   assert max(targets) <= free_roll(SET_SPEED, .08) + 1e-6  # gravity only, never gas
   base, _ = drive(0., lambda t: .08)
   assert max(base) < .5

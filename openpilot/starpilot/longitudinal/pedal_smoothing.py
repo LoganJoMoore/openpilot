@@ -35,6 +35,9 @@ EASE_FALL_FULL = 0.3        # m/s^2
 EASE_FLOOR = -0.1           # m/s^2; a request below this is a brake request: passes at once
 EASE_CLOSING = -1.0         # m/s; a lead closing faster than this: a lower request passes at once
 EASE_MAX_ABOVE = 0.1        # m/s^2; never command more than this above the request
+# boost_share
+BOOST_BRAKE = -0.2          # m/s^2; no Accel Boost from here down, all of it from 0 up ...
+BOOST_SLOW_V = (6.0, 11.0)  # m/s; ... below the first speed, as before from the second (at speed it only added gas / brake movement)
 # LeadAverage
 AVG_TAU = 4.0               # s
 AVG_MAX = 1.0               # m/s; never farther than this from the reading
@@ -66,6 +69,12 @@ def gas_rise(prev: float, target: float, v_ego: float, blinker: bool, dt: float 
   if prev >= LIGHT_BRAKE:
     target = min(target, prev + LIGHT_BRAKE_JERK * dt)
   return min(target, max(COAST, prev + jerk * dt))
+
+
+def boost_share(model_accel: float, v_ego: float) -> float:
+  """Share of Accel Boost that is kept. Its constant part was also added while the model asked to brake: on route 2b 10:52 and 11:17 it
+  turned the model's -0.3 into -0.05 and the car crept toward two red lights."""
+  return max(_ramp(model_accel, BOOST_BRAKE, 0.0), _ramp(v_ego, *BOOST_SLOW_V))
 
 
 class CommandFilter:
@@ -133,6 +142,10 @@ class PedalSmoothing:
       return radar_state
     lead = self.average.update(radar_state.leadOne, v_ego)
     return radar_state if lead is radar_state.leadOne else _BoundedRadarState(radar_state, lead, radar_state.leadTwo)
+
+  def boost(self, model_accel: float, boosted: float, v_ego: float) -> float:
+    """The boosted model target with the boost faded out while the model asks to brake at low speed."""
+    return boosted if not self.enabled else model_accel + (boosted - model_accel) * boost_share(model_accel, v_ego)
 
   def limit_rise(self, prev: float, target: float, v_ego: float, blinker: bool, reset: bool) -> float:
     return target if reset or not self.enabled else gas_rise(prev, target, v_ego, blinker, self.dt)

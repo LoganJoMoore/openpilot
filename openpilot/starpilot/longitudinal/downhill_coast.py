@@ -12,6 +12,14 @@ MAX_PITCH = math.radians(20.)
 MIN_SET_SPEED = 5.  # m/s
 SET_SPEED_CHANGE = .2  # m/s; smaller moves (Match Dashboard Speed's slow ratio) are not a driver set-speed change
 GRAVITY = 9.81
+# The Downhill Speed Surplus setting is the allowance at SURPLUS_SPEED[1]; it shrinks to SURPLUS_SHARE at SURPLUS_SPEED[0] (route 2b 8:03
+# and 8:28 ran 35 and 37 mph with 25 set and a 10 mph setting).
+SURPLUS_SPEED = (25. * CV.MPH_TO_MS, 70. * CV.MPH_TO_MS)
+SURPLUS_SHARE = .35
+OVERSPEED_MIN = 2. * CV.MPH_TO_MS   # RollDown brakes past at least this much over, also with Coast Downhills off
+# Easing onto a lower target: near it the car slows at most SETTLE_GAIN * (speed SETTLE_AHEAD_S from now - target), so it does not dip under
+SETTLE_GAIN = .35           # 1/s
+SETTLE_AHEAD_S = 1.0        # s
 # The car's own zero-pedal decel on level road, learned by Honda Coast Before Braking: decel = c0 + c2 * v^2
 FIT_KEYS = ('HondaCoastC0', 'HondaCoastC2', 'HondaCoastSamples')
 FIT_MIN_SAMPLES = 200
@@ -61,6 +69,12 @@ def free_accel(fit: tuple[float, float] | None, speed: float, pitch: float) -> f
     return -5.65 * math.sin(pitch) - .3  # same fit as the planner's get_coast_accel
   decel = min(max(fit[0] + fit[1] * speed ** 2, FIT_MIN_DECEL), FIT_MAX_DECEL)
   return -GRAVITY * math.sin(pitch) - decel
+
+
+def scaled_surplus(surplus: float, set_speed: float) -> float:
+  """The allowance at this set speed, from the setting."""
+  low, high = SURPLUS_SPEED
+  return surplus * (SURPLUS_SHARE + (1. - SURPLUS_SHARE) * min(max((set_speed - low) / (high - low), 0.), 1.))
 
 
 def _enabled(params, key: str, default: bool = False) -> bool:
@@ -130,7 +144,7 @@ class DownhillCoast:
   def update(self, *, allowed: bool, set_speed: float, speed: float, accel: float, pitch: float, limit: float,
              delay: float) -> float | None:
     """Return the lowest accel the cruise candidate needs, or None for ordinary cruise. limit caps the allowance."""
-    limit = min(limit, set_speed + self.surplus_mps)
+    limit = min(limit, set_speed + scaled_surplus(self.surplus_mps, set_speed))
     if (not allowed or self.surplus_mps <= 0. or not all(map(math.isfinite, (set_speed, speed, accel, pitch, limit, delay))) or
         not MIN_SET_SPEED <= set_speed < limit or speed < set_speed or abs(pitch) > MAX_PITCH):
       self.active = False
@@ -150,12 +164,16 @@ class RollDown:
   the set speed, or the speed limit controller applied a lower limit), the cruise candidate slows the car at its own
   free-rolling rate instead of braking at up to A_CRUISE_MIN. Near the target the ordinary cruise response is already gentler
   than the floor, so the car settles onto the target as before. On a descent the floor is ROLL_MIN_DECEL, so it still slows.
+  A descent that speeds the car up past the allowance (above the target, or above the lowest speed since the target last changed) is
+  braked with ordinary cruise force, and the last bit down to the target is eased.
   Lead and model candidates are never changed, so a lead, a stop or a curve still brakes as hard as it needs. Default on.
   """
   def __init__(self):
     self.enabled = False
     self.fit: tuple[float, float] | None = None
     self.active = False
+    self.target = 0.
+    self.low = math.inf  # lowest speed since the target last changed
 
   def refresh(self, params):
     try:
@@ -164,13 +182,26 @@ class RollDown:
       self.enabled = False
     self.fit = read_coast_fit(params) if self.enabled else None
 
-  def update(self, *, allowed: bool, target: float, speed: float, pitch: float) -> float | None:
-    """Return the lowest accel the cruise candidate may ask for while above the target, or None for ordinary cruise."""
+  def update(self, *, allowed: bool, target: float, speed: float, pitch: float, accel: float = 0., delay: float = 0.,
+             surplus: float = 0.) -> float | None:
+    """Return the lowest accel the cruise candidate may ask for while above the target, or None for ordinary cruise.
+    surplus: the Coast Downhills setting in m/s, 0 when off."""
+    if not math.isfinite(accel):
+      accel = 0.
+    if abs(target - self.target) > SET_SPEED_CHANGE:
+      self.low = math.inf
+    self.target = target
+    if math.isfinite(speed):
+      self.low = min(self.low, speed)
     self.active = bool(allowed and self.enabled and all(map(math.isfinite, (target, speed, pitch))) and
                        MIN_SET_SPEED <= target < speed and abs(pitch) <= MAX_PITCH)
     if not self.active:
       return None
-    return self.coast_floor(speed, pitch)
+    settle = -SETTLE_GAIN * max(0., speed + min(0., accel) * SETTLE_AHEAD_S - target)
+    limit = max(target, self.low) + max(scaled_surplus(surplus, target), OVERSPEED_MIN)
+    over = speed + max(0., accel) * max(0., delay) - limit
+    floor = max(self.coast_floor(speed, pitch), settle)
+    return min(floor, -over) if over > 0. else floor
 
   def coast_floor(self, speed: float, pitch: float) -> float:
     """The gentlest slowing allowed: the car's own coast, never gentler than ROLL_MIN_DECEL (a descent still slows)."""
@@ -182,3 +213,8 @@ class RollDown:
             speed >= MIN_SET_SPEED and abs(pitch) <= MAX_PITCH):
       return None
     return self.coast_floor(speed, pitch)
+
+  def cruise_speed(self, predicted: float, speed: float, target: float) -> float:
+    """The speed the cruise candidate works from. The planner's predicted speed trails a slowing car: on route 2b 6:38 it still read
+    above the 25 mph target with the car under it, so the braking went on down to 23. Under the target it never counts as above it."""
+    return min(predicted, target) if self.enabled and speed < target else predicted

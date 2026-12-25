@@ -156,7 +156,7 @@ DESCRIPTIONS = {
   'VoltOnePedalMode': 'Slows and holds a Volt when you lift off the accelerator in Low or single-pedal mode, with cruise main on and cruise disengaged.',
   'LongPitch': 'Compensates acceleration and braking for road grade.',
   'CoastDownhills': 'Lets the car coast above set speed on descents within the configured allowance.',
-  'DownhillSpeedSurplus': 'Sets how far above set speed downhill coasting can go.',
+  'DownhillSpeedSurplus': 'Sets how far above set speed downhill coasting can go at 70 mph and up. Shrinks at lower set speeds, to about a third at 25 mph.',
   'MatchDashSpeed': 'Holds the set speed as the dashboard speedometer shows it instead of the wheel-speed estimate.',
   'HighwayFollowReduction': 'Shortens the following time at highway speeds, fading in from 45 mph. No minimum: at 0.5 Aggressive is 0.75 s, Standard 0.95 s and Relaxed 1.25 s.',
   'CoastToLowerSpeed': 'Coasts instead of braking whenever slowing is not required (lower set speed or speed limit, over the set speed, the model easing off). Leads, stops, stop lights and curves still brake as needed.',
