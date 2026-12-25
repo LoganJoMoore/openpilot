@@ -32,7 +32,7 @@ from openpilot.selfdrive.controls.lib.honda_angle_timing import lateral_smooth_s
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
-from openpilot.selfdrive.locationd.road_grade import RoadGrade, forward_accel
+from openpilot.selfdrive.locationd.road_grade import RoadGrade, forward_accel, load_zero, save_zero
 from openpilot.starpilot.car.hyundai.lateral_fault import LateralFaultLatch
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
@@ -226,7 +226,7 @@ class Controls:
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
     # Road grade for CC.orientationNED[1] from the accelerometer, wheel speeds and gyro (road_grade.py)
-    self.road_grade = RoadGrade()
+    self.road_grade = RoadGrade(load_zero(self.params))
 
     from openpilot.starpilot.longitudinal.developer_tuning import read_tuning
     self.LoC = LongControl(self.CP, startup_preferences=self.vehicle_startup_preferences,
@@ -346,6 +346,9 @@ class Controls:
       gps = self.sm[gps_service]
       self.road_grade.update_gps(self.sm.logMonoTime[gps_service] * 1e-9, list(gps.vNED), float(gps.speedAccuracy),
                                  bool(self.sm.valid[gps_service] and gps.hasFix))
+      zero = self.road_grade.zero_to_save(self.sm.logMonoTime[gps_service] * 1e-9)
+      if zero is not None:
+        save_zero(self.params, zero)
 
   def refresh_lane_change_policy(self, carstate, model_v2, now_ns):
     self.lane_change_policy = self.lane_change_preferences.sample(

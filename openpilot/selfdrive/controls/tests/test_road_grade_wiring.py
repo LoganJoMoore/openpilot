@@ -6,7 +6,7 @@ import pytest
 
 import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.controls.controlsd import Controls
-from openpilot.selfdrive.locationd.road_grade import GRAVITY, RoadGrade
+from openpilot.selfdrive.locationd.road_grade import GRAVITY, RoadGrade, load_zero
 
 
 class FakeSM(dict):
@@ -60,3 +60,16 @@ def test_waits_for_the_first_pose_and_an_empty_message_is_ignored():
   controls.calibrated_pose = None
   feed(controls, sm, 5.0, 0.04, 0.0)
   assert not controls.road_grade.healthy(5.0)
+
+
+def test_the_learned_offset_is_saved():
+  controls, sm = make()
+  saved = {}
+  controls.params = SimpleNamespace(put=saved.__setitem__)
+  gps = messaging.new_message('gpsLocationExternal')
+  gps.gpsLocationExternal.vNED, gps.gpsLocationExternal.speedAccuracy, gps.gpsLocationExternal.hasFix = [30.0, 0.0, 0.0], 0.3, True
+  sm['gpsLocationExternal'], sm.updated['gpsLocationExternal'] = gps.as_reader().gpsLocationExternal, True
+  for _ in range(420):
+    sm.logMonoTime['gpsLocationExternal'] = sm.logMonoTime['accelerometer']
+    feed(controls, sm, 1.0, -0.009, 0.0)
+  assert load_zero(saved) == pytest.approx(-0.009, abs=1e-3)

@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from openpilot.common.transformations.orientation import rot_from_euler
-from openpilot.selfdrive.locationd.road_grade import FADE_S, GRAVITY, STALE_S, WARMUP_S, ZERO_MAX, RoadGrade, forward_accel
+from openpilot.selfdrive.locationd.road_grade import (FADE_S, GRAVITY, STALE_S, WARMUP_S, ZERO_KEY, ZERO_MAX, ZERO_SAVE_PERIOD, RoadGrade,
+                                                       forward_accel, load_zero, save_zero)
 
 V = 32.0  # m/s
 
@@ -129,3 +130,54 @@ def test_forward_accel_uses_the_locationd_axes_and_the_calibration():
   device = calib_from_device.T @ car
   assert forward_accel([-device[2], -device[1], -device[0]], calib_from_device) == pytest.approx(1.2)
   assert math.isnan(forward_accel([], calib_from_device))
+
+
+class FakeParams(dict):
+  def put(self, key, value):
+    self[key] = float(value)
+
+
+def test_the_next_drive_starts_from_the_saved_offset():
+  params, grade = FakeParams(), RoadGrade(load_zero(FakeParams()))
+  t, writes = 0.0, 0
+  while t < 900.0:
+    t, _ = drive(grade, t, 1.0, flat, bias=-0.009, gps=flat)
+    zero = grade.zero_to_save(t)
+    if zero is not None:
+      writes += 1
+      save_zero(params, zero)
+  assert 1 <= writes <= 900.0 / ZERO_SAVE_PERIOD
+  assert load_zero(params) == pytest.approx(-0.009, abs=5e-4)
+  _, out = drive(RoadGrade(load_zero(params)), 0.0, 10.0, flat, bias=-0.009)
+  assert max(errors(out, flat, WARMUP_S + FADE_S + 0.1)) < 5e-4
+
+
+@pytest.mark.parametrize('stored', [None, 0.0, 0.02, -0.03, 1.0 + ZERO_MAX + 0.001, math.nan, math.inf, b'x'])
+def test_other_saved_values_are_ignored(stored):
+  assert load_zero({ZERO_KEY: stored}) is None
+
+
+def test_a_wrong_saved_offset_is_relearned_and_written_again():
+  grade = RoadGrade(ZERO_MAX)
+  t, _ = drive(grade, 0.0, 1500.0, flat, gps=flat)
+  assert 0.0 <= grade.zero < 0.35 * ZERO_MAX
+  assert grade.zero_to_save(t) is None  # the period starts here
+  assert grade.zero_to_save(t + ZERO_SAVE_PERIOD) == grade.zero
+  assert grade.zero_to_save(t + 2 * ZERO_SAVE_PERIOD + 1.0) is None  # unchanged
+
+
+def test_nothing_is_saved_before_enough_gps():
+  grade = RoadGrade()
+  t, _ = drive(grade, 0.0, 60.0, flat, gps=flat)
+  grade.zero_to_save(t)
+  assert grade.zero_to_save(t + ZERO_SAVE_PERIOD + 1.0) is None
+
+
+def test_storage_errors_do_not_reach_the_control_loop():
+  class Broken:
+    def get(self, key):
+      raise OSError
+    def put(self, key, value):
+      raise OSError
+  assert load_zero(Broken()) is None
+  save_zero(Broken(), 0.01)

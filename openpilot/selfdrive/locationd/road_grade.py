@@ -8,7 +8,9 @@ accelerometer (CAN 148) on three routes the spread is 0.24-0.30 % (locationd pit
 
 The gyro carries the fast part and the accelerometer the slow one (complementary filter), so wheel speed noise and lag do not
 reach the gas. A mounting or calibration offset is removed against the GNSS velocity grade over minutes; GNSS is far too late
-and too smooth to be used for hills. Without usable accelerometer data the output fades to locationd's pitch.
+and too smooth to be used for hills. The offset is saved and the next drive starts from it: seven CR-V routes (28-2e) each started
+about 0.9 % too far downhill and took 10-25 min to get right, and until then the gas was cut and the brake put on for requests of
+-0.05 to -0.2 m/s^2 (route 2e 5:19, 5:36, 5:58). Without usable accelerometer data the output fades to locationd's pitch.
 """
 import math
 
@@ -19,9 +21,19 @@ MAX_SIN = 0.35               # |sin(pitch)| measured above this is a bump, a whe
 STALE_S = 0.3                # s without a good sample: fade to locationd's pitch
 WARMUP_S = 2.0               # s of good samples before the estimate is used
 FADE_S = 2.0                 # s, full fade between the two sources
-ZERO_TAU = 300.0             # s of good GNSS, average of (estimate - GNSS grade)
+# The offset is an average of (estimate - GNSS grade) over the good GNSS time so far, at least ZERO_TAU_FIRST and at most ZERO_TAU.
+# It is long because GNSS wanders: over 300 s it went from -1.45 to +0.14 % between drives whose real offset was -0.5 to -1.1 %.
+ZERO_TAU = 1800.0            # s
+ZERO_TAU_FIRST = 60.0        # s
+ZERO_START_S = 600.0         # s a saved offset counts for at the start of a drive; the real offset moves about 0.3 % between drives
 ZERO_MAX = 0.02              # limit on the zero offset
 ZERO_MAX_DIFF = 0.12         # |estimate - GNSS grade| above this is a bad GNSS sample
+ZERO_KEY = "LivePitchOffset"
+# Saved as ZERO_TAG + offset. An older version left a different offset (locationd's pitch, within 0.03) under the same key; it is ignored.
+ZERO_TAG = 1.0
+ZERO_SAVE_LEARNED_S = 300.0  # s learned (or loaded) before the offset is worth saving
+ZERO_SAVE_PERIOD = 60.0      # s
+ZERO_SAVE_CHANGE = 1e-4      # a smaller change is not written
 GPS_MIN_SPEED = 10.0         # m/s horizontal
 GPS_MAX_SPEED_ACCURACY = 1.0 # m/s
 GPS_MAX_GRADE = 0.15
@@ -36,10 +48,29 @@ def forward_accel(sensor_v, calib_from_device) -> float:
   return float(-row[0] * sensor_v[2] - row[1] * sensor_v[1] - row[2] * sensor_v[0])
 
 
+def load_zero(params) -> float | None:
+  """The offset saved by an earlier drive, or None when there is none that can be used."""
+  try:
+    zero = float(params.get(ZERO_KEY)) - ZERO_TAG
+  except Exception:
+    return None
+  return zero if abs(zero) <= ZERO_MAX + 1e-6 else None
+
+
+def save_zero(params, zero: float) -> None:
+  try:
+    params.put(ZERO_KEY, ZERO_TAG + float(zero))
+  except Exception:
+    pass
+
+
 class RoadGrade:
-  def __init__(self):
+  def __init__(self, zero: float | None = None):
     self.sin_pitch = 0.0                  # estimate before the zero offset
-    self.zero = 0.0
+    self.zero = 0.0 if zero is None else max(-ZERO_MAX, min(ZERO_MAX, zero))
+    self.learned_s = 0.0 if zero is None else ZERO_START_S  # s of good GNSS behind the offset, up to ZERO_TAU
+    self._saved = zero
+    self._last_save_t: float | None = None
     self.weight = 0.0                     # 1: this estimate, 0: locationd's pitch
     self._good_s = 0.0
     self._last_t: float | None = None     # last good accelerometer sample
@@ -88,8 +119,19 @@ class RoadGrade:
     dt = 0.0 if self._last_gps_t is None else t - self._last_gps_t
     self._last_gps_t = t
     if 0.0 < dt <= GPS_MAX_DT:
-      self.zero += dt / ZERO_TAU * (diff - self.zero)
+      self.learned_s = min(ZERO_TAU, self.learned_s + dt)
+      self.zero += dt / max(ZERO_TAU_FIRST, self.learned_s) * (diff - self.zero)
       self.zero = max(-ZERO_MAX, min(ZERO_MAX, self.zero))
+
+  def zero_to_save(self, t: float) -> float | None:
+    """The offset when it is time to write it, else None."""
+    if self._last_save_t is None or t < self._last_save_t:
+      self._last_save_t = t
+    if (self.learned_s < ZERO_SAVE_LEARNED_S or t - self._last_save_t < ZERO_SAVE_PERIOD or
+        (self._saved is not None and abs(self.zero - self._saved) < ZERO_SAVE_CHANGE)):
+      return None
+    self._last_save_t, self._saved = t, self.zero
+    return self.zero
 
   def apply(self, locationd_pitch: float, now: float) -> float:
     """Every control tick: the pitch to hand to the car."""
