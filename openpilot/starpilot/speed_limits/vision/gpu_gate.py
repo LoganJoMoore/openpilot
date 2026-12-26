@@ -18,8 +18,8 @@ import time
 FRAME_S = .05
 FRESH_S = .12           # two frames without a word from the driving model: assume the worst
 BUSY_AFTER_START_S = .021  # frame preparation (~3 ms) and driver monitoring (~15 ms)
-MARGIN_S = .008         # a piece may take this long before the next frame needs the chip
-MAX_LOOK_WAIT_S = .4
+MARGIN_S = .005         # a piece may take this long before the next frame needs the chip; on the comma 95% take under 4 ms
+MAX_LOOK_WAIT_S = .7    # a look takes about .45 s in the quiet parts; after this the processor does the rest
 WATCH_FRAMES = 200
 MAX_SLOWER_S = .003
 MAX_DROP_PERC = 1.

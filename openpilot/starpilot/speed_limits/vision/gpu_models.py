@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sys
 import tempfile
@@ -22,13 +23,14 @@ import time
 import numpy as np
 
 STORE = Path('/data/starpilot-sign-gpu')
-BUILD_VERSION = 1
+BUILD_VERSION = 2
 ASSETS = Path(__file__).resolve().parent / 'assets'
 PRIORITY = 15  # the lowest there is; the driving models use 12 (launch_env.sh)
 CHUNK_OPS = 60_000_000
 CHUNK_KERNELS = 10
 RUN_TIMEOUT_MS = 200
-COMPILE_ENV = {'DEV': 'QCOM', 'IMAGE': '1', 'FLOAT16': '1', 'NOLOCALS': '1', 'JIT_BATCH_SIZE': '0', 'OPENPILOT_HACKS': '1'}
+COMPILE_ENV = {'DEV': 'QCOM', 'IMAGE': '1', 'FLOAT16': '0', 'NOLOCALS': '1', 'JIT_BATCH_SIZE': '0', 'OPENPILOT_HACKS': '1',
+               'PARALLEL': '0'}  # no helper processes: they would not have compile_with_hidden_masks()
 CLASSIFIER_LOGITS = 'onnx_node!/model.10/linear/Gemm'  # OpenCV's name for the layer, then the model's own
 CLASSIFIER_LOGITS_TENSOR = '/model.10/linear/Gemm_output_0'
 # name: (file, input shape, {output as the callers name it: (onnx tensor or node, shape)})
@@ -39,6 +41,10 @@ MODELS = {
                  {'output0': (1, 19), CLASSIFIER_LOGITS: (1, 19)}),
   'identity': ('traffic_sign_identity.onnx', (1, 3, 64, 64), {'speed_face_logit': (1, 1), 'stop_face_logit': (1, 1)}),
 }
+
+
+class BuildFailed(Exception):
+  """One part of the build stopped; the message is the end of what it printed."""
 
 
 class GpuStopped(Exception):
@@ -94,6 +100,27 @@ def _call_ops(call) -> int:
     return CHUNK_OPS  # unknown: a piece of its own
 
 
+def hide_masks(source: str) -> str:
+  """The same program with every `x&15` written as `x&m15`, where m15 is 15 in a way the compiler cannot work out.
+
+  A local id is at most 1023 on this chip, so its bits from 20 up are always 0.
+  """
+  mask = r'&(\d+)\)'
+  numbers = sorted(set(re.findall(mask, source)), key=int)
+  start = source.index('{') + 1
+  names = ''.join(f'\n  int m{n} = {n} | (((int)get_local_id(0))>>20);' for n in numbers)
+  return source[:start] + names + re.sub(mask, r'&m\1)', source[start:])
+
+
+def compile_with_hidden_masks(compiler) -> None:
+  """The comma's OpenCL compiler crashes on some valid programs with a constant mask, and builds others wrong."""
+  original = compiler.compile
+
+  def compile_program(self, source):
+    return original(self, hide_masks(source))
+  compiler.compile = compile_program
+
+
 def compile_model(name: str, output: Path) -> None:
   """One model, in a process of its own that has activate()d."""
   from tinygrad import Device, Tensor, TinyJit
@@ -101,6 +128,9 @@ def compile_model(name: str, output: Path) -> None:
   from tinygrad.runtime.support import hcq2
   from examples.openpilot.helpers import dump_pickle
 
+  if Device.DEFAULT == 'QCOM':
+    from tinygrad.runtime.support.compiler_qcom import QCOMCompiler
+    compile_with_hidden_masks(QCOMCompiler)
   file, shape, outputs = MODELS[name]
   runner = OnnxRunner(ASSETS / file)
   source = next(iter(runner.graph_inputs))
@@ -259,9 +289,15 @@ def compare(models: dict[str, GpuModel]) -> dict:
   return report
 
 
+def _run_part(command, **options) -> None:
+  import subprocess
+  done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', **options)
+  if done.returncode:
+    raise BuildFailed(f'{command[-1]} ended with {done.returncode}: {done.stdout[-1500:]}')
+
+
 def build(store: Path = STORE, device: str = 'QCOM') -> dict:
   """Compile, load and check all models; returns the manifest. The parts run in processes of their own."""
-  import subprocess
   key = build_key()
   folder = store / key
   if (folder / 'manifest.json').is_file():
@@ -274,10 +310,10 @@ def build(store: Path = STORE, device: str = 'QCOM') -> dict:
     stage.mkdir()
     command = [sys.executable, '-m', 'openpilot.starpilot.speed_limits.vision.gpu_models', str(store), device, str(stage)]
     for name in MODELS:
-      subprocess.run([*command, name], env=env, check=True, timeout=1800, cwd=temporary)
+      _run_part([*command, name], env=env, timeout=1800, cwd=temporary)
     manifest = {'key': key, 'device': device, 'files': {name: _sha256(stage / f'{name}.pkl') for name in MODELS}}
     (stage / 'manifest.json').write_text(json.dumps(manifest))
-    subprocess.run([*command, 'check'], env=os.environ | {'PYTHONDONTWRITEBYTECODE': '1'}, check=True, timeout=600, cwd=temporary)
+    _run_part([*command, 'check'], env=os.environ | {'PYTHONDONTWRITEBYTECODE': '1'}, timeout=600, cwd=temporary)
     manifest['check'] = json.loads((stage / 'check.json').read_text())
     manifest['build_s'] = round(time.monotonic() - began)
     (stage / 'manifest.json').write_text(json.dumps(manifest))

@@ -232,6 +232,53 @@ class LoadTest(unittest.TestCase):
       self.assertIsNone(gpu_signs.setup(self.store))
     self.assertEqual(build.call_count, 2)
 
+  def test_the_next_drive_tells_why_the_build_failed(self):
+    event = Mock()
+    self.assertIsNone(gpu_signs.load(Mock(), event, self.store))
+    event.assert_called_with('vision.gpu_build', ok=False, error='not built yet')
+    with patch.object(gpu_models, 'MODELS', {'detector': None}), patch.object(gpu_models.sys, 'executable', 'sh'), \
+         self.assertRaises(gpu_models.BuildFailed):
+      gpu_signs.setup(self.store)  # sh does not know what to do with these arguments
+    self.assertIsNone(gpu_signs.load(Mock(), event, self.store))
+    self.assertIn('BuildFailed: detector ended with', event.call_args.kwargs['error'])
+
+
+class CompilerBugTest(unittest.TestCase):
+  SOURCE = '__kernel void r(__global int* a) {\n  int b = (((c+15)&15)*8);\n  bool d = (e&f);\n  int g = ((b+31)&31);\n}'
+
+  def test_masks_keep_their_value(self):
+    hidden = gpu_models.hide_masks(self.SOURCE)
+    self.assertIn('int m15 = 15 | (((int)get_local_id(0))>>20);', hidden)
+    self.assertIn('(((c+15)&m15)*8)', hidden)
+    self.assertIn('((b+31)&m31)', hidden)
+    self.assertIn('(e&f)', hidden)
+    self.assertEqual({n | (local_id >> 20) for n in (15,) for local_id in range(1024)}, {15})
+
+  def test_every_program_is_compiled_with_its_masks_hidden(self):
+    class Compiler:
+      seen: list[str] = []
+
+      def compile(self, source):
+        self.seen.append(source)
+        return b'program'
+
+    gpu_models.compile_with_hidden_masks(Compiler)
+    for source in ('void no_masks() {}', self.SOURCE):
+      self.assertEqual(Compiler().compile(source), b'program')
+    self.assertEqual(Compiler.seen, ['void no_masks() {}', gpu_models.hide_masks(self.SOURCE)])
+
+
+class RestAfterLookTest(unittest.TestCase):
+  def test_waiting_for_the_chip_is_not_processor_work(self):
+    from openpilot.starpilot.speed_limits.vision.producer import _processing_cost_ns
+    gpu = Mock()
+    gpu.gate.open.return_value = True
+    self.assertEqual(_processing_cost_ns(450, 180, gpu), 180)
+    self.assertEqual(_processing_cost_ns(-5, 180, gpu), -5)  # a clock that went back is still noticed
+    gpu.gate.open.return_value = False  # the processor did the look
+    self.assertEqual(_processing_cost_ns(450, 180, gpu), 450)
+    self.assertEqual(_processing_cost_ns(450, 180, None), 450)
+
 
 class AttachTest(unittest.TestCase):
   def test_every_net_of_the_real_reader_is_switched(self):

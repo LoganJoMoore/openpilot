@@ -55,6 +55,11 @@ def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, 
   return interval
 
 
+def _processing_cost_ns(look_ns: int, cpu_ns: int, gpu) -> int:
+  """The rest after a look is there for the processor, which has nothing to do while the look waits for the chip."""
+  return min(look_ns, cpu_ns) if gpu is not None and gpu.gate.open() else look_ns
+
+
 def _configure_process() -> None:
   from openpilot.common.hardware import PC
   from openpilot.common.realtime import drop_realtime, set_core_affinity
@@ -464,13 +469,14 @@ def main() -> None:
           last_result_valid_until_ns=last_result_valid_until_ns) if tasks[1] else None
         if gpu is not None:
           gpu.gate.begin_look()
-        look_began = time.monotonic()
+        look_began, cpu_began = time.monotonic(), time.process_time()
         try:
           result = core.observe(frame, now=source_observed_ns / 1e9)
         finally:
           core._stop_ready_callback = None
         if gpu is not None:
           gpu.end_look(time.monotonic() - look_began)
+        look_cpu_ns = int((time.process_time() - cpu_began) * 1e9)
       except Exception as error:
         cloudlog.error('vision SLC inference unavailable: %s', error)
         _send(pm, session=session, status='unavailable', stream=stream)
@@ -481,6 +487,7 @@ def main() -> None:
       observed_pair = clock_pair_ns()
       if observed_pair is not None:
         processing_ns = observed_pair[0] - last_inference_ns
+        processing_ns = _processing_cost_ns(processing_ns, look_cpu_ns, gpu)
         if processing_ns >= 0:
           # Original Dom processing-cost cooldown: keep slow CPU inference from
           # immediately starting another pass, including after stale rejection.

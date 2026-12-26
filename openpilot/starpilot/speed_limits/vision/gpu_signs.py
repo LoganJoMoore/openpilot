@@ -126,6 +126,11 @@ def load(sm, event, store: Path = gpu_models.STORE, device: str = 'QCOM') -> Gpu
   key = gpu_models.build_key()
   folder = store / key
   if not (folder / 'manifest.json').is_file():
+    try:  # logs from the parked build do not reach a route, so tell it here
+      error = (store / f'{key}.error').read_text()
+    except OSError:
+      error = 'not built yet'
+    event('vision.gpu_build', ok=False, error=error[-1500:])
     return None
   manifest = json.loads((folder / 'manifest.json').read_text())
   event('vision.gpu_build', build_s=manifest['build_s'], **manifest['check'])
@@ -163,8 +168,9 @@ def setup(store: Path = gpu_models.STORE, device: str = 'QCOM') -> dict | None:
         shutil.rmtree(old, ignore_errors=True)
   try:
     return gpu_models.build(store, device)
-  except Exception:
+  except Exception as error:
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (store / f'{key}.error').write_text(f'{type(error).__name__}: {error}'[-2000:])
     tries.write_text(str(count + 1))  # a build cut short by the car starting does not count
     raise
 
