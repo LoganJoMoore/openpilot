@@ -401,6 +401,13 @@ class TestVisionProducer(unittest.TestCase):
     for processing in (1_250_000_000, producer.BUSY_INFERENCE_INTERVAL_NS):
       self.assertEqual(interval(processing, 1_000_000_000, 1_100_000_000), processing)
 
+  def test_an_unconfirmed_number_is_looked_at_again_without_a_rest(self):
+    interval = producer._inference_interval_ns
+    slow = 2_000_000_000  # a look that read a plate on the processor took 0.8 s
+    self.assertEqual(interval(slow, 1_000_000_000, 1_800_000_000, coexistence=True), slow)
+    self.assertEqual(interval(slow, 1_000_000_000, 1_800_000_000, coexistence=True, confirming=True), 400_000_000)
+    self.assertEqual(interval(slow, 0, 1_800_000_000, coexistence=True, confirming=True), slow)
+
   def test_coexistence_bounds_followup_and_respects_slow_processing(self):
     interval = producer._inference_interval_ns
     for last_detection, expected in ((0, 800_000_000), (1_000_000_000, 400_000_000)):

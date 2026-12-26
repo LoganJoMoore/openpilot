@@ -47,6 +47,7 @@ NIGHT_CERTAIN_READ = .99    # every crop: a taillight glowing under a slow limit
 NIGHT_CERTAIN_MAX = 45       # a blurred 75 or 80 never reads this low with that certainty
 SAME_PLATE = .6
 AGREE_S = 3.
+MAX_CONFIRM_LOOKS = 3        # looks in a row without a rest to confirm a number
 MAX_MINIMUM_PLATE = 60
 MINIMUM_PLATE = 40           # "MINIMUM SPEED 40" below or beside a freeway limit
 MINIMUM_PLATE_V = 25.5       # m/s; at this speed a 40 is not a new limit
@@ -223,6 +224,8 @@ class PlateReaderCore(TrafficSignModelCore):
     self._read: PlateRead | None = None
     self._in_view = False
     self._view_since = self._viewed_at = 0.
+    self._confirm_looks = 0
+    self.confirming = False  # a new number was read and waits for a second look
     super().__init__(is_metric=is_metric, speed_enabled=speed_enabled)
 
   def reset(self) -> None:
@@ -231,6 +234,8 @@ class PlateReaderCore(TrafficSignModelCore):
     self._read = None
     self._in_view = False
     self._view_since = self._viewed_at = 0.
+    self._confirm_looks = 0
+    self.confirming = False
 
   def _read_crop(self, crop) -> tuple[int, float]:
     return (self._classify_speed_limit_from_model(crop) if min(crop.shape[:2]) >= 6 else None) or (0, 0.)
@@ -329,6 +334,9 @@ class PlateReaderCore(TrafficSignModelCore):
       if now - self._view_since <= VIEW_MAX_S:
         self.last_detection_at = now
     confirmed = None if self._read is None else self.votes.add(self._read, now, self.published_speed_limit_mph, self.v_ego)
+    waiting = self._read is not None and confirmed is None and self._read.speed != self.published_speed_limit_mph
+    self._confirm_looks = self._confirm_looks + 1 if waiting else 0
+    self.confirming = 0 < self._confirm_looks <= MAX_CONFIRM_LOOKS
     if confirmed is not None:
       speed, confidence, support = confirmed
       if speed != self.published_speed_limit_mph:

@@ -18,6 +18,7 @@ class Car:
   def __init__(self):
     self.now = 100.
     self.big, self.model_s, self.slower_with_work, self.silent = True, .024, 0., False
+    self.monitor_slower_with_work = 0.
     self.working = lambda: False
     self.gear, self.speed = 'park', 0.
     services = ('drivingModelData', 'driverStateV2', 'carState')
@@ -50,7 +51,8 @@ class Car:
       self.logMonoTime[name] = int(stamp * 1e9)
       self.seen[name] = True
     self.data['drivingModelData'] = SimpleNamespace(big=self.big, modelExecutionTime=took, frameDropPerc=0.)
-    self.data['driverStateV2'] = SimpleNamespace(modelExecutionTime=.015)
+    self.data['driverStateV2'] = SimpleNamespace(
+      modelExecutionTime=.015 + (self.monitor_slower_with_work if self.working() else 0.))
 
 
 class GateTest(unittest.TestCase):
@@ -101,6 +103,15 @@ class GateTest(unittest.TestCase):
     self.frames(100)  # once a drive
     self.assertEqual(len(self.events), 1)
     self.assertIsNone(self.make().passed)
+
+  def test_driver_monitoring_may_be_a_little_slower(self):
+    self.car.monitor_slower_with_work = .0037  # route 33
+    self.passed()
+    self.path.unlink()
+    self.car.monitor_slower_with_work = .008
+    self.gate = self.make()
+    self.frames(82)
+    self.assertIsNone(self.gate.passed)
 
   def test_driving_off_starts_the_parked_test_over(self):
     self.frames(50)

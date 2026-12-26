@@ -164,6 +164,23 @@ class TestCore(unittest.TestCase):
     self.look(core, 60., None)
     self.assertEqual(core.last_detection_at, 60.)
 
+  def test_a_new_number_asks_for_a_second_look_but_not_forever(self):
+    core, weak = self.core(), P.PlateRead(60, .95, False, BOX)
+    self.assertIsNone(self.look(core, 5., weak))
+    self.assertTrue(core.confirming)
+    self.assertEqual(self.look(core, 5.8, weak)[0], 60)
+    self.assertFalse(core.confirming)
+    self.look(core, 10., weak)  # already the limit
+    self.assertFalse(core.confirming)
+    asked = []
+    for i in range(6):  # looks that never agree
+      self.look(core, 20. + i, P.PlateRead((55, 65, 75)[i % 3], .95, False, BOX))
+      asked.append(core.confirming)
+    self.assertEqual(asked[P.MAX_CONFIRM_LOOKS:], [False] * (6 - P.MAX_CONFIRM_LOOKS))
+    self.look(core, 40., weak)
+    core.reset()
+    self.assertFalse(core.confirming)
+
   def test_school_limit_only_counts_with_its_lamp_lit(self):
     image, box = np.full((400, 400, 3), 120, np.uint8), (200, 150, 240, 220)
     image[150:220, 200:240] = 170

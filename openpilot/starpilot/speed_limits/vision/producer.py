@@ -41,13 +41,16 @@ def _requested_tasks(params) -> tuple[bool, bool]:
 
 
 def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, now_ns: int,
-                           *, coexistence: bool = False) -> int:
+                           *, coexistence: bool = False, confirming: bool = False) -> int:
   # Original Dom follow-up after a usable candidate, still bounded by measured
   # processing cost. Holding a published sign alone does not renew this window.
   followup = last_detection_ns > 0 and 0 <= now_ns - last_detection_ns < FOLLOWUP_WINDOW_NS
   if followup and processing_interval_ns <= FOLLOWUP_MAX_COOLDOWN_NS:
     # A sign is in view for only a few seconds: rest less, unless the CPU is overloaded.
     processing_interval_ns //= FOLLOWUP_COOLDOWN_DIVISOR
+  if followup and confirming:
+    # A number was read but needs a second look, and resting after a slow look would outlast the sign.
+    processing_interval_ns = 0
   interval = max(processing_interval_ns, FOLLOWUP_INFERENCE_INTERVAL_NS if followup else INFERENCE_INTERVAL_NS)
   if coexistence:
     floor = COEXISTENCE_FOLLOWUP_INTERVAL_NS if followup else COEXISTENCE_INTERVAL_NS
@@ -379,7 +382,7 @@ def main() -> None:
                        abs(admission_offset_ns - last_clock_offset_ns) <= MAX_PAIR_SKEW_NS)
       inference_interval_ns = _inference_interval_ns(
         processing_interval_ns, int(core.last_detection_at * 1e9), admission_pair[0],
-        coexistence=coexistence)
+        coexistence=coexistence, confirming=core.confirming)
       if gpu is not None and gpu.gate.open():
         inference_interval_ns = max(inference_interval_ns, GPU_INTERVAL_NS)
       if offset_stable and admission_pair[0] - last_inference_ns < inference_interval_ns:
@@ -449,7 +452,7 @@ def main() -> None:
         processing_interval_ns = 0
       last_clock_offset_ns = offset_ns
       inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0],
-                                                   coexistence=coexistence)
+                                                   coexistence=coexistence, confirming=core.confirming)
       if gpu is not None and gpu.gate.open():
         inference_interval_ns = max(inference_interval_ns, GPU_INTERVAL_NS)
       if pair[0] - last_inference_ns < inference_interval_ns:

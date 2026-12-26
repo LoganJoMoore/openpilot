@@ -21,7 +21,8 @@ BUSY_AFTER_START_S = .021  # frame preparation (~3 ms) and driver monitoring (~1
 MARGIN_S = .005         # a piece may take this long before the next frame needs the chip; on the comma 95% take under 4 ms
 MAX_LOOK_WAIT_S = .7    # a look takes about .45 s in the quiet parts; after this the processor does the rest
 WATCH_FRAMES = 200
-MAX_SLOWER_S = .003
+MAX_SLOWER_S = .003     # the driving model
+MAX_MONITOR_SLOWER_S = .006  # driver monitoring only has to be done well before the next frame
 MAX_DROP_PERC = 1.
 
 
@@ -103,12 +104,13 @@ class ParkedTest:
     enough = all(len(v) >= 200 for v in (*self.model, *self.monitor)) and self.looks >= 20
     result = {'enough': enough, 'looks': self.looks, 'drop_perc': [round(d, 2) for d in self.drops]}
     ok = enough and self.drops[1] <= max(MAX_DROP_PERC, self.drops[0])
-    for name, (without, using) in (('driving', self.model), ('monitoring', self.monitor)):
+    for name, (without, using), slower in (('driving', self.model, MAX_SLOWER_S),
+                                           ('monitoring', self.monitor, MAX_MONITOR_SLOWER_S)):
       if not (without and using):
         continue
       rows = [[round(1e3 * f(v), 2) for v in (without, using)] for f in (lambda v: sorted(v)[len(v) // 2], _p95)]
       result[name + '_ms'] = {'middle': rows[0], 'slowest_5pct': rows[1]}
-      ok &= all(after - before <= 1e3 * MAX_SLOWER_S for before, after in rows)
+      ok &= all(after - before <= 1e3 * slower for before, after in rows)
     result['ok'] = bool(ok)
     if ok:
       result['usual_model_s'] = sorted(self.model[0])[len(self.model[0]) // 2]

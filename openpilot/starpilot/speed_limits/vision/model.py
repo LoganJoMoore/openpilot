@@ -293,6 +293,8 @@ def _primary_regulatory_panel(image):
 class VisionModelCore:
   """The frozen active detector/classifier path, with no camera or Params ownership."""
 
+  confirming = False  # a reader that wants its next look without a rest sets this
+
   ASSET_DIR = Path(__file__).resolve().parent / "assets"
   DETECTOR_SHA256 = "82408b68c79c269296f0af942130c5383cace4ee06c78e2a4690e8488720116a"
   CLASSIFIER_SHA256 = "6e3c599951a62a4dd843953f06052c37c1f11705e32773ef7f2aa5ff4c3ce0ab"
