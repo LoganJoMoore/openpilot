@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.starpilot.longitudinal import lead_reaction as lr
-from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, brake_need, close_s, expected_gain, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, brake_need, close_s, closing_speed, expected_gain, gas_cap, gentle_brake
 
 T_FOLLOW = 1.25
 V = 20.0
@@ -267,3 +267,27 @@ def test_a_slightly_long_gap_is_closed_more_gently_than_a_long_one():
   assert close_s(-5.0) == close_s(0.0) == close_s(10.0) == 40.0 and close_s(25.0) == close_s(80.0) == 25.0
   speeds = [s / close_s(s) for s in range(0, 81)]
   assert all(b > a for a, b in zip(speeds, speeds[1:], strict=False))  # a longer gap is never closed more slowly
+
+
+def test_a_far_too_long_gap_closes_faster_and_a_small_one_as_before():
+  assert all(closing_speed(float(s)) == pytest.approx(s / close_s(s)) for s in range(-20, 11))
+  assert closing_speed(25.0) > 1.4 > 25.0 / close_s(25.0)
+  assert closing_speed(28.0) <= lr.GAS_GLIDE[2]
+  speeds = [closing_speed(float(s)) for s in range(-20, 81)]
+  assert all(b > a or b == lr.GAS_GLIDE[2] for a, b in zip(speeds, speeds[1:], strict=False))
+
+
+def test_closing_can_be_taken_back_without_the_brake():
+  spare, faster, dt = 28.0, closing_speed(28.0), 0.05
+  while spare > lr.GAS_GLIDE[1] + 2.0:  # follow the rule down as the gap closes
+    spare -= faster * dt
+    step = closing_speed(spare) - faster
+    assert step / dt > -1.2 * lr.GAS_GLIDE[0]
+    faster += step
+
+
+def test_a_far_too_long_gap_allows_more_gas_behind_a_steady_lead():
+  room = lr.STOP_M + T_FOLLOW * V
+  small, large = (cap(1.0, (lead(room + s, V), NONE)) for s in (8.0, 25.0))
+  assert small == pytest.approx(8.0 / close_s(8.0) / lr.GAS_TAU_S)
+  assert large > 1.3 * 25.0 / close_s(25.0) / lr.GAS_TAU_S

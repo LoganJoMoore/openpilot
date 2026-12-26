@@ -3,7 +3,8 @@
 The planner copies the lead's speed 2-5 s late, passes it and then corrects the other way: gas, brake, gas (routes 29 6:54, 2d 23:42, 43:33,
 45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Four pieces:
 
-1. gas_cap: no more gas than brings the car to the lead's speed and closes the spare gap. It only lowers gas and never brakes. The lead's
+1. gas_cap: no more gas than brings the car to the lead's speed and closes the spare gap: gently while it is a little long, as fast as
+   lifting off the gas can take back once it is far too long (closing_speed). It only lowers gas and never brakes. The lead's
    speed counts what the camera model expects it to gain (its forecast was 25% closer than the radar's acceleration 4 s ahead), and Launch
    keeps the cap off after a stop until the gap has closed: with it the car fell back to 2.6 s behind a lead that pulled away (was 2.1 s).
 2. gentle_brake: while next to no braking is needed, no harder braking than a gentle return to the gap.
@@ -24,6 +25,8 @@ STOP_M = 6.0                # m, the MPC's standstill gap
 GAS_TAU_S = 7.0             # s to take the speed difference out over
 GAS_CLOSE_S = (40.0, 25.0)  # s to close the gap beyond the following distance over: gently while it is only a little long (at 25 s the car
 GAS_CLOSE_M = (10.0, 25.0)  # passed the lead's speed by 1-2 mph and drifted back), ... m; the first up to this much spare gap, the second from this
+GAS_GLIDE = (0.08, 10.0, 2.0)  # m/s^2, m, m/s; more spare gap than the second closes at up to the speed that lifting off the gas (the first)
+                            # takes back by then, at most the third (route 31 26:00: a gap that opened behind a faster lead took 40 s)
 GAS_LOOK_S = 2.0            # s ahead; the speed the camera expects the lead to gain by then ...
 GAS_LOOK_SHARE = 0.9        # ... counts this much ...
 GAS_LOOK_MAX = 4.0          # m/s; ... and at most this
@@ -93,6 +96,12 @@ def close_s(spare: float) -> float:
   return GAS_CLOSE_S[0] + (GAS_CLOSE_S[1] - GAS_CLOSE_S[0]) * _ramp(spare, *GAS_CLOSE_M)
 
 
+def closing_speed(spare: float) -> float:
+  """How much faster than the lead (m/s) the car may be with this much spare gap (m); negative with a short gap."""
+  glide = min(math.sqrt(2.0 * GAS_GLIDE[0] * max(0.0, spare - GAS_GLIDE[1])), GAS_GLIDE[2])
+  return max(spare / close_s(spare), glide) if spare > 0.0 else spare / close_s(spare)
+
+
 def gas_cap(leads, target: float, v_ego: float, t_follow: float, signal: bool = False, model_leads=()) -> float:
   """`target` (m/s^2), lowered to the cap of the most limiting lead."""
   if signal or target <= GAS_FLOOR or v_ego <= GAS_V_MPS[0]:
@@ -103,8 +112,7 @@ def gas_cap(leads, target: float, v_ego: float, t_follow: float, signal: bool = 
       continue
     d, v = float(lead.dRel), float(lead.vLead)
     if math.isfinite(d) and math.isfinite(v):
-      spare = _spare(lead, t_follow)
-      cap = min(cap, (v + expected_gain(lead, model_leads, i) + spare / close_s(spare) - v_ego) / GAS_TAU_S)
+      cap = min(cap, (v + expected_gain(lead, model_leads, i) + closing_speed(_spare(lead, t_follow)) - v_ego) / GAS_TAU_S)
   if cap >= target:
     return target
   return target + _ramp(v_ego, *GAS_V_MPS) * (max(cap, GAS_FLOOR) - target)
