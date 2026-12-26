@@ -25,6 +25,7 @@ from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
+from openpilot.starpilot.longitudinal.curve_brake import CurveBrake
 from openpilot.starpilot.longitudinal.lead_reaction import CHANGING, LaneChangeBrake, Launch, PlanSmoothness, gas_cap, gentle_brake
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -108,6 +109,7 @@ class LongitudinalPlanner:
     self.plan_smoothness = PlanSmoothness(dt)  # smoother lead plan while little braking is needed (lead_reaction.py)
     self.launch = Launch(dt)
     self.lane_change_brake = LaneChangeBrake(dt)
+    self.curve_brake = CurveBrake(self.pedal_smoothing.enabled, dt)  # slower into curves, no boost toward them (curve_brake.py)
     # Bosch-A stop hold + no gas inside the stop gap (always on for Bosch-A Hondas with the radar; bosch_a_stop_gap.py).
     from openpilot.starpilot.longitudinal.bosch_a_stop_gap import BoschAStopGap
     self.bosch_a_stop_gap = BoschAStopGap(CP, dt)
@@ -266,12 +268,15 @@ class LongitudinalPlanner:
       lead_gate=self.boost_lead_gate, curve_offset=curve_offset)
     if not self.set_speed_assist_active:  # Bosch-A Hondas: no boost while the model brakes at low speed (pedal_smoothing.boost_share)
       output_a_target_e2e = self.pedal_smoothing.boost(float(unboosted_e2e), float(output_a_target_e2e), v_ego)
+      output_a_target_e2e = unboosted_e2e + (output_a_target_e2e - unboosted_e2e) * self.curve_brake.boost_share(
+        sm['modelV2'], float(unboosted_e2e), v_ego, v_cruise, sm['vehicleParameters'].roll)
     self.accel_boost_added = 0.0 if self.set_speed_assist_active else float(output_a_target_e2e - unboosted_e2e)
     # Coast instead of braking (CoastToLowerSpeed): the model slows no harder than the car coasts unless it has to
     e2e_floor = self.model_coast_floor(sm, curve_offset, blocked=bool(
       reset_state or self.fcw or output_should_stop_mpc or output_should_stop_e2e))
     if e2e_floor is not None:
       output_a_target_e2e = max(output_a_target_e2e, e2e_floor)
+    output_a_target_e2e = self.curve_brake.limit(float(output_a_target_e2e), sm['modelV2'], v_ego, sm['vehicleParameters'].roll, bool(reset_state))
 
     # Stock Brake Feel depth cap on the lead MPC candidate only (no need floor here; the build rate is in step()); d2 t1297.6 red-light let-off, 2026-11-15
     lead_a = output_a_target_mpc
