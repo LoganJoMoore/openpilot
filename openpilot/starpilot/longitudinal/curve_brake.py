@@ -26,7 +26,8 @@ NEED_TAU = 0.12             # s, averaged twice: far along the plan the need jum
 BUILD_JERK = 3.0            # m/s^3, the curve brake building ...
 EASE_JERK = 1.5             # m/s^3; ... and letting off
 # boost_share
-BOOST_LAT = (0.8, 1.6)      # m/s^2 along the plan: all of the boost up to the first, none from the second
+BOOST_LAT = (1.2, 2.0)      # m/s^2 along the plan: all of the boost up to the first, none from the second (from 0.8 it cost 1.6 mph in
+                            # a gentle highway bend, route 32 38:20)
 BOOST_EASE = (-0.1, 0.05)   # m/s^2 asked by the model: none up to the first, all of it from the second ...
 BOOST_EASE_LAT = (0.3, 0.6)  # m/s^2 along the plan: ... only where the road starts to bend (on straight roads it made the car sag below the set speed) ...
 BOOST_ROOM = (1.0, 2.0)     # m/s below the set speed: ... from the second; at the set speed the cruise target is in charge

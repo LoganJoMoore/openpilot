@@ -25,6 +25,7 @@ GAS_JERK = 0.55             # m/s^3, gas building at speed ...
 GAS_JERK_LOW = 1.0          # ... at low speed, and at least this with a turn signal on
 GAS_JERK_LOW_V = 8.0        # m/s; GAS_JERK_LOW up to here ...
 GAS_JERK_V = 12.0           # ... GAS_JERK from here
+TURN_JERK = 1.5             # m/s^3, right after a car ahead has turned off (lead_reaction.TurnedOff), like a launch
 LIGHT_BRAKE = -0.6          # m/s^2; a brake lighter than this lets off at LIGHT_BRAKE_JERK, a deeper one as before
 LIGHT_BRAKE_JERK = 1.0      # m/s^3
 COAST = -0.05               # m/s^2; above this the gas rate applies
@@ -73,17 +74,19 @@ def _follow(prev: float, target: float, dt: float, tau: float, full: float) -> f
   return prev + err * max(dt / (tau + dt), min(1.0, abs(err) / full))
 
 
-def gas_rise(prev: float, target: float, v_ego: float, blinker: bool, dt: float = DT_MDL) -> float:
+def gas_rise(prev: float, target: float, v_ego: float, blinker: bool, dt: float = DT_MDL, turned_off: bool = False) -> float:
   """The target with its rise limited; prev is last cycle's planner target. Never above target, and a lower target passes unchanged."""
   if target <= prev or v_ego < MIN_SPEED:
     return target
   jerk = GAS_JERK_LOW + (GAS_JERK - GAS_JERK_LOW) * _ramp(v_ego, GAS_JERK_LOW_V, GAS_JERK_V)
   if blinker:
     jerk = max(jerk, GAS_JERK_LOW)
+  if turned_off:
+    jerk = max(jerk, TURN_JERK)
   if prev >= COAST:
     return min(target, prev + jerk * dt)
   if prev >= LIGHT_BRAKE:
-    target = min(target, prev + LIGHT_BRAKE_JERK * dt)
+    target = min(target, prev + max(LIGHT_BRAKE_JERK, jerk if turned_off else 0.0) * dt)
   return min(target, max(COAST, prev + jerk * dt))
 
 
@@ -196,11 +199,12 @@ class PedalSmoothing:
     """The boosted model target with the boost faded out while the model asks to brake at low speed."""
     return boosted if not self.enabled else model_accel + (boosted - model_accel) * boost_share(model_accel, v_ego)
 
-  def limit_rise(self, prev: float, target: float, v_ego: float, blinker: bool, reset: bool, standstill: bool = False) -> float:
+  def limit_rise(self, prev: float, target: float, v_ego: float, blinker: bool, reset: bool, standstill: bool = False,
+                 turned_off: bool = False) -> float:
     if reset or not self.enabled:
       return target
     target = soft_launch(prev, target, v_ego, self.dt)
-    return target if standstill else gas_rise(prev, target, v_ego, blinker, self.dt)
+    return target if standstill else gas_rise(prev, target, v_ego, blinker, self.dt, turned_off)
 
   def output(self, target: float, v_ego: float, leads, *, lead_in_charge: bool, reset: bool) -> float:
     if not self.enabled:

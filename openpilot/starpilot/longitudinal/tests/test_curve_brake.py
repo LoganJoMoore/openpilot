@@ -116,7 +116,8 @@ def test_bad_data_adds_no_brake_and_no_boost(bad):
 def test_boost_share():
   cb = CurveBrake(True)
   assert cb.boost_share(model(18.0), 0.4, 18.0, 25.0, 0.0) == 1.0  # clear road, speeding up
-  assert cb.boost_share(model(18.0, 18.0 ** 2 / 1.7, 60.0), 0.4, 18.0, 25.0, 0.0) == 0.0  # a bend ahead
+  assert cb.boost_share(model(18.0, 18.0 ** 2 / 2.1, 60.0), 0.4, 18.0, 25.0, 0.0) == 0.0  # a bend ahead
+  assert cb.boost_share(model(18.0, 18.0 ** 2 / 1.1, 60.0), 0.4, 18.0, 25.0, 0.0) == 1.0  # a gentle highway bend (route 32 38:20)
   slight = model(18.0, 18.0 ** 2 / 0.7, 60.0)
   assert cb.boost_share(slight, 0.4, 18.0, 25.0, 0.0) == 1.0  # a slight bend while speeding up
   assert cb.boost_share(slight, -0.15, 18.0, 25.0, 0.0) == 0.0  # ... and while the model eases off below the set speed
