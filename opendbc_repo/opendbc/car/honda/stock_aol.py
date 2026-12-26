@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from opendbc.car import structs
 from opendbc.car.honda.angle_profiles import angle_param_mask, angle_profile, safety_param_bits
 from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
@@ -79,7 +82,30 @@ def _bosch_param(cp, flags, param, expected) -> bool:
   return (param & ~angle_param_mask(param)) == expected and (param & angle_param_mask(param)) == angle_bits
 
 
+_cycle: ContextVar[tuple[object, dict[bool, bool]] | None] = ContextVar('honda_qualification_cycle', default=None)
+
+
+@contextmanager
+def qualification_cycle(cp):
+  """Answer qualified(cp) once per card cycle instead of about 13 times. Asked fresh every cycle; cp is fixed by then."""
+  token = _cycle.set((cp, {}))
+  try:
+    yield
+  finally:
+    _cycle.reset(token)
+
+
 def qualified(cp, *, marked_only=False):
+  cycle = _cycle.get()
+  if cycle is None or cycle[0] is not cp:
+    return _qualified(cp, marked_only=marked_only)
+  answers = cycle[1]
+  if marked_only not in answers:
+    answers[marked_only] = _qualified(cp, marked_only=marked_only)
+  return answers[marked_only]
+
+
+def _qualified(cp, *, marked_only=False):
   if (cp.brand != 'honda' or cp.passive or cp.notCar or cp.dashcamOnly or len(cp.safetyConfigs) not in (1, 2) or
       (len(cp.safetyConfigs) == 2 and not (cp.carFingerprint in CANFD_STOCK and
        cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput and cp.safetyConfigs[0].safetyParam == 0)) or

@@ -43,6 +43,7 @@ from openpilot.starpilot.speed_limits import physical_actions as slc_physical, t
 from openpilot.starpilot.aol.intent import AolProcessFaultContext, claim_remapped_lkas, independent_axis_requested, read_settings
 from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback, cp_identity
 from opendbc.car.honda.stock_aol import qualified as qualified_honda_stock_aol, native_observation as honda_native_observation
+from opendbc.car.honda.stock_aol import qualification_cycle as honda_qualification_cycle
 from opendbc.car.volkswagen.stock_aol import safety_config as volkswagen_aol_safety_config
 from openpilot.starpilot.car.rivian.aol import retained_brake_lateral_intent as rivian_brake_intent_retained
 from opendbc.car.tesla.preap.aol import qualified as qualified_tesla_preap
@@ -1937,6 +1938,9 @@ class Car:
   def step(self):
     if self.CP.brand == 'ford' and self.aol_card_intent is not None:
       with ford_qualification_cycle(self.CP):
+        return self._step()
+    if self.CP.brand == 'honda':
+      with honda_qualification_cycle(self.CP):
         return self._step()
     return self._step()
 

@@ -10,10 +10,9 @@ to the car controller; without one the defaults below apply.
 """
 from dataclasses import dataclass
 
-import numpy as np
-
 from opendbc.car import DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.honda.scalar_math import interp
 from opendbc.car.honda.values import HondaFlags, STEER_THRESHOLD
 
 STOCK_STEER_THRESHOLD = 1200
@@ -64,7 +63,7 @@ ANGLE_THRESHOLD_SCALE = [1.0, 1.08, 1.28]
 
 
 def angle_mode_threshold(threshold: float, steering_angle_deg: float) -> float:
-  return threshold * float(np.interp(abs(steering_angle_deg), ANGLE_THRESHOLD_BP, ANGLE_THRESHOLD_SCALE))
+  return threshold * float(interp(abs(steering_angle_deg), ANGLE_THRESHOLD_BP, ANGLE_THRESHOLD_SCALE))
 
 
 def lane_change_nudge_torque(CP) -> float | None:

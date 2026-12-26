@@ -3,6 +3,7 @@ import math
 import numpy as np
 
 from opendbc.car import ACCEL_MAX_TAKEOFF, ACCELERATION_DUE_TO_GRAVITY, DT_CTRL, structs
+from opendbc.car.honda.scalar_math import clip, interp
 from opendbc.car.honda.bosch_a_radar import VERIFIED_BOSCH_A_CARS
 from opendbc.car.common.pid import PIDController
 from opendbc.car.honda.bosch_gas_alpha import ALPHA_MAX, ALPHA_MIN, GasAlphaStore
@@ -231,14 +232,14 @@ class BoschABrakeEdge:
 
 
 def get_honda_bosch_wind_brake_mps2(v_ego: float) -> float:
-  return float(np.interp(v_ego, [0.0, 13.4, 22.4, 31.3, 40.2], [0.0, 0.049, 0.136, 0.267, 0.441]))
+  return float(interp(v_ego, [0.0, 13.4, 22.4, 31.3, 40.2], [0.0, 0.049, 0.136, 0.267, 0.441]))
 
 def get_honda_bosch_coast_force(v_ego: float, wind_factor: float, decel: float | None = None) -> float:
   """Pedal force at which a closed throttle already gives the requested decel: -decel + wind(v) * wind_factor.
   decel is the total zero-pedal decel at v_ego. None (never passed by the controller: coast is off until the car's own learner
   is trusted) reads the 2019 Civic reference table, clamped; that table is a reference for tests, not a fallback."""
   if decel is None:
-    decel = clamp_decel(float(np.interp(v_ego, BOSCH_A_COAST_BP, BOSCH_A_COAST_DECEL)))
+    decel = clamp_decel(float(interp(v_ego, BOSCH_A_COAST_BP, BOSCH_A_COAST_DECEL)))
   return -decel + get_honda_bosch_wind_brake_mps2(v_ego) * wind_factor
 
 
@@ -422,7 +423,7 @@ class BoschLongitudinal:
     wind_brake_mps2 = get_honda_bosch_wind_brake_mps2(CS.out.vEgo)
     min_gas = self.params.BOSCH_GAS_LOOKUP_BP[0]
     # upper bound = the panda's 3.5 m/s^2 (StarPilot Faster Takeoffs); without it the planner never asks above BOSCH_ACCEL_MAX
-    self.accel = float(np.clip(accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
+    self.accel = float(clip(accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
     target = self.accel
     if self.brake_onset is not None:
       self.accel = self.brake_onset.update(self.accel, active=bool(
@@ -434,7 +435,7 @@ class BoschLongitudinal:
         active=bool(CC.longActive and lcs in (LongCtrlState.pid, LongCtrlState.stopping) and
                     not CS.out.gasPressed and not CS.out.brakePressed),
         stopping=lcs == LongCtrlState.stopping)
-      self.accel = float(np.clip(self.accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
+      self.accel = float(clip(self.accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
     pre_pid_accel = self.accel
     if self.brake_pid is not None:
       self.accel = self._update_brake_pid(CC, CS, self.accel)
@@ -442,7 +443,7 @@ class BoschLongitudinal:
       # MVL 87cbbd552: while stopping the request may fall at most 0.1 m/s^2 per s (Bosch-A: LowSpeedBrakeAssist has its own)
       self.accel = max(self.accel, self.last_applied_brake - BOSCH_STOPPING_DECEL_RATE * 2 * DT_CTRL)
     self.last_applied_brake = self.accel
-    self.accel = float(np.clip(self.accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
+    self.accel = float(clip(self.accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
     self.pre_pid_accel = pre_pid_accel
     if self.launch_tune_enabled:
       self._update_launch_window(actuators.longControlState == LongCtrlState.stopping, CC.longActive,
@@ -502,7 +503,7 @@ class BoschLongitudinal:
     elif self.launch_open and self.launch_learner is not None:
       launch_factor = self.launch_learner.gain
     gas_lookup_input = (gas_pedal_force + self.gas_alpha) * launch_factor
-    self.gas = float(np.interp(gas_lookup_input, self.params.BOSCH_GAS_LOOKUP_BP, self.params.BOSCH_GAS_LOOKUP_V))
+    self.gas = float(interp(gas_lookup_input, self.params.BOSCH_GAS_LOOKUP_BP, self.params.BOSCH_GAS_LOOKUP_V))
     self._learn_gas_alpha(CC, CS, gas_pedal_force, min_gas)
     self.gas = min(self.gas, max(60.0, self.bosch_last_gas + 60.0))
     stopping = self.stopping_flag(actuators.longControlState)

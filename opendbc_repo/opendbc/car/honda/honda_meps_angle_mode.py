@@ -41,6 +41,7 @@ import numpy as np
 from opendbc.car import DT_CTRL
 from opendbc.car import structs
 from opendbc.car.lateral import ISO_LATERAL_ACCEL
+from opendbc.car.honda.scalar_math import clip, interp
 from opendbc.car.honda.angle_profiles import AngleProfile, angle_profile, own_geometry, safety_param_bits, vm_angle_limit
 from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags, is_angle_image
 
@@ -172,26 +173,26 @@ class AngleModeSender:
     lim = angle_limit(v_ego, self.profile)
     # clamp the target, not the output, so the output still moves along the limited trajectory (from a measured angle
     # above the clamp it walks down to it instead of jumping, which the EPS would reject)
-    target = float(np.clip(float(desired_deg), -lim, lim))
+    target = float(clip(float(desired_deg), -lim, lim))
     fade = 1.0 if engage_s <= 0.0 else min(1.0, ENGAGE_FLOOR + (1.0 - ENGAGE_FLOOR) * self.active_frames * DT_CTRL / engage_s)
     # step: 0.6 x the EPS jump threshold and panda's jerk step (the 3.6 m/s^3 standard)
-    step = min(float(np.interp(v_ego, _V, ANGLE_STEP_DEG)), std_angle_step(v_ego, self.profile))
-    rate_cap = min(float(np.interp(v_ego, _VT, TARGET_RATE_DEG_S)), step / DT_CTRL)
+    step = min(float(interp(v_ego, _V, ANGLE_STEP_DEG)), std_angle_step(v_ego, self.profile))
+    rate_cap = min(float(interp(v_ego, _VT, TARGET_RATE_DEG_S)), step / DT_CTRL)
     if rate_limit_deg_s > 0.0:                # Steering Angle Rate Limit (Night Star / Galaxy), 0 = off
       rate_cap = min(rate_cap, rate_limit_deg_s)
     rate_max = fade * rate_cap
-    accel_max = fade * float(np.interp(v_ego, _VT, TARGET_ACCEL_DEG_S2))
+    accel_max = fade * float(interp(v_ego, _VT, TARGET_ACCEL_DEG_S2))
     err = target - self.apply_angle
     # exact discrete braking curve: the fastest rate from which the trajectory can still stop at the target with
     # accel_max per frame (the continuous sqrt(2*A*e) overshoots by a frame)
     ad = accel_max * DT_CTRL
     brake = ad * (((0.25 + 2.0 * abs(err) / (ad * DT_CTRL)) ** 0.5) - 0.5) if ad > 0 else 0.0
     rate_des = float(np.sign(err)) * min(rate_max, brake, abs(err) / DT_CTRL)
-    self.apply_rate += float(np.clip(rate_des - self.apply_rate, -accel_max * DT_CTRL, accel_max * DT_CTRL))
+    self.apply_rate += float(clip(rate_des - self.apply_rate, -accel_max * DT_CTRL, accel_max * DT_CTRL))
     # rate_max shapes rate_des only, so a wheel already turning faster at engage eases down at accel_max instead of being
     # stopped in one frame; the EPS's own per-frame jump limit stays a hard bound
     step_rate = step / DT_CTRL
-    self.apply_rate = float(np.clip(self.apply_rate, -step_rate, step_rate))
+    self.apply_rate = float(clip(self.apply_rate, -step_rate, step_rate))
     self.apply_angle += self.apply_rate * DT_CTRL
     # effort fade: the EPS loop pushes in proportion to (target - wheel), so sending wheel + w * (trajectory - wheel)
     # scales its effort by w. w eases 0 -> 1 (smoothstep) over engage_s after the request rises, so the loop takes the
@@ -205,7 +206,7 @@ class AngleModeSender:
     if not self.sent_active:
       self.out_angle = float(measured_deg)   # panda: the first target within one step of the measured angle
     std_lim = std_angle_limit(v_ego, self.profile)
-    self.out_angle = float(np.clip(self.out_angle + np.clip(out - self.out_angle, -step, step), -std_lim, std_lim))
+    self.out_angle = float(clip(self.out_angle + clip(out - self.out_angle, -step, step), -std_lim, std_lim))
     self.active_frames += 1
     self.sent_active = True
     return angle_to_raw(self.out_angle), True
