@@ -1,7 +1,7 @@
 """Smoother following behind a lead (verified Bosch-A Hondas, upstream planner).
 
 The planner copies the lead's speed 2-5 s late, passes it and then corrects the other way: gas, brake, gas (routes 29 6:54, 2d 23:42, 43:33,
-45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Four pieces:
+45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Five pieces:
 
 1. gas_cap: no more gas than brings the car to the lead's speed and closes the spare gap: gently while it is a little long, as fast as
    lifting off the gas can take back once it is far too long (closing_speed). It only lowers gas and never brakes. The lead's
@@ -10,6 +10,7 @@ The planner copies the lead's speed 2-5 s late, passes it and then corrects the 
 2. gentle_brake: while next to no braking is needed, no harder braking than a gentle return to the gap.
 3. PlanSmoothness: a smoother lead plan while next to no braking is needed.
 4. LaneChangeBrake: no braking to win back the gap to the car being left in a lane change (route 2f 26:19: 65 -> 55 mph, then hard gas).
+5. TurnedOff: no braking for a car that has turned off the road, which the radar keeps 0.5-1 s longer than the camera (route 32 61:42, 2a 16:39).
 
 2 and 3 stop within one cycle once brake_need says real braking is needed, the gap is short or the camera sees a slower lead. All are off
 below GAS_V_MPS[0] (stop and go). Simulation on logged drives and made-up hard brakes only, not road tested."""
@@ -68,6 +69,17 @@ CHANGE_ABORT_BEYOND = (1.5, 2.5)  # m/s^2; CHANGE_ABORT from then on
 CHANGE_GAP_S = (0.6, 0.8)   # s; the planner's own braking below the first gap, the rule in full from the second
 CHANGE_MAX_S = 6.0          # s; a change that takes longer gets the planner's own braking again
 CHANGE_JUMP = (4.0, 0.12)   # m, share of the range; a lead whose range jumps by more between two cycles is another car
+# TurnedOff
+TURN_V_MPS = (3.0, 16.0)    # m/s; only between these speeds
+TURN_MAX_D = 25.0           # m; only for a car this near
+TURN_PROB = 0.5             # the camera sees no lead below this probability
+TURN_BEYOND = (6.0, 0.5)    # m, share of the range; the camera's lead this much farther than the radar's is another car
+TURN_SEEN_S = 0.15          # s of that before it counts
+TURN_LEFT_S = 1.5           # s until the turning car is surely out of the way; CHANGE_KEEP must still be there then
+TURN_ABORT = (0.7, 1.2)     # m/s^2 of brake_need: the rule in full up to the first, the planner's own braking from the second (at 1.5, 2.5 a
+                            # car the camera had lost but that was still there and braked was met with up to 1.2 m/s^2 harder braking)
+TURN_MAX_S = 1.2            # s; a car the radar keeps for longer gets the planner's own braking again
+TURN_GAS_S = 2.0            # s after the rule was last on in which the gas may build faster (pedal_smoothing.TURN_JERK)
 
 
 def _ramp(x: float, zero: float, one: float) -> float:
@@ -223,6 +235,49 @@ class LaneChangeBrake:
       short = CHANGE_KEEP[0] * v_ego + CHANGE_KEEP[1] - (float(lead.dRel) - closing * left_s)
       needed = min(needed, -2.0 * max(0.0, short) / left_s ** 2)
       weight = min(weight, 1.0 - _ramp(brake_need(lead, v_ego, camera), *(CHANGE_ABORT_BEYOND if beyond else CHANGE_ABORT)), _ramp(float(lead.aLeadK), *LEAD_BRAKES))
+    return target + weight * max(0.0, needed - target)
+
+
+class TurnedOff:
+  """The lead candidate for a near car that has turned off: the camera already looks past it while the radar still reports it. Only the braking
+  needed to stay clear of it until it is out of the way is kept, and only while the driving model does not want to brake as hard either.
+  Never gas for as long as the car is reported."""
+  def __init__(self, dt: float = DT_MDL):
+    self.dt = dt
+    self.seen_s = 0.0
+    self.active_s = 0.0
+    self.since_s = math.inf
+    self.active = False
+
+  @property
+  def quick_gas(self) -> bool:
+    return self.since_s <= TURN_GAS_S
+
+  def update(self, leads, target: float, model_accel: float, v_ego: float, camera_prob: float | None, camera_d: float | None,
+             reset: bool = False) -> float:
+    first, self.active = leads[0], False
+    self.since_s = math.inf if reset else self.since_s + self.dt
+    d = float(first.dRel) if first.present else math.inf
+    past = (not reset and d < TURN_MAX_D and TURN_V_MPS[0] < v_ego < TURN_V_MPS[1] and camera_prob is not None and camera_d is not None and
+            (camera_prob < TURN_PROB or camera_d - d > max(TURN_BEYOND[0], TURN_BEYOND[1] * d)))
+    self.seen_s = self.seen_s + self.dt if past else 0.0
+    if not past:
+      self.active_s = 0.0
+    if self.seen_s < TURN_SEEN_S - 1e-6 or target >= 0.0 or model_accel <= target:
+      return target
+    self.active_s += self.dt
+    present = [lead for lead in leads if lead.present]
+    if self.active_s > TURN_MAX_S or any(not all(math.isfinite(float(x)) for x in (lead.dRel, lead.vLead, lead.aLeadK)) for lead in present):
+      return target
+    weight, needed = 1.0, 0.0
+    for lead in present:
+      closing = max(0.0, v_ego - float(lead.vLead)) + max(0.0, -float(lead.aLeadK)) * NEED_LOOK_S
+      short = CHANGE_KEEP[0] * v_ego + CHANGE_KEEP[1] - (float(lead.dRel) - closing * TURN_LEFT_S)
+      needed = min(needed, -2.0 * max(0.0, short) / TURN_LEFT_S ** 2)
+      weight = min(weight, 1.0 - _ramp(brake_need(lead, v_ego), *TURN_ABORT))
+    self.active = weight > 0.0
+    if self.active:
+      self.since_s = 0.0
     return target + weight * max(0.0, needed - target)
 
 

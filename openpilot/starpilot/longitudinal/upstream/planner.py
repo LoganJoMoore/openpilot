@@ -26,7 +26,7 @@ from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follo
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake
-from openpilot.starpilot.longitudinal.lead_reaction import CHANGING, LaneChangeBrake, Launch, PlanSmoothness, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import CHANGING, LaneChangeBrake, Launch, PlanSmoothness, TurnedOff, gas_cap, gentle_brake
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -109,6 +109,7 @@ class LongitudinalPlanner:
     self.plan_smoothness = PlanSmoothness(dt)  # smoother lead plan while little braking is needed (lead_reaction.py)
     self.launch = Launch(dt)
     self.lane_change_brake = LaneChangeBrake(dt)
+    self.turned_off = TurnedOff(dt)
     self.curve_brake = CurveBrake(self.pedal_smoothing.enabled, dt)  # slower into curves, no boost toward them (curve_brake.py)
     # Bosch-A stop hold + no gas inside the stop gap (always on for Bosch-A Hondas with the radar; bosch_a_stop_gap.py).
     from openpilot.starpilot.longitudinal.bosch_a_stop_gap import BoschAStopGap
@@ -290,6 +291,12 @@ class LongitudinalPlanner:
         lead_a = gentle_brake(leads, float(lead_a), v_ego, t_follow, camera_v)
         lead_a = self.lane_change_brake.update(leads, float(lead_a), v_ego, str(sm['modelV2'].meta.laneChangeState) in CHANGING, camera_v,
                                                None if camera_v is None or not len(model_leads[0].x) else float(model_leads[0].x[0]) - RADAR_TO_CAMERA)
+    if self.pedal_smoothing.enabled:
+      seen = len(model_leads) > 0 and len(model_leads[0].x) > 0
+      lead_a = self.turned_off.update(leads, float(lead_a), float(unboosted_e2e), v_ego, float(model_leads[0].prob) if seen else None,
+                                      float(model_leads[0].x[0]) - RADAR_TO_CAMERA if seen else None,
+                                      reset=bool(reset_state or self.fcw or output_should_stop_mpc or sm['carState'].standstill or
+                                                 not sm['selfdriveState'].experimentalMode))
     candidates = [(lead_a, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     if sm['selfdriveState'].experimentalMode:
@@ -326,7 +333,8 @@ class LongitudinalPlanner:
                                                  reset=bool(reset_state or sm['carState'].standstill))
     output_a_target = self.pedal_smoothing.limit_rise(float(a_prev), float(output_a_target), v_ego,
                                                       bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker),
-                                                      reset=bool(reset_state), standstill=bool(sm['carState'].standstill))
+                                                      reset=bool(reset_state), standstill=bool(sm['carState'].standstill),
+                                                      turned_off=self.turned_off.quick_gas)
     output_a_target, self.output_should_stop = self.bosch_a_stop_gap.step(
       lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, target=float(output_a_target),
       should_stop=bool(self.output_should_stop), v_ego=v_ego, standstill=bool(sm['carState'].standstill),

@@ -26,6 +26,8 @@ def test_gas_rise_limits_only_a_rise():
   assert ps.gas_rise(0., 1., 6., False) == pytest.approx(ps.GAS_JERK_LOW * DT_MDL)  # low speed
   assert ps.gas_rise(0., 1., 3., False) == 1.  # launch
   assert ps.gas_rise(-.3, 1., 28., False) == pytest.approx(-.25)
+  assert ps.gas_rise(0., 1., 12., False, turned_off=True) == pytest.approx(ps.TURN_JERK * DT_MDL)  # a car ahead has just turned off
+  assert ps.gas_rise(-.3, 1., 12., False, turned_off=True) == pytest.approx(-.3 + ps.TURN_JERK * DT_MDL)
   assert ps.gas_rise(-2., -1.9, 28., False) == -1.9  # a deep brake lets off as before
   rng = random.Random(1)
   for _ in range(5000):

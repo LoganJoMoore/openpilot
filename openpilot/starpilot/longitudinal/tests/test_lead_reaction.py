@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.starpilot.longitudinal import lead_reaction as lr
-from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, brake_need, close_s, closing_speed, expected_gain, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, TurnedOff, brake_need, close_s, closing_speed, expected_gain, gas_cap, gentle_brake
 
 T_FOLLOW = 1.25
 V = 20.0
@@ -291,3 +291,64 @@ def test_a_far_too_long_gap_allows_more_gas_behind_a_steady_lead():
   small, large = (cap(1.0, (lead(room + s, V), NONE)) for s in (8.0, 25.0))
   assert small == pytest.approx(8.0 / close_s(8.0) / lr.GAS_TAU_S)
   assert large > 1.3 * 25.0 / close_s(25.0) / lr.GAS_TAU_S
+
+
+SLOW = 5.0  # m/s, 11 mph
+
+
+def turn(first, target=-0.36, model=0.6, seconds=0.4, v_ego=SLOW, prob=0.3, camera_d=40.0, second=NONE, rule=None, reset=False):
+  """The target after `seconds` with the camera no longer on the car the radar reports."""
+  rule = rule or TurnedOff()
+  for _ in range(round(seconds / lr.DT_MDL)):
+    out = rule.update((first, second), target, model, v_ego, prob, camera_d, reset)
+  return out
+
+
+def test_no_braking_for_a_car_that_has_turned_off():
+  """Route 32 61:42: 10 m behind a car that turns right at 9 mph; the camera is past it, the radar keeps it for another second."""
+  rule, gone = TurnedOff(), radar(10.0, 4.0)
+  assert turn(gone, rule=rule) == pytest.approx(0.0) and rule.active and rule.quick_gas
+  assert turn(gone, prob=0.95, camera_d=20.0) == pytest.approx(0.0)  # the camera is on another car, farther away
+  assert turn(NONE, target=0.8, seconds=1.0, rule=rule) == 0.8 and not rule.active and rule.quick_gas
+  assert turn(NONE, target=0.8, seconds=lr.TURN_GAS_S, rule=rule) == 0.8 and not rule.quick_gas
+
+
+def test_a_car_the_camera_still_sees_keeps_the_planners_braking():
+  assert turn(radar(10.0, 4.0), prob=0.95, camera_d=10.5) == -0.36
+  assert turn(radar(10.0, 4.0), prob=None, camera_d=None) == -0.36
+  assert turn(radar(10.0, 4.0), seconds=0.1) == -0.36  # not from a short glitch
+
+
+def test_turned_off_never_brakes_harder_and_never_adds_gas():
+  for d in (4.0, 8.0, 12.0, 24.0):
+    for v_lead in (0.0, 3.0, 5.0, 9.0):
+      for a in (-4.0, -1.0, 0.0):
+        for target in (-3.5, -1.0, -0.2, 0.0, 0.5):
+          out = turn(radar(d, v_lead, a), target)
+          assert target <= out <= max(target, 0.0)
+
+
+@pytest.mark.parametrize("first", [radar(12.0, 0.0), radar(10.0, 4.0, -3.0), radar(5.0, 2.0)])
+def test_real_braking_stays_when_the_camera_loses_a_car(first):
+  """Stopped, braking hard, or very near: it may still be there."""
+  assert turn(first, -2.0, v_ego=8.0) == -2.0
+
+
+def test_turned_off_is_for_a_near_car_at_low_speed_for_a_short_time():
+  gone = radar(10.0, 4.0)
+  assert turn(radar(40.0, 4.0), camera_d=90.0) == -0.36
+  assert turn(radar(20.0, 17.0), v_ego=17.0) == -0.36
+  assert turn(gone, v_ego=2.0) == -0.36
+  assert turn(gone, seconds=lr.TURN_SEEN_S + lr.TURN_MAX_S + 0.1) == -0.36
+  assert turn(gone, model=-0.5) == -0.36   # the driving model wants to brake too
+  assert turn(gone, reset=True) == -0.36
+  assert turn(radar(10.0, float("nan"))) == -0.36
+  assert turn(gone, second=radar(12.0, 0.0, track=7), target=-2.0, v_ego=8.0) == -2.0  # another car stands there
+
+
+def test_the_upstream_planner_uses_the_turned_off_rule_on_the_lead_candidate():
+  import inspect
+  from openpilot.starpilot.longitudinal.upstream import planner
+  src = inspect.getsource(planner.LongitudinalPlanner.update)
+  assert src.index('self.lane_change_brake.update(') < src.index('self.turned_off.update(') < src.index('candidates = [')
+  assert 'turned_off=self.turned_off.quick_gas' in src
