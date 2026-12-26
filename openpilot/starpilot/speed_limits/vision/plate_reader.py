@@ -43,6 +43,8 @@ NIGHT_READ = .88
 NIGHT_SURE_READ = .98
 NIGHT_SURE_WIDTH = 20
 NIGHT_FAST_READ = .95       # above 60: a blurred 75 passes for a 65 or 70
+NIGHT_CERTAIN_READ = .99    # every crop: a taillight glowing under a slow limit is not a second plate
+NIGHT_CERTAIN_MAX = 45       # a blurred 75 or 80 never reads this low with that certainty
 SAME_PLATE = .6
 AGREE_S = 3.
 MAX_MINIMUM_PLATE = 60
@@ -153,7 +155,8 @@ def judge(reads, box, *, night=False, above=(), below=(), lit=(False, False)) ->
   # A limit is always higher than the MINIMUM plate hanging below it.
   if any(s >= speed and s in VALUES and c >= CROP_READ for s, c in below):
     return None
-  if lit[1] and not any(s < speed and s in VALUES and c >= CROP_READ for s, c in below):
+  certain = speed <= NIGHT_CERTAIN_MAX and count == len(CROPS) and min(c for _, c in reads) >= NIGHT_CERTAIN_READ
+  if lit[1] and not certain and not any(s < speed and s in VALUES and c >= CROP_READ for s, c in below):
     return None
   upper = max(above, key=lambda r: r[1], default=(0, 0.))
   stacked = upper[0] in VALUES and upper[0] > speed and upper[1] >= CROP_READ

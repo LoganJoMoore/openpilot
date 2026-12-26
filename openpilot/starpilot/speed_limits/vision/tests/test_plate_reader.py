@@ -85,6 +85,13 @@ class TestJudge(unittest.TestCase):
     self.assertEqual(P.judge(reads(60), BOX, night=True, above=((75, .97),), lit=(True, False)).speed, 75)
     self.assertEqual(P.judge(reads(55), BOX, night=True, below=((40, .9),), lit=(False, True)).speed, 55)
 
+  def test_a_taillight_under_a_certain_slow_limit_is_not_a_plate(self):
+    under = (False, True)
+    self.assertEqual(P.judge(((25, .999), (25, 1.), (25, .995), (25, 1.)), BOX, night=True, lit=under).speed, 25)
+    self.assertIsNone(P.judge(((25, .999), (25, 1.), (25, .98), (25, 1.)), BOX, night=True, lit=under))
+    self.assertIsNone(P.judge(((60, 1.),) * 4, BOX, night=True, lit=under))  # may be a blurred 80
+    self.assertIsNone(P.judge(((25, 1.),) * 4, BOX, night=True, below=((40, .9),), lit=under))
+
   def test_finds_lit_plates_above_and_below(self):
     image = np.full((240, 240, 3), 8, np.uint8)
     image[100:138, 100:130] = 180
