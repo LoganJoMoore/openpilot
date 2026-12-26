@@ -1,0 +1,178 @@
+from collections import deque
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from openpilot.starpilot.speed_limits.vision import plate_reader as P
+
+BOX = (100, 100, 130, 138)
+
+
+def reads(speed, certainty=.99, count=4):
+  return [(speed, certainty)] * count + [(0, 0.)] * (4 - count)
+
+
+def frame(plate, scene, box=BOX):
+  image = np.full((240, 240, 3), scene, np.uint8)
+  x1, y1, x2, y2 = box
+  image[y1:y2, x1:x2] = plate
+  image[y1 + 14:y2 - 8, x1 + 6:x2 - 6:2] = np.array(plate) // 4
+  return image
+
+
+class TestPlateColors(unittest.TestCase):
+  def look_alike(self, plate, scene, night=False):
+    return P.plate_colors(frame(plate, scene), BOX).look_alike(night)
+
+  def test_white_plate_in_sun_or_blue_shade_is_a_limit(self):
+    self.assertFalse(self.look_alike((220, 220, 220), (150, 120, 90)))
+    self.assertFalse(self.look_alike((105, 88, 75), (150, 120, 90)))
+
+  def test_exit_speed_is_yellow_even_in_shade(self):
+    self.assertTrue(self.look_alike((40, 190, 220), (150, 120, 90)))
+    self.assertTrue(self.look_alike((55, 84, 92), (150, 120, 90)))
+
+  def test_night_white_is_tan_and_exit_speed_is_vivid(self):
+    self.assertFalse(self.look_alike((95, 150, 185), (8, 8, 8), night=True))
+    self.assertTrue(self.look_alike((95, 150, 185), (8, 8, 8)))
+    self.assertTrue(self.look_alike((5, 120, 200), (8, 8, 8), night=True))
+
+  def test_marker_on_a_green_board_is_not_a_limit(self):
+    self.assertTrue(self.look_alike((220, 220, 220), (60, 120, 10)))
+
+
+class TestJudge(unittest.TestCase):
+  def test_crops_must_agree(self):
+    self.assertEqual(P.judge(reads(65), BOX).speed, 65)
+    self.assertTrue(P.judge(reads(65), BOX).strong)
+    self.assertFalse(P.judge(reads(65, count=3), BOX).strong)
+    self.assertIsNone(P.judge(reads(65, count=2), BOX))
+    self.assertIsNone(P.judge(reads(65, certainty=.5), BOX))
+    self.assertIsNone(P.judge(reads(5), BOX))
+
+  def test_small_and_night_plates_need_more_certainty(self):
+    small = (100, 100, 118, 124)
+    self.assertIsNone(P.judge(reads(70, .85), small))
+    self.assertEqual(P.judge(reads(70, .85), BOX).speed, 70)
+    self.assertIsNone(P.judge(reads(70, .92), BOX, night=True))
+    self.assertEqual(P.judge(reads(55, .92), BOX, night=True).speed, 55)
+    self.assertIsNone(P.judge(reads(70, count=3), BOX, night=True))
+    self.assertEqual(P.judge(reads(70), BOX, night=True).speed, 70)
+
+  def test_tiny_night_plates_are_not_read(self):
+    tiny = (100, 100, 116, 120)
+    self.assertEqual(P.judge(reads(55), tiny).speed, 55)
+    self.assertIsNone(P.judge(reads(55), tiny, night=True))
+
+  def test_night_sixty_needs_a_second_look(self):
+    self.assertTrue(P.judge(reads(55), BOX, night=True).strong)
+    self.assertFalse(P.judge(reads(60), BOX, night=True).strong)
+    self.assertTrue(P.judge(reads(60), BOX).strong)
+
+  def test_minimum_plate_gives_the_limit_above_it(self):
+    read = P.judge(reads(40), BOX, above=((0, 0.), (65, .98)))
+    self.assertEqual((read.speed, read.strong), (65, False))
+    self.assertEqual(P.judge(reads(40), BOX, above=((25, .98),)).speed, 40)
+
+  def test_limit_cannot_equal_the_minimum_below_it(self):
+    self.assertIsNone(P.judge(reads(60), BOX, night=True, below=((60, .9),)))
+    self.assertEqual(P.judge(reads(65), BOX, night=True, below=((40, .9),)).speed, 65)
+
+  def test_lit_neighbor_plate_must_make_sense(self):
+    self.assertIsNone(P.judge(reads(60), BOX, night=True, lit=(True, False)))
+    self.assertIsNone(P.judge(reads(60), BOX, night=True, lit=(False, True)))
+    self.assertEqual(P.judge(reads(60), BOX, night=True, above=((75, .97),), lit=(True, False)).speed, 75)
+    self.assertEqual(P.judge(reads(55), BOX, night=True, below=((40, .9),), lit=(False, True)).speed, 55)
+
+  def test_finds_lit_plates_above_and_below(self):
+    image = np.full((240, 240, 3), 8, np.uint8)
+    image[100:138, 100:130] = 180
+    self.assertEqual(P.lit_neighbors(image, BOX), (False, False))
+    image[140:178, 100:130] = 170
+    self.assertEqual(P.lit_neighbors(image, BOX), (False, True))
+    self.assertEqual(P.lit_neighbors(image, (100, 140, 130, 178)), (True, False))
+
+  def test_upper_of_two_plates_wins(self):
+    upper, lower = P.PlateRead(60, .9, True, (100, 100, 130, 138)), P.PlateRead(40, .95, True, (100, 140, 132, 180))
+    self.assertIs(P.best_read([lower, upper]), upper)
+    self.assertIsNone(P.best_read([]))
+
+
+class TestVotes(unittest.TestCase):
+  def setUp(self):
+    self.votes = P.PlateVotes()
+    self.weak, self.strong = P.PlateRead(65, .9, False, BOX), P.PlateRead(65, .95, True, BOX)
+
+  def test_one_clear_look_or_two_agreeing(self):
+    self.assertEqual(self.votes.add(self.strong, 1., 0, None), (65, .95, 1))
+    self.votes.clear()
+    self.assertIsNone(self.votes.add(self.weak, 1., 0, None))
+    self.assertEqual(self.votes.add(self.weak, 1.8, 0, None), (65, .9, 2))
+    self.assertIsNone(self.votes.add(self.weak, 9., 0, None))
+
+  def test_disagreeing_looks_publish_nothing(self):
+    self.votes.add(self.weak, 1., 0, None)
+    self.assertIsNone(self.votes.add(P.PlateRead(60, .95, True, BOX), 1.4, 0, None))
+
+  def test_minimum_40_is_ignored_at_freeway_speed_only(self):
+    forty = P.PlateRead(40, .95, True, BOX)
+    self.assertIsNone(self.votes.add(forty, 1., 70, 30.))
+    self.assertIsNotNone(self.votes.add(forty, 1., 45, 30.))
+    self.assertIsNotNone(self.votes.add(forty, 1., 70, 18.))
+
+
+class TestCore(unittest.TestCase):
+  def core(self, metric=False):
+    core = P.PlateReaderCore.__new__(P.PlateReaderCore)
+    core.is_metric, core.stop_detections, core.history, core.v_ego = metric, (), deque(), None
+    core.votes = P.PlateVotes()
+    core.reset()
+    return core
+
+  def look(self, core, now, read, in_view=True):
+    def infer(_frame):
+      core._read, core._in_view = read, in_view
+    with patch.object(core, 'infer', side_effect=infer):
+      return core.observe(np.zeros((2, 2, 3), np.uint8), now=now)
+
+  def test_publishes_holds_and_changes(self):
+    core = self.core()
+    self.assertIsNone(self.look(core, 5., None, False))
+    self.assertEqual(self.look(core, 6., P.PlateRead(65, .95, True, BOX)), (65, .95, 1, 1))
+    self.assertEqual(self.look(core, 20., None, False), (65, .95, 1, 1))
+    self.assertEqual(core.last_published_support_at, 6.)
+    self.assertEqual(self.look(core, 30., P.PlateRead(75, .94, True, BOX)), (75, .94, 1, 2))
+    self.assertEqual(core.previous_published_speed_limit_mph, 65)
+    core.reset()
+    self.assertIsNone(self.look(core, 31., None, False))
+
+  def test_faster_looks_start_with_a_plate_and_stop_when_parked(self):
+    core = self.core()
+    self.look(core, 5., None)
+    self.assertEqual(core.last_detection_at, 5.)
+    for i in range(1, 40):
+      self.look(core, 5. + i / 2, None)
+    self.assertLessEqual(core.last_detection_at, 5. + P.VIEW_MAX_S)
+    self.look(core, 60., None)
+    self.assertEqual(core.last_detection_at, 60.)
+
+  def test_school_limit_only_counts_with_its_lamp_lit(self):
+    image, box = np.full((400, 400, 3), 120, np.uint8), (200, 150, 240, 220)
+    image[150:220, 200:240] = 170
+    image[180:205, 207:233:2] = 30
+    core = self.core()
+    with patch.object(core, '_classify_speed_limit_from_model', return_value=(25, .99)):
+      self.assertIsNone(core._read_plates(image, [(.8, 0, box)]))
+      image[125:140, 212:227] = (0, 170, 255)
+      self.assertEqual(core._read_plates(image, [(.8, 0, box)]).speed, 25)
+
+  def test_kilometer_signs_keep_the_shared_reader(self):
+    core = self.core(metric=True)
+    with patch.object(P.TrafficSignModelCore, 'observe', return_value=(100, .9, 2, 1)) as observe:
+      self.assertEqual(core.observe(np.zeros((2, 2, 3), np.uint8), now=5.), (100, .9, 2, 1))
+    observe.assert_called_once()
+
+
+if __name__ == '__main__':
+  unittest.main()

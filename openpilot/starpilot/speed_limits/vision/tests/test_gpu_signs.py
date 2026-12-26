@@ -1,0 +1,270 @@
+"""The rules for using the graphics chip, with a made-up car, Jetson and clock."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from openpilot.starpilot.speed_limits.vision import gpu_models, gpu_signs
+from openpilot.starpilot.speed_limits.vision.gpu_gate import BUSY_AFTER_START_S, FRAME_S, MARGIN_S, Gate
+
+
+class Car:
+  """20 Hz frames: the driving answer comes model_s after the frame starts, driver monitoring's after 16 ms."""
+
+  def __init__(self):
+    self.now = 100.
+    self.big, self.model_s, self.slower_with_work, self.silent = True, .024, 0., False
+    self.working = lambda: False
+    self.gear, self.speed = 'park', 0.
+    services = ('drivingModelData', 'driverStateV2', 'carState')
+    self.seen, self.valid = dict.fromkeys(services, False), dict.fromkeys(services, True)
+    self.logMonoTime = dict.fromkeys(services, 0)
+    self.data = {}
+
+  def clock(self):
+    return self.now
+
+  def sleep(self, seconds):
+    self.now += seconds
+
+  def start_of_frame(self):
+    return self.now - self.now % FRAME_S
+
+  def __getitem__(self, name):
+    return self.data[name]
+
+  def update(self, _):
+    self.data['carState'] = SimpleNamespace(gearShifter=self.gear, vEgo=self.speed)
+    self.seen['carState'] = True
+    if self.silent:
+      return
+    took = self.model_s + (self.slower_with_work if self.working() else 0.)
+    for name, after in (('drivingModelData', took), ('driverStateV2', .016)):
+      stamp = self.start_of_frame() + after
+      if stamp > self.now:
+        stamp -= FRAME_S
+      self.logMonoTime[name] = int(stamp * 1e9)
+      self.seen[name] = True
+    self.data['drivingModelData'] = SimpleNamespace(big=self.big, modelExecutionTime=took, frameDropPerc=0.)
+    self.data['driverStateV2'] = SimpleNamespace(modelExecutionTime=.015)
+
+
+class GateTest(unittest.TestCase):
+  def setUp(self):
+    folder = TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.path = Path(folder.name) / 'parked_test.json'
+    self.car, self.events = Car(), []
+    self.gate = self.make()
+
+  def make(self):
+    gate = Gate(self.car, self.path, 'key', lambda name, **k: self.events.append((name, k)), self.car.clock, self.car.sleep)
+    self.car.working = lambda: gate.test.working
+    return gate
+
+  def frames(self, seconds, gate=None):
+    gate = gate or self.gate
+    for _ in range(round(seconds / FRAME_S)):
+      gate.update()
+      if gate.open():
+        gate.test.looks += 1
+      self.car.now += FRAME_S
+
+  def passed(self):
+    self.frames(82)
+    self.assertTrue(self.gate.passed)
+    return self.gate
+
+  def test_not_used_before_the_parked_test(self):
+    self.car.gear, self.car.speed = 'drive', 20.
+    self.frames(200)
+    self.assertFalse(self.gate.open())
+    self.assertFalse(self.path.exists())
+
+  def test_parked_test_passes_and_is_remembered(self):
+    self.passed()
+    self.car.gear, self.car.speed = 'drive', 20.
+    self.frames(1)
+    self.assertTrue(self.gate.open())
+    self.assertTrue(self.make().passed)
+    self.assertIsNone(Gate(self.car, self.path, 'another version').passed)
+
+  def test_parked_test_fails_when_driving_gets_slower(self):
+    self.car.slower_with_work = .005
+    self.frames(82)
+    self.assertFalse(self.gate.open())
+    self.assertFalse(json.loads(self.path.read_text())['ok'])
+    self.frames(100)  # once a drive
+    self.assertEqual(len(self.events), 1)
+    self.assertIsNone(self.make().passed)
+
+  def test_driving_off_starts_the_parked_test_over(self):
+    self.frames(50)
+    self.assertTrue(self.gate.test.turn >= 1)
+    self.car.gear = 'drive'
+    self.frames(1)
+    self.assertFalse(self.gate.open())
+    self.assertEqual(self.gate.test.turn, -1)
+
+  def test_closes_when_the_jetson_stops_or_goes_quiet(self):
+    self.passed()
+    self.car.big = False
+    self.frames(.1)
+    self.assertFalse(self.gate.open())
+    self.car.big = True
+    self.frames(.1)
+    self.assertTrue(self.gate.open())
+    self.car.silent = True
+    self.frames(.2)
+    self.assertFalse(self.gate.open())
+    with self.assertRaises(gpu_models.GpuStopped):
+      self.gate.wait_turn()
+
+  def test_slower_on_the_road_turns_it_off_until_the_next_parked_test(self):
+    self.passed()
+    self.car.gear, self.car.model_s = 'drive', .034
+    self.frames(12)
+    self.assertFalse(self.gate.open())
+    self.assertIn('slower', self.gate.off_reason)
+    self.assertIsNone(self.make().passed)
+
+  def test_pieces_start_only_in_the_quiet_part_of_a_frame(self):
+    self.passed()
+    for model_s in (.018, .024, .029):
+      self.car.model_s = model_s
+      for _ in range(200):
+        self.gate.begin_look()
+        self.gate.wait_turn()
+        since_start = self.car.now % FRAME_S
+        self.assertGreater(since_start, BUSY_AFTER_START_S - 1e-6)
+        self.assertLess(since_start, FRAME_S - MARGIN_S + 1e-6)
+        self.car.now += .0023
+
+
+class SwitchTest(unittest.TestCase):
+  def setUp(self):
+    self.gate = Mock()
+    self.gate.open.return_value = True
+    self.model = Mock(longest_piece_s=.001)
+    self.model.run.return_value = {'output0': np.ones(3), 'other': np.zeros(2)}
+    self.signs = gpu_signs.GpuSigns({'detector': self.model}, self.gate)
+    self.cpu = Mock()
+    self.cpu.forward.return_value = 'cpu'
+    self.net = gpu_signs.SwitchNet(self.cpu, self.model, self.signs)
+    self.net.setInput('picture')
+
+  def test_answers_like_the_opencv_net(self):
+    np.testing.assert_array_equal(self.net.forward(), np.ones(3))
+    self.assertEqual([len(v) for v in self.net.forward(['other', 'output0'])], [2, 3])
+    self.cpu.forward.assert_not_called()
+    self.net.getLayerId('x')
+    self.cpu.getLayerId.assert_called_once_with('x')
+
+  def test_processor_when_closed_or_stopped_part_way(self):
+    self.gate.open.return_value = False
+    self.assertEqual(self.net.forward(), 'cpu')
+    self.model.run.assert_not_called()
+    self.gate.open.return_value = True
+    self.model.run.side_effect = gpu_models.GpuStopped
+    self.assertEqual(self.net.forward(['a']), 'cpu')
+    self.cpu.setInput.assert_called_with('picture')
+    self.gate.stop.assert_not_called()
+
+  def test_an_error_turns_it_off_and_still_answers(self):
+    self.model.run.side_effect = RuntimeError('hang')
+    self.assertEqual(self.net.forward(), 'cpu')
+    self.assertIn('hang', self.gate.stop.call_args.args[0])
+
+
+class LoadTest(unittest.TestCase):
+  def setUp(self):
+    folder = TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.store = Path(folder.name)
+    for patcher in (patch.object(gpu_models, 'build_key', return_value='key'), patch.object(gpu_models, 'activate')):
+      patcher.start()
+      self.addCleanup(patcher.stop)
+
+  def built(self, ok=True):
+    (self.store / 'key').mkdir()
+    (self.store / 'key/manifest.json').write_text(json.dumps({'build_s': 1, 'check': {'ok': ok}}))
+
+  def test_nothing_built_or_wrong_answers(self):
+    self.assertIsNone(gpu_signs.load(Mock(), Mock(), self.store))
+    self.built(ok=False)
+    with patch.object(gpu_models, 'load_models') as load:
+      self.assertIsNone(gpu_signs.load(Mock(), Mock(), self.store))
+    load.assert_not_called()
+
+  def test_not_used_again_after_the_process_died_twice(self):
+    self.built()
+    model = Mock(longest_piece_s=0.)
+    model.name = 'detector'
+    for step in ('load', 'first run'):
+      with patch.object(gpu_models, 'load_models', side_effect=SystemExit if step == 'load' else None,
+                        return_value={'detector': model}), self.assertRaises(SystemExit):
+        signs = gpu_signs.load(Mock(), Mock(), self.store)
+        model.run.assert_not_called()  # loading runs nothing on the chip
+        signs.gate = Mock()
+        model.run.side_effect = SystemExit
+        signs.run(model, None)
+    with patch.object(gpu_models, 'load_models', return_value={}):
+      self.assertIsNone(gpu_signs.load(Mock(), Mock(), self.store))
+      (self.store / 'key/died').write_text('1')
+    model.run.side_effect = None
+    with patch.object(gpu_models, 'load_models', return_value={'detector': model}):
+      signs = gpu_signs.load(Mock(), Mock(), self.store)
+      signs.gate = Mock()
+      signs.run(model, None)
+      self.assertFalse((self.store / 'key/died').exists())  # it works after all
+      (self.store / 'off').touch()
+      self.assertIsNone(gpu_signs.load(Mock(), Mock(), self.store))
+
+  def test_build_gives_up_after_two_failures(self):
+    with patch.object(gpu_models, 'build', side_effect=RuntimeError) as build:
+      for _ in range(2):
+        with self.assertRaises(RuntimeError):
+          gpu_signs.setup(self.store)
+      self.assertIsNone(gpu_signs.setup(self.store))
+    self.assertEqual(build.call_count, 2)
+
+
+class AttachTest(unittest.TestCase):
+  def test_every_net_of_the_real_reader_is_switched(self):
+    from openpilot.starpilot.speed_limits.vision.plate_reader import PlateReaderCore
+    core = PlateReaderCore(is_metric=False)
+    frame = gpu_models.drawn_signs()[0][0]
+    expected = core._collect_detector_classifier_proposals(frame)
+    gate = Mock()
+    gate.open.return_value = False
+    models = {name: Mock() for name in gpu_models.MODELS}
+    signs = gpu_signs.GpuSigns(models, gate)
+    for _ in range(2):  # attaching again changes nothing
+      signs.attach(core)
+    nets = (core.net.net, core.classifier_net, core._speed_face_filter.net, core._stop_face_filter.net)
+    self.assertEqual([net.model for net in nets], [models[n] for n in ('detector', 'classifier', 'identity', 'identity')])
+    self.assertFalse(isinstance(nets[0].net, gpu_signs.SwitchNet))
+    self.assertEqual(core._collect_detector_classifier_proposals(frame), expected)
+    core.set_speed_enabled(False)
+    signs.attach(core)
+    core.set_speed_enabled(True)
+    signs.attach(core)
+    self.assertIsInstance(core.net.net, gpu_signs.SwitchNet)
+    self.assertEqual(core._collect_detector_classifier_proposals(frame), expected)
+
+  def test_drawn_signs_are_found(self):
+    import cv2
+    net = cv2.dnn.readNetFromONNX(str(gpu_models.ASSETS / gpu_models.MODELS['detector'][0]))
+    seen = 0
+    for scene, _ in gpu_models.drawn_signs():
+      net.setInput(cv2.dnn.blobFromImage(scene[:623, 604:], 1 / 255., (256, 256), swapRB=True))
+      seen += net.forward('output0')[0, 4].max() > .05
+    self.assertGreaterEqual(seen, 8)
+
+
+if __name__ == '__main__':
+  unittest.main()

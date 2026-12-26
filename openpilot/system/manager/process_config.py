@@ -92,6 +92,15 @@ def vision_slc_development(started: bool, params: Params, CP: car.CarParams) -> 
   return started and (feature_enabled(params, CP, 'vision', os.environ) or feature_enabled(params, CP, 'vision_stop', os.environ))
 
 
+def vision_gpu_setup(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # Parked: compile the sign models for the graphics chip once. Only useful while a Jetson runs the driving model.
+  if started:
+    return False
+  from openpilot.starpilot.feature_runtime import requested
+
+  return requested(params, 'vision') and jetlink_enabled(started, params, CP)
+
+
 def galaxy_local(started: bool, params: Params, CP: car.CarParams) -> bool:
   return os.getenv("STARPILOT_GALAXY_DISABLE") != "1"
 
@@ -201,6 +210,7 @@ procs = [
   PythonProcess("navd", "openpilot.selfdrive.navigation.navd", navigation),
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("vision_slc", "openpilot.starpilot.speed_limits.vision.producer", vision_slc_development),
+  PythonProcess("vision_gpu_setup", "openpilot.starpilot.speed_limits.vision.gpu_signs", vision_gpu_setup, enabled=COMMA_HARDWARE),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", sensord_run, enabled=not PC, restart_on_exit=True),
   PythonProcess("honda_coast_prelearn", "openpilot.starpilot.car.honda.coast_prelearn", coast_prelearn, enabled=COMMA_HARDWARE),

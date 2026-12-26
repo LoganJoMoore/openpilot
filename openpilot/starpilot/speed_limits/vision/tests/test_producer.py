@@ -106,6 +106,20 @@ class TestVisionProducer(unittest.TestCase):
           _, _, messages = self.run_frame({VisionStreamType.VISION_STREAM_NARROW_ROAD}, metric=metric, number=number)
           self.assertAlmostEqual(messages[0].speedMps, number * (CV.KPH_TO_MS if metric else CV.MPH_TO_MS), places=4)
 
+  def test_graphics_chip_follows_every_look_and_is_optional(self):
+    gpu = MagicMock()
+    gpu.gate.open.return_value = True
+    with patch.object(producer, '_load_gpu', return_value=gpu):
+      _, core, messages = self.run_frame({VisionStreamType.VISION_STREAM_NARROW_ROAD})
+    gpu.attach.assert_called_once_with(core)
+    gpu.gate.update.assert_called()
+    gpu.gate.begin_look.assert_called_once()
+    gpu.end_look.assert_called_once()
+    self.assertEqual(str(messages[0].status), 'valid')
+    with patch('openpilot.common.hardware.PC', False), \
+         patch('openpilot.starpilot.speed_limits.vision.gpu_signs.load', side_effect=OSError('no store')):
+      self.assertIsNone(producer._load_gpu(self.sm))
+
   def test_actual_narrow_camera_api_and_compatible_road_wire_tag(self):
     for streams in ({VisionStreamType.VISION_STREAM_NARROW_ROAD},
                     {VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD}):
@@ -315,7 +329,7 @@ class TestVisionProducer(unittest.TestCase):
   def test_followup_confirms_brief_candidate_without_changing_thresholds(self):
     for conversion_ns, sources, expected in (
       (0, (1_000_000_000, 1_100_000_000, 1_300_000_000), ['unknown', 'valid', 'valid']),
-      (80_000_000, (1_000_000_000, 1_200_000_000, 1_400_000_000), ['unknown', 'unknown']),
+      (80_000_000, (1_000_000_000, 1_110_000_000, 1_400_000_000), ['unknown', 'unknown']),
     ):
       with self.subTest(conversion_ns=conversion_ns):
         core = VisionModelCore.__new__(VisionModelCore)
@@ -381,8 +395,10 @@ class TestVisionProducer(unittest.TestCase):
     for last, now in ((0, 1_100_000_000), (1_000_000_000, 3_000_000_000),
                       (2_000_000_000, 1_100_000_000)):
       self.assertEqual(interval(25_000_000, last, now), producer.INFERENCE_INTERVAL_NS)
-    # A 120ms pass retains 300ms cadence, and expensive/stale passes retain the busy cap.
-    for processing in (300_000_000, 1_250_000_000, producer.BUSY_INFERENCE_INTERVAL_NS):
+    # With a plate in view a 120ms pass rests half as long; expensive/stale passes retain their full cooldown.
+    self.assertEqual(interval(300_000_000, 1_000_000_000, 1_100_000_000), 150_000_000)
+    self.assertEqual(interval(300_000_000, 0, 1_100_000_000), 300_000_000)
+    for processing in (1_250_000_000, producer.BUSY_INFERENCE_INTERVAL_NS):
       self.assertEqual(interval(processing, 1_000_000_000, 1_100_000_000), processing)
 
   def test_coexistence_bounds_followup_and_respects_slow_processing(self):
