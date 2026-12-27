@@ -25,7 +25,7 @@ FOLLOWUP_INFERENCE_INTERVAL_NS = 100_000_000
 FOLLOWUP_WINDOW_NS = 2_000_000_000
 FOLLOWUP_COOLDOWN_DIVISOR = 2
 FOLLOWUP_MAX_COOLDOWN_NS = 1_000_000_000  # a look that took 0.4 s
-GPU_INTERVAL_NS = 400_000_000  # replayed drives: looking more often starts to read wrong signs at night
+GPU_INTERVAL_NS = 300_000_000  # a sign can be readable for less than a second; more often reads more wrong signs
 GPU_DARK_FOLLOWUP_INTERVAL_NS = 150_000_000
 COEXISTENCE_INTERVAL_NS = 800_000_000
 COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
@@ -58,6 +58,11 @@ def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, 
     floor = COEXISTENCE_FOLLOWUP_INTERVAL_NS if followup else COEXISTENCE_INTERVAL_NS
     return max(interval, floor)
   return interval
+
+
+def _shares_processor(coexistence: bool, gpu) -> bool:
+  """Looks are spaced out to leave the processor to others, but on the chip a look hardly needs it."""
+  return coexistence and not (gpu is not None and gpu.gate.open())
 
 
 def _gpu_interval_ns(core, now_ns: int) -> int:
@@ -389,7 +394,7 @@ def main() -> None:
                        abs(admission_offset_ns - last_clock_offset_ns) <= MAX_PAIR_SKEW_NS)
       inference_interval_ns = _inference_interval_ns(
         processing_interval_ns, int(core.last_detection_at * 1e9), admission_pair[0],
-        coexistence=coexistence, confirming=core.confirming, dark=core.dark)
+        coexistence=_shares_processor(coexistence, gpu), confirming=core.confirming, dark=core.dark)
       if gpu is not None and gpu.gate.open():
         inference_interval_ns = max(inference_interval_ns, _gpu_interval_ns(core, admission_pair[0]))
       if offset_stable and admission_pair[0] - last_inference_ns < inference_interval_ns:
@@ -459,7 +464,7 @@ def main() -> None:
         processing_interval_ns = 0
       last_clock_offset_ns = offset_ns
       inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0],
-                                                   coexistence=coexistence, confirming=core.confirming, dark=core.dark)
+                                                   coexistence=_shares_processor(coexistence, gpu), confirming=core.confirming, dark=core.dark)
       if gpu is not None and gpu.gate.open():
         inference_interval_ns = max(inference_interval_ns, _gpu_interval_ns(core, pair[0]))
       if pair[0] - last_inference_ns < inference_interval_ns:

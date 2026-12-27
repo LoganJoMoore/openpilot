@@ -422,6 +422,15 @@ class TestVisionProducer(unittest.TestCase):
     core.dark = False
     self.assertEqual(producer._gpu_interval_ns(core, 1_800_000_000), producer.GPU_INTERVAL_NS)
 
+  def test_looks_are_spaced_out_for_others_only_on_the_processor(self):
+    gpu = Mock()
+    self.assertTrue(producer._shares_processor(True, None))
+    self.assertFalse(producer._shares_processor(False, None))
+    gpu.gate.open.return_value = False
+    self.assertTrue(producer._shares_processor(True, gpu))
+    gpu.gate.open.return_value = True
+    self.assertFalse(producer._shares_processor(True, gpu))
+
   def test_coexistence_bounds_followup_and_respects_slow_processing(self):
     interval = producer._inference_interval_ns
     for last_detection, expected in ((0, 800_000_000), (1_000_000_000, 400_000_000)):
