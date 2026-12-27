@@ -391,18 +391,19 @@ class TestMonitoring(OpenpilotTestCase):
     assert levels == normal_levels
 
 
-def test_night_star_timing_is_the_default():
-  # Night Star port: the default policy runs vfn's 24 h timing; the stock warning spacing near terminal is kept
-  settings = DRIVER_MONITOR_SETTINGS()
+def test_night_star_timing():
+  # Night Star port, Testing Mode: 24 h timing; the stock warning spacing near terminal is kept
+  assert DRIVER_MONITOR_SETTINGS()._VISION_POLICY_ALERT_3_TIMEOUT == 13.  # only when asked for
+  settings = DRIVER_MONITOR_SETTINGS(night_star_timing=True)
   assert settings._VISION_POLICY_ALERT_3_TIMEOUT == settings._WHEELTOUCH_POLICY_ALERT_3_TIMEOUT == 86400.
   assert settings._VISION_POLICY_ALERT_3_TIMEOUT - settings._VISION_POLICY_ALERT_2_TIMEOUT == 6.
   assert settings._WHEELTOUCH_POLICY_ALERT_3_TIMEOUT - settings._WHEELTOUCH_POLICY_ALERT_1_TIMEOUT == 15.
   assert settings._MAX_ALERT_3 == settings._MAX_NO_RESPONSE == 86400
-  assert DriverMonitoring().settings._LOCKOUT_TIMES == [int(86400 / DT_DMON)]
+  assert DriverMonitoring(settings=settings).settings._LOCKOUT_TIMES == [int(86400 / DT_DMON)]
 
 
 def test_testing_mode_selects_the_monitoring_timing():
-  # Testing Mode (DmSilentMode) on, the default, uses the 24 h timing; off keeps the stock schedule
+  # Testing Mode (DmSilentMode) on uses the 24 h timing; off, the default, keeps the stock schedule
   class SavedPreference:
     def __init__(self, testing):
       self.testing = testing
@@ -422,13 +423,11 @@ def test_testing_mode_selects_the_monitoring_timing():
   assert night._LOCKOUT_TIMES == [int(86400 / DT_DMON)]
 
 
-def test_testing_mode_unset_still_selects_the_24h_timing(tmp_path):
-  # get_bool() would read an unset DmSilentMode as False; process replay and tests start dmonitoringd without manager,
-  # which is what writes the "1" default on a device.
+def test_testing_mode_unset_keeps_the_warnings(tmp_path):
   from openpilot.common.params import Params
   unset = monitoring_settings_for(Params(str(tmp_path)))
-  assert unset._VISION_POLICY_ALERT_3_TIMEOUT == 86400.
-  assert monitoring_settings_for(OldParamsLibrary())._VISION_POLICY_ALERT_3_TIMEOUT == 86400.
+  assert unset._VISION_POLICY_ALERT_3_TIMEOUT == 13.
+  assert monitoring_settings_for(OldParamsLibrary())._VISION_POLICY_ALERT_3_TIMEOUT == 13.
 
 
 class OldParamsLibrary:

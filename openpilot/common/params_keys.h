@@ -465,8 +465,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HondaClearDashFaults", {PERSISTENT, BOOL, "0"}},
     // Reveals the hidden Testing Mode row in the device Developer settings (five quick taps on the software version)
     {"DeveloperOptionsUnlocked", {PERSISTENT, BOOL, "0"}},
-    // Testing Mode: driver monitoring uses the 24-hour timing, on by default (selfdrive/monitoring/policy.py)
-    {"DmSilentMode", {PERSISTENT, BOOL, "1"}},
+    // Testing Mode: driver monitoring uses the 24-hour timing, off by default (selfdrive/monitoring/policy.py)
+    {"DmSilentMode", {PERSISTENT, BOOL, "0"}},
     // Angle-loop Accord: the EPS firmware rack map in place of the measured one (opendbc/car/honda/steer_ratio.py)
     {"HondaAngleUndersteerCorrection", {PERSISTENT, BOOL, "0"}},
     // Launch tune for the Bosch-A Accord gas request (opendbc/car/honda/bosch_longitudinal.py)
