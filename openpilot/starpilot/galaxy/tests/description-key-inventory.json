@@ -479,5 +479,6 @@
   "DownhillSpeedSurplus",
   "CoastToLowerSpeed",
   "MatchDashSpeed",
-  "HighwayFollowReduction"
+  "HighwayFollowReduction",
+  "SpeedSignChime"
 ]

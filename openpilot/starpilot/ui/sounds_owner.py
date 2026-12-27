@@ -10,6 +10,7 @@ from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.audio.blindspot_alert import KEYS as BLINDSPOT_KEYS
 from openpilot.starpilot.audio.departure_alert import KEYS as DEPARTURE_KEYS, TOGGLES as DEPARTURE_TOGGLES
+from openpilot.starpilot.audio.sign_chime import KEY as SIGN_KEY, TOGGLE as SIGN_TOGGLE
 
 from openpilot.starpilot.audio.alert_volume import AUTO, MAX_RAW_BYTES, SPECS, VOLUMES, read_volume
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState
@@ -63,7 +64,7 @@ class SoundsOwner:
     rows.append(pack_row)
     without_lateral_raw, without_lateral_readable = read_saved(self.params, BLINDSPOT_KEYS[1], 8)
     without_lateral_on = without_lateral_readable and without_lateral_raw == b"1"
-    for key, label, reason in (*DEPARTURE_TOGGLES,
+    for key, label, reason in (SIGN_TOGGLE, *DEPARTURE_TOGGLES,
       (BLINDSPOT_KEYS[0], "Loud Blindspot Alert", "Uses the soft-warning sound when a lane change is blocked by a detected blind-spot vehicle."),
       (BLINDSPOT_KEYS[1], "Blindspot Alert While Lateral Is Off",
        "Warns when signaling toward a detected blind-spot vehicle with steering assistance off or paused. "
@@ -74,9 +75,10 @@ class SoundsOwner:
       raw, readable = read_saved(self.params, key, 8)
       valid = readable and raw in (None, b"0", b"1")
       row_available = parked and valid and (without_lateral_on if key == BLINDSPOT_KEYS[2] else True)
-      rows.append(FeatureRow(key, label, ("On" if raw == b"1" else "Off") if valid else "Invalid saved value",
+      default = "On" if key == SIGN_KEY else "Off"
+      rows.append(FeatureRow(key, label, (default if raw is None else "On" if raw == b"1" else "Off") if valid else "Invalid saved value",
                              raw, ("Off", "On") if valid else (), available=row_available,
-                             reason=reason, default_value="Off"))
+                             reason=reason, default_value=default))
     defaults = dict.fromkeys(SPECS, 'Auto')
     defaults['SoundPack'] = PACK_LABELS.get(DEFAULT_PACK, DEFAULT_PACK)
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
@@ -85,7 +87,7 @@ class SoundsOwner:
                                 rows=tuple(rows), parked=parked)
 
   def apply(self, request: FeatureSettingsRequest) -> bool:
-    if request.key in (*BLINDSPOT_KEYS, *DEPARTURE_KEYS):
+    if request.key in (SIGN_KEY, *BLINDSPOT_KEYS, *DEPARTURE_KEYS):
       if request.value not in ("Off", "On") or request.expected not in (None, b"0", b"1"):
         return False
       if request.key == BLINDSPOT_KEYS[2] and request.value == "On":

@@ -66,12 +66,12 @@ def start_native_stream(stream, sd) -> bool:
 
 class NativePlayback:
   def __init__(self, owner, sd, library=LIBRARY):
-    from openpilot.selfdrive.ui.soundd import AudibleAlert, SAMPLE_BUFFER, SAMPLE_RATE, STARPILOT_AUTO_MIN, sound_list
+    from openpilot.selfdrive.ui.soundd import AudibleAlert, SAMPLE_BUFFER, SAMPLE_RATE, SPEED_SIGN, STARPILOT_AUTO_MIN, sound_list
     self.owner, self.sd = owner, sd
     self.specs = sound_list
     self.critical_alerts = (AudibleAlert.warningSoft, AudibleAlert.warningImmediate)
     self.buffer, self.rate, self.auto_min = SAMPLE_BUFFER, SAMPLE_RATE, STARPILOT_AUTO_MIN
-    self.keys = tuple(sound_list)
+    self.keys, self.sign = tuple(sound_list), SPEED_SIGN
     if len(self.keys) > 16:
       raise ValueError('Too many native sound slots')
     self.slots = {key: i for i, key in enumerate(self.keys)}
@@ -141,7 +141,7 @@ class NativePlayback:
       if self.lib.audio_publish_bank(self.handle, pointers, lengths, len(arrays), self.bank_sequence + 1):
         self.bank_sequence += 1
         self.signature = signature
-        self.builtin = {key: owner.pack_loader.is_builtin(owner.loaded_sounds[key]) for key in self.keys}
+        self.builtin = {key: key == self.sign or owner.pack_loader.is_builtin(owner.loaded_sounds[key]) for key in self.keys}
         self.sounds = dict(owner.loaded_sounds)
     if not self.sounds:
       return False

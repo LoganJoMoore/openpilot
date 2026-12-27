@@ -16,6 +16,7 @@ from openpilot.common.params import Params
 from openpilot.starpilot.aol.wire import INTENT_SERVICE
 from openpilot.starpilot.audio.alert_volume import ACC_ENGAGE_VOLUME, AOL_ENGAGE_VOLUME, AUTO, VOLUMES, effective_volume, read_volume
 from openpilot.starpilot.audio.axis_alerts import AxisAlerts
+from openpilot.starpilot.audio.sign_chime import SERVICE as SIGN_SERVICE, SPEED_SIGN, SignChime, enabled as sign_chime_enabled
 from openpilot.starpilot.audio.sound_pack import PACK_ROOT, SoundPackLoader, migrate_removed_selection
 
 SAMPLE_RATE = 48000
@@ -56,6 +57,7 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
   AudibleAlert.warningSoft: ("critical.wav", None, MAX_VOLUME),
   AudibleAlert.warningImmediate: ("dm_critical.wav", None, MAX_VOLUME),
   CRITICAL_MAX: ("dm_critical_max.wav", None, MAX_VOLUME),
+  SPEED_SIGN: ("speed_sign.wav", 1, MAX_VOLUME),
 }
 
 ALERT_VOLUME_KEYS = {
@@ -68,6 +70,7 @@ ALERT_VOLUME_KEYS = {
   AudibleAlert.promptDistracted: "PromptDistractedVolume",
   AudibleAlert.warningSoft: "WarningSoftVolume",
   AudibleAlert.warningImmediate: "WarningImmediateVolume",
+  SPEED_SIGN: "PromptVolume",
 }
 
 def check_selfdrive_timeout_alert(sm):
@@ -113,6 +116,7 @@ class Soundd:
     self.native_audio = None
     self.mute_read_at = 0.0
     self.axis_alerts = AxisAlerts()
+    self.sign_chime = SignChime()
     self._cp_checked = False
     self._refresh_car_fingerprint()
 
@@ -153,7 +157,7 @@ class Soundd:
 
     key = self.alert_volume_key(producing_alert)
     ambient = self.current_volume
-    if sound_data is not None and self.pack_loader.is_builtin(sound_data):
+    if sound_data is not None and (producing_alert == SPEED_SIGN or self.pack_loader.is_builtin(sound_data)):
       ambient = max(ambient, STARPILOT_AUTO_MIN)
     gain = ambient if key is None else effective_volume(
       key, self.saved_volumes.get(key), ambient,
@@ -190,6 +194,7 @@ class Soundd:
     saved = {key: read_volume(self.volume_params, key) for key, _, _ in VOLUMES}
     saved["DisengageVolume"] = read_volume(self.volume_params, "DisengageVolume")
     self.saved_volumes = {key: volume.value for key, volume in saved.items()}
+    self.sign_chime.enabled = sign_chime_enabled(self.volume_params)
     self.explicit_chime_volumes = frozenset(key for key in (AOL_ENGAGE_VOLUME, ACC_ENGAGE_VOLUME) if saved[key].raw is not None)
 
   def refresh_comma_speaker_mute(self, now: float, alert_tap) -> None:
@@ -270,6 +275,12 @@ class Soundd:
       self.update_alert(AudibleAlert.none)
       self.selfdrive_timeout_alert = False
 
+  def update_sign_chime(self, sm, now_ns: int) -> None:
+    if sm.updated[SIGN_SERVICE]:
+      self.sign_chime.update(sm[SIGN_SERVICE].vision, now_ns)
+    if self.sign_chime.take(now_ns, quiet=self.current_alert == AudibleAlert.none):
+      self.update_alert(SPEED_SIGN)
+
   def update_critical_sound(self, now: float) -> None:
     if self.current_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate):
       elapsed = now - self.ramp_start_time
@@ -318,7 +329,7 @@ class Soundd:
     import sounddevice as sd
     micd.patch_sounddevice(sd)
 
-    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'aolAxisState', INTENT_SERVICE])
+    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'aolAxisState', INTENT_SERVICE, SIGN_SERVICE])
 
     from openpilot.starpilot.audio.starport_alerts import AlertTap
     alert_tap = AlertTap()
@@ -345,6 +356,7 @@ class Soundd:
             self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
 
         self.get_audible_alert(sm)
+        self.update_sign_chime(sm, time.monotonic_ns())
 
         self.update_critical_sound(time.monotonic())
         if self.current_sound_frame == 0:
