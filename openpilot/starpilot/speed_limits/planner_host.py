@@ -11,7 +11,7 @@ from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled, slc_runtime_settings, vision_control_enabled
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.speed_limits import history
+from openpilot.starpilot.speed_limits import history, honda_set_speed
 from openpilot.starpilot.speed_limits.runtime import Action, CruiseEvent, Runtime as SlcRuntime
 from openpilot.starpilot.speed_limits.runtime_settings import read_params as read_slc_settings
 
@@ -31,7 +31,8 @@ class SavedSlcLifecycle:
     self.configuration = None
     self.last_refresh_ns = None
     # Tesla set-speed rule: SLC's set-speed commands for card, from whichever planner hosts this lifecycle.
-    self.command_sock = messaging.pub_sock('slcCruiseCommand') if tesla_set_speed_selected(cp) else None
+    self.tesla, self.honda = tesla_set_speed_selected(cp), honda_set_speed.selected(cp)
+    self.command_sock = messaging.pub_sock('slcCruiseCommand') if self.tesla or self.honda else None
 
   def source_services(self):
     services = ['slcDashboardObservation', 'slcVisionObservation', 'mapdOut']
@@ -48,7 +49,9 @@ class SavedSlcLifecycle:
     saved_slc = read_slc_settings(self.params)
     admitted = feature_enabled(self.params, self.cp, 'slc', self.environment, saved_slc=saved_slc)
     settings = slc_runtime_settings(self.params, self.cp, self.environment, saved_slc=saved_slc)
-    if self.command_sock is not None and tesla_set_speed.active(self.params, self.cp):
+    if self.honda and settings.enabled:
+      settings = replace(settings, set_speed_rule=True)
+    elif self.tesla and tesla_set_speed.active(self.params, self.cp):
       # Tesla set-speed rule: SLC writes SET through card. Early adoption writes SET early (runtime._command), and the
       # accelerator-override choice is applied by card, which owns SET (tesla_set_speed_card.pedal_hold).
       settings = replace(settings, set_speed_rule=True)

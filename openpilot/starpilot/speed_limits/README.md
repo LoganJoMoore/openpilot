@@ -2,17 +2,27 @@
 
 SLC supplies a speed-limit cap beneath the driver's cruise SET. The planner uses
 the lower of SET and the accepted limit plus its configured offset, converted into
-physical-speed coordinates once. Accepting a limit never rewrites SET (one exception:
-the [Tesla set-speed rule](#tesla-set-speed-rule)). Native PCM
+physical-speed coordinates once. Accepting a limit never rewrites SET (two exceptions:
+the [CR-V](#cr-v-set-speed-rule) and [Tesla](#tesla-set-speed-rule) set-speed rules). Native PCM
 cruise owns its setpoint; non-PCM software cruise and the dedicated Subaru software
 cruise mode retain their existing owners. Automatic SLC requires system longitudinal
 control. Lead, curve, stop and actuator safety constraints retain their existing owners.
 SLC works with either the StarPilot or upstream longitudinal planner. The StarPilot planner
 eases braking after an overshoot past the cap; the upstream planner keeps its native response.
 
+## CR-V set-speed rule
+
+On the 2017-22 CR-V with openpilot longitudinal control (`honda_set_speed.py`), SLC also writes SET, through the same
+commands and checks as the Tesla rule below. It is on whenever Speed Limit Controller is on, with no switch of its own.
+
+- Each newly accepted limit writes SET to the limit plus offset, up or down. No planner cap is published.
+- A SET the driver chooses with the buttons holds until the next new limit, higher or lower.
+- Adoption timing, **Confirm limits**, **Match Speed Limit on Engage** and RES work as they do on other cars.
+- The accelerator never changes SET, so the **After an accelerator override** choice and the wheel override do nothing here.
+
 ## Tesla set-speed rule
 
-One car is different. On a Tesla Model 3 or Model Y where **Comma can set speed on Tesla dashboard**
+On a Tesla Model 3 or Model Y where **Comma can set speed on Tesla dashboard**
 is on (`openpilot/starpilot/car/tesla/set_speed.py`, followed within a second of a change), StarPilot
 owns a software SET that is mirrored to the car, and SLC writes that SET instead of capping beneath it:
 
@@ -40,7 +50,7 @@ owns a software SET that is mirrored to the car, and SLC writes that SET instead
   current limit. If the preview is withdrawn before the car reaches it, acceptance returns to the
   road's limit and that is written back.
 
-With the switch off, and on every other car, none of this applies: SLC caps beneath SET as the
+With the switch off, and on every car but the CR-V above, none of this applies: SLC caps beneath SET as the
 rest of this document describes.
 
 ## New limits and adoption

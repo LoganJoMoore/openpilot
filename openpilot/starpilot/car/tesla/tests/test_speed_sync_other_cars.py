@@ -172,9 +172,10 @@ GATES = {
   ],
   'openpilot/starpilot/speed_limits/tesla_set_speed_card.py': [
     'if selected(card.CP): card.v_cruise_helper.tesla_set_speed = set_speed.active(card.params, card.CP)',
-    'if not (card.slc_transport_available and selected(card.CP)): return None',
+    'if not (card.slc_transport_available and (selected(card.CP) or honda_set_speed.selected(card.CP))): return None',
     "receiver = getattr(card, 'slc_set_speed', None) if receiver is None: return",
-    'if not helper.tesla_set_speed: receiver.commands.clear()',
+    'if not writes_set(card): receiver.commands.clear()',
+    'return bool(card.v_cruise_helper.tesla_set_speed or honda_set_speed.selected(card.CP) and',
     "return bool(getattr(card, 'slc_set_speed', None) is not None and card.v_cruise_helper.tesla_set_speed)",
     "if kind in ('commandApplied', 'commandRejected'):",
   ],
@@ -183,12 +184,12 @@ GATES = {
     'if not selected(cp): return False',
   ],
   'openpilot/starpilot/speed_limits/planner_host.py': [
-    "self.command_sock = messaging.pub_sock('slcCruiseCommand') if tesla_set_speed_selected(cp) else None",
-    'if self.command_sock is not None and tesla_set_speed.active(self.params, self.cp):',
+    'self.tesla, self.honda = tesla_set_speed_selected(cp), honda_set_speed.selected(cp)',
+    'elif self.tesla and tesla_set_speed.active(self.params, self.cp):',
     'if output.command is not None and self.command_sock is not None:',
   ],
   'openpilot/starpilot/speed_limits/runtime.py': [
-    'self.set_speed_rule = bool(self.settings.set_speed_rule and tesla_set_speed_selected(CP))',
+    'self.set_speed_rule = bool(self.settings.set_speed_rule and (honda or tesla_set_speed_selected(CP)))',
     'command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule else None',
   ],
   'openpilot/starpilot/controllers/cruise_action.py': [
@@ -268,10 +269,10 @@ SHARED = {
     'tesla_screen_brake=screen_brake, tesla_cooperative=cooperative, tesla_speed_sync=speed_sync, toyota_auto_hold=toyota,',
     'prepare_speed_sync(cp, self.tesla_speed_sync)', 'prepare_speed_sync(cp, self.tesla_speed_sync)']),
   'openpilot/starpilot/speed_limits/planner_host.py': (r'tesla_set_speed', [
-    "self.command_sock = messaging.pub_sock('slcCruiseCommand') if tesla_set_speed_selected(cp) else None",
-    'if self.command_sock is not None and tesla_set_speed.active(self.params, self.cp):']),
+    'self.tesla, self.honda = tesla_set_speed_selected(cp), honda_set_speed.selected(cp)',
+    'elif self.tesla and tesla_set_speed.active(self.params, self.cp):']),
   'openpilot/starpilot/speed_limits/runtime.py': (r'tesla_set_speed', [
-    'self.set_speed_rule = bool(self.settings.set_speed_rule and tesla_set_speed_selected(CP))']),
+    'self.set_speed_rule = bool(self.settings.set_speed_rule and (honda or tesla_set_speed_selected(CP)))']),
 }
 
 

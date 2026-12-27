@@ -52,6 +52,7 @@ class Frame:
   # no planner ceiling is supplied. set_speed_ready: card's last SLC command receipt has reached carState.
   set_speed_rule: bool = False
   set_speed_ready: bool = True
+  new_limit_ends_hold: bool = False  # a higher limit also ends a driver's SET that is above it
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,8 @@ def step(state: State, frame: Frame) -> Result:
       not isinstance(frame.selected_kind, sd.DomainStatus) or not isinstance(frame.ego_pair, sd.SpeedPair) or
       (frame.filtered_ego_delta_mps is not None and not acc.number(frame.filtered_ego_delta_mps)) or
       (frame.is_metric is not None and type(frame.is_metric) is not bool) or
-      type(frame.set_speed_rule) is not bool or type(frame.set_speed_ready) is not bool):
+      type(frame.set_speed_rule) is not bool or type(frame.set_speed_ready) is not bool or
+      type(frame.new_limit_ends_hold) is not bool):
     return Result(replace(state, reset_required=True), status="invalid_frame", errors=("invalid frame or clock",))
   host = frame.host
   selected_initialized = host.driver_v_cruise_kph > 0 and host.driver_v_cruise_kph != 255.0
@@ -278,7 +280,7 @@ def _set_speed_rule(base: State, frame: Frame, selected: sel.Selection, acceptan
                      ov.SelectedEvidence(_override_evidence(pair.status), pair.raw_mps if pair.status is sd.DomainStatus.VALID else None),
                      ov.PedalEvidence(_override_evidence(ego.status), frame.pedal_pressed if ego_valid else None,
                                       ego.raw_mps if ego_valid else None),
-                     now_ns=frame.now_ns, change=change, domain=domain)
+                     now_ns=frame.now_ns, change=change, domain=domain, new_limit_ends_hold=frame.new_limit_ends_hold)
   base = replace(base, override=override.state)
   if override.errors or domain.status is sd.DomainStatus.INVALID:
     return Result(replace(base, reset_required=True), selected, acceptance, domain, override=override,

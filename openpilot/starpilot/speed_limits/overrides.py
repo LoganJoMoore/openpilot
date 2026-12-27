@@ -166,7 +166,8 @@ def _failed(state: State) -> State:
 
 def step(state: State, acceptance: acc.Decision, authority: acc.Authority, policy: acc.Policy,
          selected: SelectedEvidence, pedal: PedalEvidence, *, now_ns: int,
-         change: arb.ClassifiedChange | None = None, domain: sd.DomainResolution | None = None) -> Decision:
+         change: arb.ClassifiedChange | None = None, domain: sd.DomainResolution | None = None,
+         new_limit_ends_hold: bool = False) -> Decision:
   """Hold or release the driver's own SET against this frame's acceptance decision."""
   if not _state_valid(state):
     return Decision(state, errors=("invalid override state",))
@@ -216,8 +217,8 @@ def step(state: State, acceptance: acc.Decision, authority: acc.Authority, polic
   mode_changed = old.mode is not None and (old.mode != authority.mode or old.owner != authority.owner)
   if acceptance.history_write is not None and (old.accepted_mps is None or accepted_speed is None or
                                                abs(accepted_speed - old.accepted_mps) >= .1):
-    # A higher limit keeps a held SET that is still above it; any other new limit releases the hold.
-    keep_manual = (old.accepted_mps is not None and accepted_speed is not None and
+    # A higher limit keeps a held SET that is still above it (not with new_limit_ends_hold); any other releases the hold.
+    keep_manual = (not new_limit_ends_hold and old.accepted_mps is not None and accepted_speed is not None and
                    accepted_speed > old.accepted_mps and state.persistent_selected_mps is not None and
                    effective_target is not None and
                    state.persistent_selected_mps + selected_delta > effective_target + .1)

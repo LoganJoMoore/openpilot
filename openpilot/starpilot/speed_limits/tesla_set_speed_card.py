@@ -1,8 +1,8 @@
 """Card side of the Tesla set-speed rule: the saved switch decides who owns SET, and SLC's qualified commands become
 software SET.
 
-Only a Model 3/Y selected by opendbc.car.tesla.speed_sync gets a receiver or reads the switch. Every other car has
-neither, so nothing here subscribes, reads or writes for it.
+Only a Model 3/Y selected by opendbc.car.tesla.speed_sync reads the switch. It and the CR-V (honda_set_speed.py, on with
+Speed Limit Controller) get a receiver. Nothing here subscribes, reads or writes for any other car.
 """
 import math
 from collections import deque
@@ -13,7 +13,7 @@ from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import slc_target_kph
 from openpilot.starpilot.car.tesla import set_speed
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.speed_limits import physical_actions
+from openpilot.starpilot.speed_limits import honda_set_speed, physical_actions
 from openpilot.starpilot.speed_limits.runtime_settings import PEDAL_OVERRIDE_KEY, PedalOverride
 
 PEDAL_HOLD = str(int(PedalOverride.SPEED_REACHED)).encode()
@@ -40,14 +40,20 @@ def refresh(card) -> None:
 def attach(card) -> Receiver | None:
   """Read the switch, and return the command receiver for a car where SLC may write SET, else None."""
   refresh(card)
-  if not (card.slc_transport_available and selected(card.CP)):
+  if not (card.slc_transport_available and (selected(card.CP) or honda_set_speed.selected(card.CP))):
     return None
   return Receiver(messaging.sub_sock('slcCruiseCommand', conflate=False))
 
 
 def rule(card) -> bool:
-  """SLC writes SET on this car now."""
+  """SLC writes SET on this Tesla now."""
   return bool(getattr(card, 'slc_set_speed', None) is not None and card.v_cruise_helper.tesla_set_speed)
+
+
+def writes_set(card) -> bool:
+  """SLC may write SET now. On the CR-V the accelerator and engaging leave SET alone; only commands write it."""
+  return bool(card.v_cruise_helper.tesla_set_speed or
+              honda_set_speed.selected(card.CP) and getattr(card, 'slc_control_enabled', False))
 
 
 def pedal_hold(card, CS, now_ns: int) -> bool:
@@ -90,8 +96,8 @@ def apply_commands(card, CS, observation, now_ns: int, *, long_active: bool, aft
       break
     if card.slc_replay and message.valid:
       receiver.commands.append(message)
-  if not helper.tesla_set_speed:
-    receiver.commands.clear()  # the switch is off: the car owns SET
+  if not writes_set(card):
+    receiver.commands.clear()  # the switch is off: SLC does not own SET
     receiver.pedal_peak_mps = 0.
     return
   held = pedal_hold(card, CS, now_ns)

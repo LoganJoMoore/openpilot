@@ -11,6 +11,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MIN, V_CRUISE_MAX, min_set_s
 from openpilot.starpilot.aol.runtime import current_axis
 from openpilot.starpilot.controllers.wheel_actions import LIFETIME_NS as WHEEL_ACTION_MAX_AGE_NS
 from openpilot.starpilot.speed_limits import acceptance as acc
+from openpilot.starpilot.speed_limits.honda_set_speed import selected as honda_set_speed_selected
 from openpilot.starpilot.speed_limits import action_arbitration as arb
 from openpilot.starpilot.speed_limits import composition as comp
 from openpilot.starpilot.speed_limits import overrides as ov
@@ -554,7 +555,9 @@ class Runtime:
            cruise_event: CruiseEvent | None = None, confirmation_grace_ns: int = 0, wheel_override_blocked: bool = False) -> Output:
     # Tesla set-speed rule: on a Model 3/Y whose software SET is mirrored to the car, SLC writes SET (limit plus
     # offset) through card instead of capping beneath it. The planner host follows the saved switch.
-    self.set_speed_rule = bool(self.settings.set_speed_rule and tesla_set_speed_selected(CP))
+    # The CR-V's software SET follows the same way (honda_set_speed.py).
+    honda = honda_set_speed_selected(CP)
+    self.set_speed_rule = bool(self.settings.set_speed_rule and (honda or tesla_set_speed_selected(CP)))
     old_pending = self.state.acceptance.pending
     if self.command_status == 'issued' and now_ns > self.command_expiry_ns:
       self.command_status = 'expired'
@@ -584,10 +587,12 @@ class Runtime:
     if self.set_speed_rule:
       # A written SET is felt at once, so automatic adoption waits and a new source must hold before it counts. An early
       # Maps preview is offered the chosen number of seconds ahead, so it is adopted when offered, without the wait.
-      wait = 0 if frame.confirmation_started_ns is not None else acc.AUTOMATIC_ADOPTION_NS
-      frame = replace(frame, set_speed_rule=True, set_speed_ready=self._set_speed_ready(sm),
-                      acceptance_policy=replace(frame.acceptance_policy, automatic_adoption_ns=wait,
-                                                source_switch_ns=acc.SOURCE_SWITCH_NS))
+      # The CR-V keeps its ordinary adoption timing, and there any new limit ends the driver's held SET.
+      frame = replace(frame, set_speed_rule=True, set_speed_ready=self._set_speed_ready(sm), new_limit_ends_hold=honda)
+      if not honda:
+        wait = 0 if frame.confirmation_started_ns is not None else acc.AUTOMATIC_ADOPTION_NS
+        frame = replace(frame, acceptance_policy=replace(frame.acceptance_policy, automatic_adoption_ns=wait,
+                                                         source_switch_ns=acc.SOURCE_SWITCH_NS))
       if frame.preview_reverted and self.state.override is not None:
         # The withdrawn preview's SET is no longer the accepted limit's own value.
         self.state = replace(self.state, override=replace(self.state.override, applied_selected_mps=None))
