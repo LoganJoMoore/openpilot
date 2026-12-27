@@ -39,6 +39,7 @@ MODELS = {
                {'output0': (1, 5, 1344), 'stop/output0': (1, 5, 4096), 'tiny/scores': (1, 1, 1024)}),
   'classifier': ('speed_limit_us_value_classifier.onnx', (1, 3, 128, 128),
                  {'output0': (1, 19), CLASSIFIER_LOGITS: (1, 19)}),
+  'night': ('speed_limit_us_night_numbers.onnx', (1, 3, 128, 128), {'output0': (1, 19)}),
   'identity': ('traffic_sign_identity.onnx', (1, 3, 64, 64), {'speed_face_logit': (1, 1), 'stop_face_logit': (1, 1)}),
 }
 

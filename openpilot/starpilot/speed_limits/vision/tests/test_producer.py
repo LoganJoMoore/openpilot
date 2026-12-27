@@ -748,10 +748,11 @@ class TestVisionProducer(unittest.TestCase):
     from openpilot.starpilot.speed_limits.vision.tests import _identity_fixture as projection_fixture
     with patch.object(producer.VisionModelCore, '_verified_model_path'), \
          patch('openpilot.starpilot.speed_limits.vision.traffic_signs.SpeedFaceVerifier', side_effect=lambda _: projection_fixture.fake_identity()), \
-         patch.object(producer.VisionModelCore, '_load_net', side_effect=[detector, reader]), \
+         patch.object(producer.VisionModelCore, '_load_net', side_effect=[detector, reader, reader]), \
          patch.object(producer.VisionModelCore, '_validate_model_abi'):
       core = producer.VisionModelCore(is_metric=False)
     self.assertIsNotNone(core.classifier_net)
+    self.assertIsNotNone(core.night_net)
     core.published_speed_limit_mph = 55
     core.published_support_count = 3
     core.last_published_support_at = 1.0
@@ -784,6 +785,7 @@ class TestVisionProducer(unittest.TestCase):
       producer.main()
     self.assertFalse(core.speed_enabled)
     self.assertIsNone(core.classifier_net)
+    self.assertIsNone(core.night_net)
     self.assertEqual(core.published_speed_limit_mph, 0)
     self.assertEqual(core.last_classifier_forward_count, 0)
     self.assertEqual(messages[-1].stopSigns.status, 'valid')

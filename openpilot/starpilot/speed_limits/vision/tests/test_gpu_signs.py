@@ -18,7 +18,7 @@ class Car:
   def __init__(self):
     self.now = 100.
     self.big, self.model_s, self.slower_with_work, self.silent = True, .024, 0., False
-    self.monitor_slower_with_work = 0.
+    self.monitor_slower_with_work, self.every = 0., 1
     self.working = lambda: False
     self.gear, self.speed = 'park', 0.
     services = ('drivingModelData', 'driverStateV2', 'carState')
@@ -52,7 +52,7 @@ class Car:
       self.seen[name] = True
     self.data['drivingModelData'] = SimpleNamespace(big=self.big, modelExecutionTime=took, frameDropPerc=0.)
     self.data['driverStateV2'] = SimpleNamespace(
-      modelExecutionTime=.015 + (self.monitor_slower_with_work if self.working() else 0.))
+      modelExecutionTime=.015 + (self.monitor_slower_with_work if self.working() and round(self.now / FRAME_S) % self.every == 0 else 0.))
 
 
 class GateTest(unittest.TestCase):
@@ -104,14 +104,14 @@ class GateTest(unittest.TestCase):
     self.assertEqual(len(self.events), 1)
     self.assertIsNone(self.make().passed)
 
-  def test_driver_monitoring_may_be_a_little_slower(self):
-    self.car.monitor_slower_with_work = .0037  # route 33
-    self.passed()
-    self.path.unlink()
-    self.car.monitor_slower_with_work = .008
-    self.gate = self.make()
-    self.frames(82)
-    self.assertIsNone(self.gate.passed)
+  def test_driver_monitoring_may_sometimes_be_slower_but_never_late(self):
+    for slower, every, passes in ((.012, 15, True), (.024, 15, False), (.004, 1, False)):  # the first: routes 33 and 34
+      with self.subTest(slower=slower, every=every):
+        self.car.monitor_slower_with_work, self.car.every = slower, every
+        self.gate = self.make()
+        self.frames(82)
+        self.assertEqual(self.gate.passed is not None, passes)
+        self.path.unlink()
 
   def test_driving_off_starts_the_parked_test_over(self):
     self.frames(50)
@@ -303,8 +303,8 @@ class AttachTest(unittest.TestCase):
     signs = gpu_signs.GpuSigns(models, gate)
     for _ in range(2):  # attaching again changes nothing
       signs.attach(core)
-    nets = (core.net.net, core.classifier_net, core._speed_face_filter.net, core._stop_face_filter.net)
-    self.assertEqual([net.model for net in nets], [models[n] for n in ('detector', 'classifier', 'identity', 'identity')])
+    nets = (core.net.net, core.classifier_net, core.night_net, core._speed_face_filter.net, core._stop_face_filter.net)
+    self.assertEqual([net.model for net in nets], [models[n] for n in ('detector', 'classifier', 'night', 'identity', 'identity')])
     self.assertFalse(isinstance(nets[0].net, gpu_signs.SwitchNet))
     self.assertEqual(core._collect_detector_classifier_proposals(frame), expected)
     core.set_speed_enabled(False)

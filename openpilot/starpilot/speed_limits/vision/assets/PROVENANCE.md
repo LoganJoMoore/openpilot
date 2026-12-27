@@ -1,3 +1,13 @@
+## Night number reader (December 26, 2026)
+
+`speed_limit_us_night_numbers.onnx`, SHA-256
+`4d7abdfde9852ea631550207e412d2b86dbfa48755b027404147e4ba346fbe7d`.
+A small plain convolutional network (1.2 million parameters, 128 x 128 RGB in,
+18 speeds plus "no speed limit" out), trained from random weights on this
+fork's own camera recordings and on drawn signs. No weights or pictures of
+another project were used. It reads the plates after dark; by day it only has
+to agree with the numeric reader above.
+
 ## Numeric reader activation fusion and advisory update (December 2, 2026)
 
 The numeric reader SHA-256 is

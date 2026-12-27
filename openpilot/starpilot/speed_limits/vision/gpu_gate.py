@@ -22,7 +22,7 @@ MARGIN_S = .005         # a piece may take this long before the next frame needs
 MAX_LOOK_WAIT_S = .7    # a look takes about .45 s in the quiet parts; after this the processor does the rest
 WATCH_FRAMES = 200
 MAX_SLOWER_S = .003     # the driving model
-MAX_MONITOR_SLOWER_S = .006  # driver monitoring only has to be done well before the next frame
+MAX_MONITOR_S = .035    # driver monitoring, slowest 1%: it only has to be done well before the next frame
 MAX_DROP_PERC = 1.
 
 
@@ -64,9 +64,10 @@ class DriveTiming:
     return 0.
 
 
-def _p95(values) -> float:
+def _slowest(values, share: float) -> float:
+  """Only this share of the values is higher."""
   ordered = sorted(values)
-  return ordered[min(len(ordered) - 1, int(.95 * len(ordered)))]
+  return ordered[min(len(ordered) - 1, int((1 - share) * len(ordered)))]
 
 
 class ParkedTest:
@@ -104,13 +105,18 @@ class ParkedTest:
     enough = all(len(v) >= 200 for v in (*self.model, *self.monitor)) and self.looks >= 20
     result = {'enough': enough, 'looks': self.looks, 'drop_perc': [round(d, 2) for d in self.drops]}
     ok = enough and self.drops[1] <= max(MAX_DROP_PERC, self.drops[0])
-    for name, (without, using), slower in (('driving', self.model, MAX_SLOWER_S),
-                                           ('monitoring', self.monitor, MAX_MONITOR_SLOWER_S)):
+    for name, (without, using) in (('driving', self.model), ('monitoring', self.monitor)):
       if not (without and using):
         continue
-      rows = [[round(1e3 * f(v), 2) for v in (without, using)] for f in (lambda v: sorted(v)[len(v) // 2], _p95)]
-      result[name + '_ms'] = {'middle': rows[0], 'slowest_5pct': rows[1]}
-      ok &= all(after - before <= 1e3 * slower for before, after in rows)
+      rows = [[round(1e3 * f(v), 2) for v in (without, using)] for f in
+              (lambda v: sorted(v)[len(v) // 2], lambda v: _slowest(v, .05), lambda v: _slowest(v, .01))]
+      result[name + '_ms'] = {'middle': rows[0], 'slowest_5pct': rows[1], 'slowest_1pct': rows[2]}
+      ok &= rows[0][1] - rows[0][0] <= 1e3 * MAX_SLOWER_S
+      if name == 'driving':
+        ok &= rows[1][1] - rows[1][0] <= 1e3 * MAX_SLOWER_S
+      else:
+        # A few answers come later when a piece of sign work is in the way; none may come near the next frame.
+        ok &= rows[2][1] <= 1e3 * MAX_MONITOR_S
     result['ok'] = bool(ok)
     if ok:
       result['usual_model_s'] = sorted(self.model[0])[len(self.model[0]) // 2]

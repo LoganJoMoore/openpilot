@@ -6,10 +6,14 @@ number reader decides (most crops of one plate must agree) and the rest rules ou
 yellow exit speeds, highway markers on green boards, and MINIMUM plates under a speed limit.
 At night headlights turn white plates tan and blur makes a 75 look like a 70, so color is judged
 by its strength and the reads must be nearly certain.
+
+Two number readers: after dark one trained on this camera's own night signs reads the plates. By day it
+only has to agree with the first reader, which on its own takes a highway number for a limit.
 """
 from __future__ import annotations
 
 import math
+import time
 
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -39,11 +43,11 @@ MIN_CONTRAST = 18
 NIGHT_BRIGHTNESS = 45.       # median of the frame above the hood; daylight is 60 and up
 NIGHT_YELLOW_SATURATION = 175  # a dim exit speed and a dim tan limit overlap above this: read neither
 NIGHT_WIDTH = 18
-NIGHT_READ = .88
-NIGHT_SURE_READ = .98
+NIGHT_READ = .80            # two looks must agree; the night reader is never more than about .97 sure
+NIGHT_SURE_READ = .95        # one look is enough
 NIGHT_SURE_WIDTH = 20
-NIGHT_FAST_READ = .95       # above 60: a blurred 75 passes for a 65 or 70
-NIGHT_CERTAIN_READ = .99    # every crop: a taillight glowing under a slow limit is not a second plate
+NIGHT_SECOND_LOOK = frozenset((60, 70))  # a blurred 80 passes for a 60 and a glaring 75 for a 70
+NIGHT_CERTAIN_READ = .90    # every crop: a taillight glowing under a slow limit is not a second plate
 NIGHT_CERTAIN_MAX = 45       # a blurred 75 or 80 never reads this low with that certainty
 SAME_PLATE = .6
 AGREE_S = 3.
@@ -54,6 +58,10 @@ MINIMUM_PLATE_V = 25.5       # m/s; at this speed a 40 is not a new limit
 MINIMUM_PLATE_LIMIT = 55
 SCHOOL_VALUES = frozenset((15, 20, 25))
 SCHOOL_ASPECT = .68          # SCHOOL / SPEED LIMIT 25 / WHEN FLASHING is twice as tall as wide
+NIGHT_MODEL = 'speed_limit_us_night_numbers.onnx'
+NIGHT_MODEL_SHA256 = '4d7abdfde9852ea631550207e412d2b86dbfa48755b027404147e4ba346fbe7d'
+NIGHT_NOT_A_LIMIT = .85      # the night reader's own "this is no speed limit"
+SECOND_OPINION = .90         # by day the night reader must see the same number this clearly in one crop
 VIEW_CONFIDENCE = .12        # a possible plate: worth looking again soon
 VIEW_MAX_S = 6.              # but not for as long as the car sits in front of it
 
@@ -125,7 +133,8 @@ def lamp_lit(image, box) -> bool:
 
 
 def lit_neighbors(image, box) -> tuple[bool, bool]:
-  """At night: is another headlit plate touching this one from above, from below?"""
+  """At night: is another headlit plate touching this one from above, from below?
+  Above, a lit frame is enough: the digits of an electronic limit can be dark over its MINIMUM plate."""
   x1, y1, x2, y2 = box
   w, h = x2 - x1, y2 - y1
   value = image.max(2)
@@ -136,6 +145,9 @@ def lit_neighbors(image, box) -> tuple[bool, bool]:
     middle, sides = rows[:, max(0, x1 + w // 5):x2 - w // 5], np.concatenate(
       (rows[:, max(0, x1 - w // 2):max(0, x1 - w // 8)].ravel(), rows[:, x2 + w // 8:x2 + w // 2].ravel()))
     level = float(np.percentile(middle, 70)) if middle.size else 0.
+    if center < y1 and middle.size:
+      edge = max(2, w // 6)
+      level = max(level, min(float(np.percentile(rows[:, max(0, x):x + edge], 70)) for x in (max(0, x1), x2 - edge)))
     result.append(bool(sides.size) and level >= max(40., .45 * plate, 2.2 * float(np.median(sides))))
   return result[0], result[1]
 
@@ -165,13 +177,10 @@ def judge(reads, box, *, night=False, above=(), below=(), lit=(False, False)) ->
     speed, certainty = upper
   elif lit[0]:
     return None
-  night_read = NIGHT_FAST_READ if speed > MAX_MINIMUM_PLATE else NIGHT_READ
-  if certainty < (night_read if night else SMALL_READ if width < SMALL_WIDTH else 0.) or (night and not stacked and count < len(CROPS)):
+  if certainty < (NIGHT_READ if night else SMALL_READ if width < SMALL_WIDTH else 0.) or (night and not stacked and count < len(CROPS)):
     return None
-  strong = not stacked and count == len(CROPS) and certainty >= (NIGHT_FAST_READ if night else STRONG_READ) and width >= STRONG_WIDTH
-  if night:
-    strong |= not stacked and certainty >= NIGHT_SURE_READ and width >= NIGHT_SURE_WIDTH
-    strong &= speed != 60  # a blurred 80 passes for a 60: take a second look
+  strong = (not stacked and count == len(CROPS) and certainty >= (NIGHT_SURE_READ if night else STRONG_READ) and
+            width >= (NIGHT_SURE_WIDTH if night else STRONG_WIDTH) and not (night and speed in NIGHT_SECOND_LOOK))
   return PlateRead(speed, min(certainty, .95), strong, box)
 
 
@@ -218,6 +227,8 @@ class PlateVotes:
 class PlateReaderCore(TrafficSignModelCore):
   """The shared detector and number reader, with plate agreement instead of brightness gates."""
 
+  night_net = None
+
   def __init__(self, *, is_metric: bool, speed_enabled: bool = True):
     self.v_ego: float | None = None
     self.votes = PlateVotes()
@@ -227,6 +238,7 @@ class PlateReaderCore(TrafficSignModelCore):
     self._confirm_looks = 0
     self.confirming = False  # a new number was read and waits for a second look
     super().__init__(is_metric=is_metric, speed_enabled=speed_enabled)
+    self.night_net = self._load_night_net() if speed_enabled else None
 
   def reset(self) -> None:
     super().reset()
@@ -237,33 +249,79 @@ class PlateReaderCore(TrafficSignModelCore):
     self._confirm_looks = 0
     self.confirming = False
 
-  def _read_crop(self, crop) -> tuple[int, float]:
-    return (self._classify_speed_limit_from_model(crop) if min(crop.shape[:2]) >= 6 else None) or (0, 0.)
+  def _load_night_net(self):
+    return None if self.is_metric else self._load_net(NIGHT_MODEL, NIGHT_MODEL_SHA256)
+
+  def set_speed_enabled(self, enabled):
+    if enabled == self.speed_enabled:
+      return
+    night_net = self._load_night_net() if enabled else None
+    super().set_speed_enabled(enabled)
+    self.night_net = night_net
+
+  def _night_scores(self, crop) -> np.ndarray:
+    """The night reader's certainty of each speed, and last of "no speed limit"."""
+    cv2 = model.cv2
+    assert cv2 is not None and self.night_net is not None
+    self.night_net.setInput(cv2.dnn.blobFromImage(self._square_resize(crop, size=self.CLASSIFIER_SIZE), 1 / 255., swapRB=True))
+    began = time.monotonic()
+    scores = np.asarray(self.night_net.forward(), dtype=np.float64).reshape(-1)
+    self.last_classifier_forward_count += 1
+    self.last_classifier_forward_duration_s += time.monotonic() - began
+    if scores.size != len(model.US_CLASSIFIER_SPEED_VALUES) + 1 or not np.isfinite(scores).all():
+      raise ValueError('Invalid night reader scores')
+    scores = np.exp(scores - scores.max())
+    return scores / scores.sum()
+
+  def _read_crop(self, crop, night: bool = False) -> tuple[int, float]:
+    if min(crop.shape[:2]) < 6:
+      return 0, 0.
+    if not night or self.night_net is None:
+      return self._classify_speed_limit_from_model(crop) or (0, 0.)
+    scores = self._night_scores(crop)
+    best = int(np.argmax(scores[:-1]))
+    if scores[-1] >= max(scores[best], NIGHT_NOT_A_LIMIT):
+      return 0, 0.
+    return int(model.US_CLASSIFIER_SPEED_VALUES[best]), float(scores[best])
+
+  def _second_opinion(self, crops, speed: int) -> bool:
+    """By day: does the night reader see the same number on this plate?"""
+    if self.night_net is None:
+      return True
+    index = model.US_CLASSIFIER_SPEED_VALUES.index(speed)
+    return any(min(crop.shape[:2]) >= 6 and self._night_scores(crop)[index] >= SECOND_OPINION for crop in crops)
 
   def _read_plate(self, frame, box, night: bool) -> PlateRead | None:
     height, width = frame.shape[:2]
     x1, y1, x2, y2 = box
     w, h = x2 - x1, y2 - y1
+    crops = [frame[max(0, int(y1 - h * top)):min(height, int(y2 + h * bottom)),
+                   max(0, int(x1 - w * left)):min(width, int(x2 + w * right))] for left, top, right, bottom in CROPS]
     reads: list[tuple[int, float]] = []
-    for left, top, right, bottom in CROPS:
-      reads.append(self._read_crop(frame[max(0, int(y1 - h * top)):min(height, int(y2 + h * bottom)),
-                                         max(0, int(x1 - w * left)):min(width, int(x2 + w * right))]))
+    for crop in crops:
+      reads.append(self._read_crop(crop, night))
       if sum(certainty < CROP_READ for _, certainty in reads) > len(CROPS) - VOTES:
         return None
     if judge(reads, box) is None:
       return None
 
-    def neighbors(direction):
+    def neighbor_crops(direction):
       for shift in NEIGHBOR_SHIFTS:
         top, bottom = int(y1 + direction * shift * h), int(y2 + direction * shift * h)
         if top >= -.2 * h and bottom <= height:
-          yield self._read_crop(frame[max(0, top):bottom, max(0, x1):x2])
+          yield frame[max(0, top):bottom, max(0, x1):x2]
+
+    def neighbors(direction):
+      return tuple(self._read_crop(crop, night) for crop in neighbor_crops(direction))
     # A MINIMUM plate is 60 or less, and daylight reads need no check from below.
     speed = Counter(s for s, c in reads if c >= CROP_READ).most_common(1)[0][0]
-    above = tuple(neighbors(-1)) if speed <= MAX_MINIMUM_PLATE else ()
-    below = tuple(neighbors(1)) if night and speed <= MAX_MINIMUM_PLATE else ()
+    above = neighbors(-1) if speed <= MAX_MINIMUM_PLATE else ()
+    below = neighbors(1) if night and speed <= MAX_MINIMUM_PLATE else ()
     lit = lit_neighbors(frame, box) if night and speed <= MAX_MINIMUM_PLATE else (False, False)
-    return judge(reads, box, night=night, above=above, below=below, lit=lit)
+    read = judge(reads, box, night=night, above=above, below=below, lit=lit)
+    if read is not None and not night and not self._second_opinion(crops if read.speed == speed else neighbor_crops(-1), read.speed):
+      return None
+    return read
 
   def _read_plates(self, frame, proposals) -> PlateRead | None:
     night = float(np.median(frame[:int(.66 * frame.shape[0]):8, ::8])) < NIGHT_BRIGHTNESS

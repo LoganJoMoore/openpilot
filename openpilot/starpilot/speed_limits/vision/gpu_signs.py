@@ -79,6 +79,7 @@ class GpuSigns:
     if not isinstance(core.net, CapturedStopDetectorOutputs):  # that one uses a smaller model of its own
       self._wrap(core.net, 'net', 'detector')
     self._wrap(core, 'classifier_net', 'classifier')
+    self._wrap(core, 'night_net', 'night')
     self._wrap(core._speed_face_filter, 'net', 'identity')
     self._wrap(core._stop_face_filter, 'net', 'identity')
 

@@ -55,8 +55,10 @@ class TestJudge(unittest.TestCase):
     small = (100, 100, 118, 124)
     self.assertIsNone(P.judge(reads(70, .85), small))
     self.assertEqual(P.judge(reads(70, .85), BOX).speed, 70)
-    self.assertIsNone(P.judge(reads(70, .92), BOX, night=True))
-    self.assertEqual(P.judge(reads(55, .92), BOX, night=True).speed, 55)
+    self.assertIsNone(P.judge(reads(70, .75), BOX, night=True))
+    self.assertEqual(P.judge(reads(75, .85), BOX, night=True).speed, 75)
+    self.assertFalse(P.judge(reads(75, .85), BOX, night=True).strong)
+    self.assertTrue(P.judge(reads(75, .96), BOX, night=True).strong)
     self.assertIsNone(P.judge(reads(70, count=3), BOX, night=True))
     self.assertEqual(P.judge(reads(70), BOX, night=True).speed, 70)
 
@@ -65,9 +67,10 @@ class TestJudge(unittest.TestCase):
     self.assertEqual(P.judge(reads(55), tiny).speed, 55)
     self.assertIsNone(P.judge(reads(55), tiny, night=True))
 
-  def test_night_sixty_needs_a_second_look(self):
+  def test_night_sixty_and_seventy_need_a_second_look(self):
     self.assertTrue(P.judge(reads(55), BOX, night=True).strong)
     self.assertFalse(P.judge(reads(60), BOX, night=True).strong)
+    self.assertFalse(P.judge(reads(70), BOX, night=True).strong)
     self.assertTrue(P.judge(reads(60), BOX).strong)
 
   def test_minimum_plate_gives_the_limit_above_it(self):
@@ -88,7 +91,7 @@ class TestJudge(unittest.TestCase):
   def test_a_taillight_under_a_certain_slow_limit_is_not_a_plate(self):
     under = (False, True)
     self.assertEqual(P.judge(((25, .999), (25, 1.), (25, .995), (25, 1.)), BOX, night=True, lit=under).speed, 25)
-    self.assertIsNone(P.judge(((25, .999), (25, 1.), (25, .98), (25, 1.)), BOX, night=True, lit=under))
+    self.assertIsNone(P.judge(((25, .97), (25, .97), (25, .88), (25, .97)), BOX, night=True, lit=under))
     self.assertIsNone(P.judge(((60, 1.),) * 4, BOX, night=True, lit=under))  # may be a blurred 80
     self.assertIsNone(P.judge(((25, 1.),) * 4, BOX, night=True, below=((40, .9),), lit=under))
 
@@ -99,6 +102,14 @@ class TestJudge(unittest.TestCase):
     image[140:178, 100:130] = 170
     self.assertEqual(P.lit_neighbors(image, BOX), (False, True))
     self.assertEqual(P.lit_neighbors(image, (100, 140, 130, 178)), (True, False))
+
+  def test_minimum_plate_under_a_dark_electronic_limit_is_never_the_limit(self):
+    image = np.full((240, 240, 3), 8, np.uint8)
+    image[100:138, 100:130] = image[62:98, 100:130] = 180
+    image[70:92, 107:123] = 8  # only the frame of the electronic sign is lit
+    lit = P.lit_neighbors(image, BOX)
+    self.assertEqual(lit, (True, False))
+    self.assertIsNone(P.judge(reads(40), BOX, night=True, lit=lit))
 
   def test_upper_of_two_plates_wins(self):
     upper, lower = P.PlateRead(60, .9, True, (100, 100, 130, 138)), P.PlateRead(40, .95, True, (100, 140, 132, 180))
@@ -190,6 +201,51 @@ class TestCore(unittest.TestCase):
       self.assertIsNone(core._read_plates(image, [(.8, 0, box)]))
       image[125:140, 212:227] = (0, 170, 255)
       self.assertEqual(core._read_plates(image, [(.8, 0, box)]).speed, 25)
+
+  def night_scores(self, speed, certainty=.99):
+    scores = np.full(19, (1 - certainty) / 18)
+    scores[P.model.US_CLASSIFIER_SPEED_VALUES.index(speed) if speed else 18] = certainty
+    return scores
+
+  def test_after_dark_only_the_night_reader_reads(self):
+    core, crop = self.core(), np.zeros((40, 30, 3), np.uint8)
+    core.night_net = object()
+    with patch.object(core, '_classify_speed_limit_from_model', return_value=(70, .99)) as day, \
+         patch.object(core, '_night_scores', return_value=self.night_scores(75)) as night:
+      self.assertEqual(core._read_crop(crop, night=True), (75, .99))
+      day.assert_not_called()
+      self.assertEqual(core._read_crop(crop), (70, .99))
+      night.assert_called_once()
+      night.return_value = self.night_scores(0)
+      self.assertEqual(core._read_crop(crop, night=True), (0, 0.))
+      core.night_net = None  # without its model the first reader keeps reading at night
+      self.assertEqual(core._read_crop(crop, night=True), (70, .99))
+
+  def test_by_day_both_readers_must_see_the_number(self):
+    core, image = self.core(), frame((200, 200, 200), 120)
+    core.night_net = object()
+    with patch.object(core, '_classify_speed_limit_from_model', return_value=(75, .99)), \
+         patch.object(core, '_night_scores', return_value=self.night_scores(75, .82)) as night:
+      self.assertIsNone(core._read_plate(image, BOX, False))  # a US-75 marker, route 34
+      self.assertEqual(night.call_count, len(P.CROPS))
+      night.side_effect = [self.night_scores(70), self.night_scores(75)]  # one clear crop is enough
+      self.assertEqual(core._read_plate(image, BOX, False).speed, 75)
+
+  def test_by_day_the_second_look_goes_to_the_plate_that_gave_the_limit(self):
+    core, image = self.core(), np.full((240, 240, 3), 120, np.uint8)
+    image[:100] = 200  # the limit; the MINIMUM plate is BOX
+    core.night_net = object()
+    with patch.object(core, '_classify_speed_limit_from_model', side_effect=lambda c: (65 if c[len(c) // 2, 0, 0] == 200 else 40, .99)), \
+         patch.object(core, '_night_scores', side_effect=lambda c: self.night_scores(65 if c[len(c) // 2, 0, 0] == 200 else 40)):
+      self.assertEqual(core._read_plate(image, (100, 101, 130, 139), False).speed, 65)
+
+  def test_night_model_reads_a_drawn_sign_as_a_probability(self):
+    core = self.core()
+    core.night_net, core.last_classifier_forward_count, core.last_classifier_forward_duration_s = core._load_night_net(), 0, 0.
+    scores = core._night_scores(frame((200, 200, 200), 20)[95:145, 95:135])
+    self.assertEqual(scores.shape, (19,))
+    self.assertAlmostEqual(float(scores.sum()), 1.)
+    self.assertIsNone(self.core(metric=True)._load_night_net())
 
   def test_kilometer_signs_keep_the_shared_reader(self):
     core = self.core(metric=True)
