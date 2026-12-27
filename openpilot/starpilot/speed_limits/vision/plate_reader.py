@@ -22,17 +22,20 @@ from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignMod
 
 CROPS = ((0., 0., 0., 0.), (.10, .06, .10, .12), (0., 0., .18, .18), (.05, .05, .05, .05))
 MIN_CONFIDENCE = .06
+LEFT_REGION = (0., 0., .48, .82)  # a little over the usual region, so a sign on the border is whole in one of them
 MAX_PLATES = 3
 MIN_SIZE = (14, 18)
-READ_WIDTH = 16              # smaller plates are not read yet, but worth looking again soon
+READ_WIDTH = 15              # smaller plates are not read yet, but worth looking again soon
 STACK_ASPECT = .62           # width / height; at most this can be a limit and the MINIMUM plate below it in one box
 STRADDLE = (-.30, .20)       # part of the box height: a number here belongs to a plate the box cuts through
 STRADDLE_READ = .93          # the orange panel above a work zone limit reads as a 65 up to .85
-NEIGHBOR_SHIFTS = (.92, 1.02, 1.14)  # plate heights up or down to a stacked plate
+NEIGHBOR_SHIFTS = (1.02, .92, 1.14)  # plate heights up or down to a stacked plate
 VALUES = frozenset(range(15, 85, 5))
 QUICK_CROPS = 2
 QUICK_READ = .05             # the first crops show no number at all: the others will not either
-MIN_READ = .25               # mean certainty of the four crops for a look to count
+CLEAR_READ = .90             # the first crops agree this surely: the others only cost time
+CLEARLY_NO_LIMIT = .80       # so does the first look below a plate; above, a limit is easier to miss
+MIN_READ = .25               # mean certainty of the crops for a look to count
 STACK_READ = .50             # by day the upper half is read as a plate of its own from here
 NEIGHBOR_READ = .60          # a number on the plate above or below
 LIMIT_ABOVE_READ = .85       # the limit above a MINIMUM plate counts as read
@@ -58,8 +61,11 @@ MINIMUM_PLATE_LIMIT = 55
 SCHOOL_VALUES = frozenset((15, 20, 25))
 SCHOOL_ASPECT = .68          # SCHOOL / SPEED LIMIT 25 / WHEN FLASHING is twice as tall as wide
 SCHOOL_READ = .93            # surer than this is a plain limit with "BEGIN" above it
+SCHOOL_YELLOW = .12          # of the top quarter: a box that cuts through the yellow SCHOOL header
+AHEAD_YELLOW = .8           # of both strips beside the plate: it is printed on a yellow diamond, the limit comes later
+AHEAD_BRIGHT = .9            # times the plate; dry grass and trees are darker
 NIGHT_MODEL = 'speed_limit_us_night_numbers.onnx'  # reads by day too since it was trained on both
-NIGHT_MODEL_SHA256 = '80740dca74c20d5f946ae43284d5a4160f75f9f043346b25aa29089b1c354be1'
+NIGHT_MODEL_SHA256 = '7a8c3355c2866a3f81ebeb4fe1c46f2b227b1ab9ffd96826d7170396703ce92c'
 VIEW_CONFIDENCE = .12        # a possible plate: worth looking again soon
 VIEW_MAX_S = 20.             # but not for as long as the car sits in front of it
 VIEW_MAX_STOPPED_S = 6.
@@ -69,8 +75,8 @@ MOVING_V = 5.                # m/s
 @dataclass(frozen=True)
 class PlateRead:
   speed: int         # 0: this plate is no speed limit
-  confidence: float  # mean of the four crops
-  worst: float       # of the four crops
+  confidence: float  # mean of the crops
+  worst: float       # of the crops
   not_a_limit: float
   box: tuple[int, int, int, int]
 
@@ -120,6 +126,34 @@ def lamp_lit(image, box) -> bool:
     if np.count_nonzero(lit) >= max(6, .03 * w * w):
       return True
   return False
+
+
+def yellow_header(image, box) -> bool:
+  x1, y1, x2, y2 = box
+  top = image[max(0, y1):y1 + (y2 - y1) // 4, max(0, x1):x2]
+  if not top.size:
+    return False
+  return yellow_part(top) >= SCHOOL_YELLOW
+
+
+def yellow_part(pixels) -> float:
+  hsv = model.cv2.cvtColor(pixels, model.cv2.COLOR_BGR2HSV)
+  return float(((hsv[..., 0] >= 14) & (hsv[..., 0] <= 40) & (hsv[..., 1] >= 90) & (hsv[..., 2] >= 40)).mean())
+
+
+def on_yellow_diamond(image, box) -> bool:
+  """SPEED LIMIT AHEAD: a small white plate drawn on a yellow diamond."""
+  x1, y1, x2, y2 = box
+  w, h = x2 - x1, y2 - y1
+  plate = image[max(0, y1):y2, max(0, x1):x2]
+  if not plate.size:
+    return False
+  bright = AHEAD_BRIGHT * float(np.percentile(plate.max(2), 75))
+  for a, b in ((x1 - int(.22 * w), x1 - int(.05 * w)), (x2 + int(.05 * w), x2 + int(.22 * w))):
+    side = image[max(0, y1 + h // 4):y1 + 3 * h // 4, max(0, a):max(0, b)]
+    if side.size < 12 or float(side.max(2).mean()) < bright or yellow_part(side) < AHEAD_YELLOW:
+      return False
+  return True
 
 
 def lit_neighbors(image, box) -> tuple[bool, bool]:
@@ -201,6 +235,7 @@ class PlateReaderCore(TrafficSignModelCore):
   night_net = None
   dark = False  # night or dusk at the last look: signs are readable for a second or two only
   night = False
+  look_left = False  # also search the left part of the picture, when a look is quick enough
 
   def __init__(self, *, is_metric: bool, speed_enabled: bool = True):
     self.v_ego: float | None = None
@@ -250,7 +285,7 @@ class PlateReaderCore(TrafficSignModelCore):
     return self._night_scores(crop) if min(crop.shape[:2]) >= 6 else np.zeros(len(model.US_CLASSIFIER_SPEED_VALUES) + 1)
 
   def _plate_scores(self, frame, box) -> np.ndarray | None:
-    """One row per crop, or None when the first crops already show no number."""
+    """One row per crop, fewer when the first crops settle it, or None when they already show no number."""
     height, width = frame.shape[:2]
     x1, y1, x2, y2 = box
     w, h = x2 - x1, y2 - y1
@@ -258,8 +293,12 @@ class PlateReaderCore(TrafficSignModelCore):
     for left, top, right, bottom in CROPS:
       rows.append(self._crop_scores(frame[max(0, int(y1 - h * top)):min(height, int(y2 + h * bottom)),
                                           max(0, int(x1 - w * left)):min(width, int(x2 + w * right))]))
-      if len(rows) == QUICK_CROPS and np.mean(rows, axis=0)[:-1].max() < QUICK_READ:
-        return None
+      if len(rows) == QUICK_CROPS:
+        numbers = np.array(rows)[:, :-1]
+        if numbers.mean(0).max() < QUICK_READ:
+          return None
+        if len(set(numbers.argmax(1))) == 1 and numbers.max(1).min() >= CLEAR_READ:
+          break
     return np.array(rows)
 
   def _neighbor_scores(self, frame, box, direction: int) -> list[np.ndarray]:
@@ -267,7 +306,13 @@ class PlateReaderCore(TrafficSignModelCore):
     x1, y1, x2, y2 = box
     h = y2 - y1
     shifted = [(int(y1 + direction * shift * h), int(y2 + direction * shift * h)) for shift in NEIGHBOR_SHIFTS]
-    return [self._crop_scores(frame[max(0, top):bottom, max(0, x1):x2]) for top, bottom in shifted if top >= -.2 * h and bottom <= height]
+    rows: list[np.ndarray] = []
+    for top, bottom in shifted:
+      if top >= -.2 * h and bottom <= height:
+        rows.append(self._crop_scores(frame[max(0, top):bottom, max(0, x1):x2]))
+        if direction > 0 and len(rows) == 1 and rows[0][-1] >= CLEARLY_NO_LIMIT:
+          break
+    return rows
 
   def _read_plate(self, frame, box, night: bool) -> PlateRead | None:
     x1, y1, x2, y2 = box
@@ -295,8 +340,10 @@ class PlateReaderCore(TrafficSignModelCore):
       if minimum:
         return PlateRead(above, above_certainty, 0., 0., (x1, y1 - h, x2, y1)) if above_certainty >= LIMIT_ABOVE_READ else None
     index = model.US_CLASSIFIER_SPEED_VALUES.index(speed)
-    if (speed in SCHOOL_VALUES and not night and not use_upper and w / h <= SCHOOL_ASPECT and certainty < SCHOOL_READ and
-        not lamp_lit(frame, box)):
+    if not night and on_yellow_diamond(frame, box):
+      return PlateRead(0, certainty, 0., 0., box)
+    if (speed in SCHOOL_VALUES and not night and not use_upper and certainty < SCHOOL_READ and
+        (w / h <= SCHOOL_ASPECT or yellow_header(frame, box)) and not lamp_lit(frame, box)):
       return PlateRead(0, certainty, 0., 0., box)  # a school limit that is not flashing now
     return PlateRead(speed, certainty, float(scores[:, index].min()), float(scores.mean(0)[-1]), box)
 
@@ -355,7 +402,7 @@ class PlateReaderCore(TrafficSignModelCore):
                                     if proposals is None else proposals)
     if not self._reads and proposals is None and self.net is not None:
       feedback = feedback_panel_region(frame_bgr)
-      region = feedback[0] if feedback is not None else left_panel_region(frame_bgr)
+      region = feedback[0] if feedback is not None else None if self.look_left else left_panel_region(frame_bgr)
       if region is not None:
         assert self._speed_face_filter is not None
         self._speed_face_filter.begin_frame()
@@ -368,8 +415,24 @@ class PlateReaderCore(TrafficSignModelCore):
           extra = [p for p in extra if p[2][3] <= y and p[2][1] >= y - 6 * max(w, h) and
                    abs((p[2][0] + p[2][2]) / 2 - (x + w / 2)) <= max(w, h)]
         self._reads = self._read_plates(frame_bgr, sorted(extra, reverse=True)[:model.MODEL_PROPOSAL_MAX_COUNT])
+    if self.look_left and proposals is None and self.net is not None:
+      self._reads += self._read_left(frame_bgr)
     read = max((r for r in self._reads if r.speed), key=lambda r: r.confidence, default=None)
     return None if read is None else model.Detection(read.speed, read.confidence, read.worst >= SURE_READ)
+
+  def _read_left(self, frame) -> list[PlateRead]:
+    """The detector's usual region starts at 45% of the width. Signs on the left shoulder and on medians are left of that."""
+    height, width = frame.shape[:2]
+    left, top, _, bottom = LEFT_REGION
+    y1, x2 = int(height * top), int(width * LEFT_REGION[2])
+    assert self._speed_face_filter is not None
+    self._speed_face_filter.begin_frame()
+    found = model.VisionModelCore._collect_detector_classifier_proposals_from_region(
+      self, frame[y1:int(height * bottom), int(width * left):x2], int(width * left), y1, width, height, MIN_CONFIDENCE, min_x_ratio=0.)
+    seen = [read.box for read in self._reads]
+    return self._read_plates(frame, [p for p in sorted(found, reverse=True)[:model.MODEL_PROPOSAL_MAX_COUNT]
+                                     if p[2][2] < x2 - 2 and  # cut off by the edge: the usual region has all of it
+                                     not any(overlap(p[2], box) > 0 for box in seen)])
 
   def observe(self, frame_bgr: np.ndarray, *, now: float) -> tuple[int, float, int, int] | None:
     if self.is_metric:

@@ -9,16 +9,18 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from openpilot.starpilot.speed_limits.vision import gpu_models, gpu_signs, sign_check
-from openpilot.starpilot.speed_limits.vision.gpu_gate import BUSY_AFTER_START_S, FRAME_S, MARGIN_S, Gate
+from openpilot.starpilot.speed_limits.vision.gpu_gate import FRAME_S, MARGIN_S, PREPARE_S, Gate
 
 
 class Car:
-  """20 Hz frames: the driving answer comes model_s after the frame starts, driver monitoring's after 16 ms."""
+  """20 Hz frames: the driving answer comes model_s after the frame starts. The cabin camera is half a frame
+  behind, so driver monitoring runs from 31 to 46 ms (measured on route 36)."""
 
   def __init__(self):
     self.now = 100.
     self.big, self.model_s, self.slower_with_work, self.silent = True, .024, 0., False
     self.monitor_slower_with_work, self.every = 0., 1
+    self.monitor_from, self.monitor_silent = .031, False
     self.working = lambda: False
     self.gear, self.speed = 'park', 0.
     services = ('drivingModelData', 'driverStateV2', 'carState')
@@ -44,15 +46,17 @@ class Car:
     if self.silent:
       return
     took = self.model_s + (self.slower_with_work if self.working() else 0.)
-    for name, after in (('drivingModelData', took), ('driverStateV2', .016)):
+    monitor_took = .015 + (self.monitor_slower_with_work if self.working() and round(self.now / FRAME_S) % self.every == 0 else 0.)
+    for name, after in (('drivingModelData', took), ('driverStateV2', self.monitor_from + .015)):
+      if name == 'driverStateV2' and self.monitor_silent:
+        continue
       stamp = self.start_of_frame() + after
-      if stamp > self.now:
+      while stamp > self.now:
         stamp -= FRAME_S
       self.logMonoTime[name] = int(stamp * 1e9)
       self.seen[name] = True
     self.data['drivingModelData'] = SimpleNamespace(big=self.big, modelExecutionTime=took, frameDropPerc=0.)
-    self.data['driverStateV2'] = SimpleNamespace(
-      modelExecutionTime=.015 + (self.monitor_slower_with_work if self.working() and round(self.now / FRAME_S) % self.every == 0 else 0.))
+    self.data['driverStateV2'] = SimpleNamespace(modelExecutionTime=monitor_took)
 
 
 class GateTest(unittest.TestCase):
@@ -167,6 +171,21 @@ class GateTest(unittest.TestCase):
     with self.assertRaises(gpu_models.GpuStopped):
       self.gate.wait_turn()
 
+  def test_reads_the_news_before_deciding_the_jetson_is_gone(self):
+    self.passed()
+    self.gate.update()
+    self.car.now += .3  # cutting plates out of the picture took a while, and nobody read the messages
+    self.assertTrue(self.gate.open())
+
+  def test_a_slow_look_stays_on_the_chip(self):
+    self.passed()
+    self.gate.begin_look()
+    self.car.now += .8
+    self.gate.wait_turn()
+    self.car.now += .8
+    with self.assertRaises(gpu_models.GpuStopped):
+      self.gate.wait_turn()
+
   def test_slower_on_the_road_turns_it_off_until_the_next_parked_test(self):
     self.passed()
     self.car.gear, self.car.model_s = 'drive', .034
@@ -175,17 +194,68 @@ class GateTest(unittest.TestCase):
     self.assertIn('slower', self.gate.off_reason)
     self.assertIsNone(self.make().passed)
 
-  def test_pieces_start_only_in_the_quiet_part_of_a_frame(self):
+  def test_sign_work_stays_out_of_the_way_of_both_driving_models(self):
     self.passed()
-    for model_s in (.018, .024, .029):
-      self.car.model_s = model_s
-      for _ in range(200):
+    for model_s, monitor_from in ((.018, .031), (.024, .031), (.029, .031), (.024, .006), (.024, .02), (.024, .045)):
+      self.car.model_s, self.car.monitor_from = model_s, monitor_from
+      self.car.now += .2
+      starts = []
+      for _ in range(300):
         self.gate.begin_look()
-        self.gate.wait_turn()
+        free = self.gate.wait_turn()
         since_start = self.car.now % FRAME_S
-        self.assertGreater(since_start, BUSY_AFTER_START_S - 1e-6)
-        self.assertLess(since_start, FRAME_S - MARGIN_S + 1e-6)
+        since_monitor = (self.car.now - monitor_from) % FRAME_S
+        with self.subTest(model_s=model_s, monitor_from=monitor_from, since_start=since_start):
+          self.assertGreater(since_start, PREPARE_S - 1e-6)
+          self.assertGreater(since_monitor, .015 - 1e-6)  # it is done
+          self.assertGreaterEqual(free, MARGIN_S - .002 - 1e-6)
+          self.assertLess(since_start + free, FRAME_S)
+          self.assertLess(since_monitor + free, FRAME_S)
+        starts.append(since_start)
         self.car.now += .0023
+      self.assertGreater(max(starts) - min(starts), .009)
+
+  def test_waits_for_a_late_driver_monitoring_answer(self):
+    self.passed()
+    self.gate.update()
+    began = self.gate.timing.monitor_began
+    self.assertEqual(self.gate.timing.quiet(began + FRAME_S + .028)[1], 0.)  # nothing said yet: still running
+    self.assertGreater(self.gate.timing.quiet(began + FRAME_S + .028)[0], 0.)
+
+  def test_closes_without_driver_monitoring(self):
+    self.passed()
+    self.assertTrue(self.gate.open())
+    self.car.monitor_silent = True
+    self.frames(.2)
+    self.assertFalse(self.gate.open())
+
+
+class PiecesTest(unittest.TestCase):
+  def model(self, seconds):
+    model = gpu_models.GpuModel.__new__(gpu_models.GpuModel)
+    self.sent, self.now = [], 0.
+    model.send = [lambda i=i: self.sent.append(i) for i in range(len(seconds))]
+    model.piece_s = list(seconds)
+    return model
+
+  def test_pieces_that_fit_go_together(self):
+    with patch.object(gpu_models.time, 'monotonic', side_effect=lambda: self.now):
+      model = self.model([.002, .003, .004, .010])
+      self.assertEqual(model._send_from(0, .0055), 2)
+      self.assertEqual(model._send_from(2, .0055), 3)
+      self.assertEqual(model._send_from(3, .0055), 4)  # one always goes, or it would never end
+      self.assertEqual(self.sent, [0, 1, 2, 3])
+      model.piece_s = []  # not timed yet
+      self.assertEqual(model._send_from(0, 1.), 1)
+
+  def test_stops_sending_when_sending_itself_took_the_time(self):
+    model = self.model([.002] * 4)
+
+    def slow():
+      self.now += .004
+    model.send = [slow] * 4
+    with patch.object(gpu_models.time, 'monotonic', side_effect=lambda: self.now):
+      self.assertEqual(model._send_from(0, .009), 2)
 
 
 class SwitchTest(unittest.TestCase):

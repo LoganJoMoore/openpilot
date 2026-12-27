@@ -1,8 +1,8 @@
 """When the sign models may use the comma's graphics chip.
 
-The chip is only free while the Jetson runs the driving model, and even then it prepares every camera frame for the Jetson
-and runs driver monitoring at the start of the frame. So a piece of sign work starts only in the quiet part of a frame,
-and everything goes back to the processor the moment the Jetson is not driving.
+The chip is only free while the Jetson runs the driving model, and even then it prepares every road picture for the Jetson
+and runs driver monitoring on every cabin picture, which the cabin camera takes half a frame later. Both say when they ran,
+so sign work stays out of their way, and everything goes back to the processor the moment the Jetson is not driving.
 
 Before it is ever used on the road, ParkedTest compares the driving models' timing with and without sign work, in Park.
 """
@@ -17,9 +17,12 @@ import time
 
 FRAME_S = .05
 FRESH_S = .12           # two frames without a word from the driving model: assume the worst
-BUSY_AFTER_START_S = .021  # frame preparation (~3 ms) and driver monitoring (~15 ms)
-MARGIN_S = .005         # a piece may take this long before the next frame needs the chip; on the comma 95% take under 4 ms
-MAX_LOOK_WAIT_S = .7    # a look takes about .45 s in the quiet parts; after this the processor does the rest
+PREPARE_S = .0035       # preparing a road picture for the Jetson
+LATE_MONITOR_S = .035   # driver monitoring takes ~15 ms; with no answer after this it skipped a picture
+GUARD_S = .001          # driver monitoring's start moves about this much
+MARGIN_S = .005         # sign work may start when the chip stays free this long; on the comma 95% of the pieces take under 4 ms
+SPARE_S = .002          # left free when several pieces are sent together
+MAX_LOOK_WAIT_S = 1.2   # a look takes .3 to .8 s on a busy comma; finishing it on the processor means a rest of over a second
 WATCH_FRAMES = 200
 MAX_SLOWER_S = .003     # the driving model
 MAX_MONITOR_S = .035    # driver monitoring, slowest 1%: it only has to be done well before the next frame
@@ -38,6 +41,8 @@ class DriveTiming:
     self.new_model = False
     self.monitor_s: float | None = None
     self.monitor_stamp = 0
+    self.monitor_began = 0.
+    self.monitor_took = .016
 
   def update(self, sm) -> None:
     self.new_model, self.monitor_s = False, None
@@ -51,18 +56,32 @@ class DriveTiming:
     if sm.seen['driverStateV2'] and monitor_stamp != self.monitor_stamp:
       self.monitor_stamp = monitor_stamp
       self.monitor_s = float(sm['driverStateV2'].modelExecutionTime)
+      self.monitor_began, self.monitor_took = monitor_stamp / 1e9 - self.monitor_s, min(max(self.monitor_s, .01), LATE_MONITOR_S)
 
   def jetson_drives(self, now: float) -> bool:
     return self.big and 0 <= now - self.stamp_s < FRESH_S and 0 < self.model_s < FRAME_S
 
-  def quiet_in(self, now: float) -> float:
-    """Seconds until a piece may start; 0 when it may start now. The answer was sent model_s after the frame's start."""
+  def monitoring_known(self, now: float) -> bool:
+    return 0 <= now - self.monitor_began < FRESH_S
+
+  def quiet(self, now: float) -> tuple[float, float]:
+    """Seconds until sign work may start (0: now), and how long the chip then stays free.
+
+    The driving answer is sent model_s after its frame's start; driver monitoring's right when it is done.
+    """
     since_start = (now - self.stamp_s + self.model_s) % FRAME_S
-    if since_start < BUSY_AFTER_START_S:
-      return BUSY_AFTER_START_S - since_start
-    if since_start > FRAME_S - MARGIN_S:
-      return FRAME_S - since_start + BUSY_AFTER_START_S
-    return 0.
+    if since_start < PREPARE_S:
+      return PREPARE_S - since_start, 0.
+    since_monitor = now - self.monitor_began + GUARD_S
+    phase = since_monitor % FRAME_S
+    if since_monitor >= FRAME_S and phase < LATE_MONITOR_S:  # it is running: its answer has not come yet
+      return max(.001, self.monitor_took + GUARD_S - phase), 0.
+    to_frame, to_monitor = FRAME_S - since_start, FRAME_S - phase
+    if to_monitor < MARGIN_S and to_monitor <= to_frame:
+      return to_monitor + self.monitor_took, 0.
+    if to_frame < MARGIN_S:
+      return to_frame + PREPARE_S, 0.
+    return 0., min(to_frame, to_monitor)
 
 
 def _slowest(values, share: float) -> float:
@@ -222,19 +241,26 @@ class Gate:
       self._tell('testing', now, self.test.left_s(now))
 
   def open(self) -> bool:
-    return not self.off_reason and (self.passed is not None or self.test.working) and self.timing.jetson_drives(self.clock())
+    if self.clock() - self.timing.stamp_s > FRAME_S:  # news may be waiting: the work since the last check took a while
+      self.update()
+    return not self.off_reason and (self.passed is not None or self.test.working) and self._chip_free_at_times()
+
+  def _chip_free_at_times(self) -> bool:
+    now = self.clock()
+    return self.timing.jetson_drives(now) and self.timing.monitoring_known(now)
 
   def begin_look(self) -> None:
     self.look_began = self.clock()
 
-  def wait_turn(self) -> None:
+  def wait_turn(self) -> float:
+    """Returns when sign work may start: how many seconds of it may be sent."""
     from openpilot.starpilot.speed_limits.vision.gpu_models import GpuStopped
     while True:
       self.update()
       now = self.clock()
       if not self.open() or now - self.look_began > MAX_LOOK_WAIT_S:
         raise GpuStopped
-      wait = self.timing.quiet_in(now)
+      wait, free = self.timing.quiet(now)
       if wait <= 0:
-        return
+        return free - SPARE_S
       self.sleep(wait + .0002)  # past the edge, so rounding cannot ask for it again

@@ -29,6 +29,7 @@ PRIORITY = 15  # the lowest there is; the driving models use 12 (launch_env.sh)
 CHUNK_OPS = 60_000_000
 CHUNK_KERNELS = 10
 RUN_TIMEOUT_MS = 200
+TIMED_RUNS = 5          # runs with one piece at a time, to learn what each piece takes
 COMPILE_ENV = {'DEV': 'QCOM', 'IMAGE': '1', 'FLOAT16': '0', 'NOLOCALS': '1', 'JIT_BATCH_SIZE': '0', 'OPENPILOT_HACKS': '1',
                'PARALLEL': '0'}  # no helper processes: they would not have compile_with_hidden_masks()
 CLASSIFIER_LOGITS = 'onnx_node!/model.10/linear/Gemm'  # OpenCV's name for the layer, then the model's own
@@ -162,6 +163,40 @@ def compile_model(name: str, output: Path) -> None:
   dump_pickle({'run': run}, output)
 
 
+def prepared(piece, uops, variables):
+  """What run_linear does for one piece, with everything that never changes looked up once: a third of the time to send it."""
+  import array
+  from tinygrad import Device
+  from tinygrad.engine import realize
+
+  uops = tuple(uops)
+
+  def as_usual():
+    realize.run_linear(piece, variables, input_uops=uops, jit=True)
+
+  call = piece.src[0].without_after
+  info, program = call.arg.aux, call.body
+  if not isinstance(info, realize.HCQInfo) or len(info.device) != 1:
+    return as_usual
+  device = Device[info.device[0]]
+  resolved = realize.resolve_params(call, uops)
+  addresses = [resolved[i].buffer.ensure_allocated().get_buf(device.host) for i in program.arg.globals]
+  runtime = realize.get_runtime(device.host, program)
+  inputs = array.array('Q', [realize._resolve(u, uops).buffer.get_buf(dev) + offset for u, dev, offset in info.inputs])
+  table = call.src[1 + info.table].buffer.host.view(fmt='Q') if info.inputs else None
+  others = [(Device[host].pending, Device[dev], Device[dev].timeline.host.view(fmt='Q')) for host, dev in info.host_deps]
+
+  def send():
+    if table is not None:
+      table[:] = inputs
+    values = {**variables, **device.var_vals}
+    global_size, local_size = program.arg.launch_dims(values)
+    runtime(*addresses, global_size=global_size, local_size=local_size, vals=program.arg.vals(values))
+    for pending, other, timeline in others:
+      pending[other] = timeline[1]
+  return send
+
+
 class GpuModel:
   """One loaded model. Its buffers are fixed, so every run binds the same ones."""
 
@@ -186,23 +221,41 @@ class GpuModel:
     if captured.expected_names != names or captured.expected_input_info != info:
       raise ValueError(f'Sign model does not fit its buffers: {name}')
     self.pieces = [captured.linear.replace(src=(call,)) for call in captured.linear.src]
+    self.send = [prepared(piece, self._uops, self._vars) for piece in self.pieces]
+    self.timed: list[list[float]] = []  # what each piece took in the first runs, one at a time
+    self.piece_s: list[float] = []
     self.longest_piece_s = 0.
 
+  def _send_from(self, first: int, free_s: float) -> int:
+    """Sends the pieces that fit in free_s together, at least one. Returns the next piece to send."""
+    until = time.monotonic() + free_s
+    planned, piece = 0., first
+    while piece == first or (piece < len(self.send) and self.piece_s and planned + self.piece_s[piece] <= free_s
+                             and time.monotonic() + self.piece_s[piece] <= until):
+      self.send[piece]()
+      planned += self.piece_s[piece] if self.piece_s else 0.
+      piece += 1
+    return piece
+
   def run(self, blob: np.ndarray, wait_turn=None) -> dict[str, np.ndarray]:
-    """wait_turn() is called before every piece: it returns when the chip is free, or raises GpuStopped."""
-    from tinygrad.engine.realize import run_linear
+    """wait_turn() returns when the chip is free and for how many seconds, or raises GpuStopped."""
     if blob.shape != self.shape or blob.dtype != np.float32:
       raise ValueError('Unexpected sign model input')
     self.host[:] = blob
     self._image._buffer().copy_from(self._host)
     self.longest_piece_s = 0.
-    for piece in self.pieces:
-      if wait_turn is not None:
-        wait_turn()
+    took, piece = [], 0
+    while piece < len(self.send):
+      free_s = 0. if wait_turn is None else wait_turn()
       began = time.monotonic()
-      run_linear(piece, self._vars, input_uops=tuple(self._uops), jit=True)
+      piece = self._send_from(piece, free_s)
       self.device.synchronize(RUN_TIMEOUT_MS)
-      self.longest_piece_s = max(self.longest_piece_s, time.monotonic() - began)
+      took.append(time.monotonic() - began)
+      self.longest_piece_s = max(self.longest_piece_s, took[-1])
+    if not self.piece_s:
+      self.timed.append(took)
+      if len(self.timed) == TIMED_RUNS:
+        self.piece_s = [sorted(times)[TIMED_RUNS // 2] for times in zip(*self.timed, strict=True)]
     result = {key: value.numpy().astype(np.float32, copy=True) for key, value in self._out.items()}
     if not all(np.isfinite(value).all() for value in result.values()):
       raise ValueError(f'Sign model gave an invalid number: {self.name}')

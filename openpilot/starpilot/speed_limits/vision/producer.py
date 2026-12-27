@@ -472,6 +472,7 @@ def main() -> None:
       # Budget camera conversion together with inference, as in the original Dom loop.
       last_inference_ns = admission_pair[0]
       core.v_ego = float(sm['carState'].vEgo) if sm.seen.get('carState') else None
+      core.look_left = gpu is not None and gpu.gate.open()  # too slow on the processor
       try:
         # The observation belongs to the original camera frame, not the end of
         # CPU inference. Completion never restamps an older camera observation.

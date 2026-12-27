@@ -673,7 +673,8 @@ class VisionModelCore:
     return predictions, ratio, pad_width, pad_height
 
 
-  def _collect_detector_classifier_proposals_from_region(self, frame_bgr, origin_x, origin_y, full_frame_width, full_frame_height, min_confidence):
+  def _collect_detector_classifier_proposals_from_region(self, frame_bgr, origin_x, origin_y, full_frame_width, full_frame_height, min_confidence,
+                                                        min_x_ratio=MODEL_PROPOSAL_MIN_X_RATIO):
     if self.net is None:
       return []
     region_height, region_width = frame_bgr.shape[:2]
@@ -712,7 +713,7 @@ class VisionModelCore:
         continue
       if box_width * box_height > full_frame_width * full_frame_height * MODEL_PROPOSAL_MAX_AREA_RATIO:
         continue
-      if (x1 + x2) / 2 < full_frame_width * MODEL_PROPOSAL_MIN_X_RATIO:
+      if (x1 + x2) / 2 < full_frame_width * min_x_ratio:
         continue
       if y1 > full_frame_height * MODEL_PROPOSAL_MAX_Y_RATIO:
         continue

@@ -194,6 +194,44 @@ class TestCore(unittest.TestCase):
       image[125:140, 212:227] = (0, 170, 255)
       self.assertEqual([r.speed for r in core._read_plates(image, [(.8, 0, box)])], [25])
 
+  def test_school_limit_in_a_box_that_cuts_through_its_yellow_header(self):
+    image, box = np.full((400, 400, 3), 120, np.uint8), (200, 150, 240, 200)
+    image[150:200, 200:240] = 170
+    image[170:192, 207:233:2] = 30
+    core = self.core()
+    with patch.object(core, '_night_scores', return_value=scores(25, .9)):
+      self.assertEqual([r.speed for r in core._read_plates(image, [(.8, 0, box)])], [25])
+      image[140:155, 200:240] = (20, 150, 170)  # route 25, 3:40
+      self.assertEqual([r.speed for r in core._read_plates(image, [(.8, 0, box)])], [0])
+
+  def test_speed_limit_ahead_on_a_yellow_diamond(self):
+    image, box = np.full((400, 400, 3), 120, np.uint8), (200, 150, 260, 230)
+    image[150:230, 200:260] = 110
+    image[190:222, 210:250:2] = 30
+    core = self.core()
+    with patch.object(core, '_night_scores', return_value=scores(65, .97)):
+      self.assertEqual([r.speed for r in core._read_plates(image, [(.8, 0, box)])], [65])
+      beside = image.copy()
+      beside[110:270, 150:200] = (20, 109, 148)  # yellow on one side only
+      self.assertEqual([r.speed for r in core._read_plates(beside, [(.8, 0, box)])], [65])
+      grass = image.copy()
+      grass[110:270, 150:200] = grass[110:270, 260:310] = (20, 48, 62)
+      self.assertEqual([r.speed for r in core._read_plates(grass, [(.8, 0, box)])], [65])
+      beside[110:270, 260:310] = (20, 109, 148)  # route 32, 61:04
+      self.assertEqual([r.speed for r in core._read_plates(beside, [(.8, 0, box)])], [0])
+
+  def test_a_clear_number_costs_few_crops(self):
+    core, image = self.core(), np.full((240, 240, 3), 12, np.uint8)
+    image[100:138, 100:130] = 180
+
+    def cost(certainty):
+      with patch.object(core, '_night_scores', side_effect=lambda c: scores(
+          55 if c[len(c) // 2, len(c[0]) // 2, 0] == 180 else 0, certainty)) as read, patch.object(P, 'lit_neighbors', return_value=(False, False)):
+        self.assertEqual(core._read_plate(image, BOX, True).speed, 55)
+        return read.call_count
+    self.assertEqual(cost(.97), P.QUICK_CROPS + 1 + len(P.NEIGHBOR_SHIFTS) + 1)  # below, above, and across the upper edge
+    self.assertEqual(cost(.75), len(P.CROPS) + 2 * len(P.NEIGHBOR_SHIFTS) + 1)
+
   def test_a_plate_without_any_number_costs_two_crops(self):
     core, image = self.core(), frame((200, 200, 200), 120)
     with patch.object(core, '_night_scores', return_value=scores(0, .99)) as read:
@@ -254,7 +292,7 @@ class TestCore(unittest.TestCase):
   def test_small_and_green_plates_are_not_read(self):
     core = self.core()
     with patch.object(core, '_night_scores', return_value=scores(65)) as read:
-      self.assertEqual(core._read_plates(frame((200, 200, 200), 120), [(.8, 0, (100, 100, 115, 120))]), [])
+      self.assertEqual(core._read_plates(frame((200, 200, 200), 120), [(.8, 0, (100, 100, 114, 120))]), [])
       self.assertEqual(core._read_plates(frame((220, 220, 220), (60, 120, 10)), [(.8, 0, BOX)]), [])
       read.assert_not_called()
       self.assertTrue(core._in_view)
@@ -278,6 +316,43 @@ class TestCore(unittest.TestCase):
     with patch.object(P.TrafficSignModelCore, 'observe', return_value=(100, .9, 2, 1)) as observe:
       self.assertEqual(core.observe(np.zeros((2, 2, 3), np.uint8), now=5.), (100, .9, 2, 1))
     observe.assert_called_once()
+
+
+class TestLeftSide(unittest.TestCase):
+  """A sign on the left shoulder is outside the detector's usual region."""
+
+  def look(self, x, look_left):
+    scene = np.full((1208, 1928, 3), (150, 140, 125), np.uint8)
+    scene[300:350, x:x + 40] = 235
+    scene[312:340, x + 8:x + 32:3] = 25
+
+    def finder(core, region, origin_x, origin_y, width, height, minimum, min_x_ratio=P.model.MODEL_PROPOSAL_MIN_X_RATIO):
+      rows, columns = np.nonzero(region[:, :, 0] == 235)
+      if not len(rows):
+        return []
+      box = (origin_x + columns.min(), origin_y + rows.min(), origin_x + columns.max() + 1, origin_y + rows.max() + 1)
+      return [(.8, 0, tuple(map(int, box)))] if (box[0] + box[2]) / 2 >= min_x_ratio * width else []
+
+    core = P.PlateReaderCore(is_metric=False)
+    core.look_left, core.v_ego = look_left, 20.
+    with patch.object(P.model.VisionModelCore, '_collect_detector_classifier_proposals_from_region', finder), \
+         patch.object(P.TrafficSignModelCore, '_collect_detector_classifier_proposals_from_region', finder), \
+         patch.object(core, '_read_plate', side_effect=lambda frame, box, night: look(35, box=box)):
+      core._detect_sign_from_detector_classifier(scene)
+    return [read.box for read in core._reads]
+
+  def test_finds_a_left_sign_only_when_looking_left(self):
+    self.assertEqual(self.look(300, False), [])
+    self.assertEqual(self.look(300, True), [(300, 300, 340, 350)])
+
+  def test_a_sign_is_read_once_and_whole_wherever_it_is(self):
+    # the usual region starts at 867, the left one ends at 925
+    for x in (0, 300, 700, 826, 866, 867, 868, 880, 884, 886, 910, 1300, 1880):
+      with self.subTest(x=x):
+        boxes = self.look(x, True)
+        self.assertEqual(len(boxes), 1)
+        if not 826 < x < 867:
+          self.assertEqual(boxes[0], (x, 300, x + 40, 350))
 
 
 if __name__ == '__main__':
