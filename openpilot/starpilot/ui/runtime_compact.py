@@ -12,6 +12,7 @@ class StarMiciMainLayout(MiciMainLayout):
     from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
     from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
     from openpilot.starpilot.ui import runtime_app as runtime
+    from openpilot.starpilot.ui.sign_check import SignCheckBanner
     runtime.validate_runtime_fonts(runtime.Profile.COMPACT)
     runtime.validate_runtime_assets()
     super().__init__()
@@ -26,9 +27,12 @@ class StarMiciMainLayout(MiciMainLayout):
       self._native_onroad.close()
       raise
     # Upstream's alerts pill is already wired to the alerts page; keep it on the StarPilot home
-    self._home_layout = runtime.StarShellPage(self.star, runtime.ShellMode.HOME, alerts_pill=native_home._alerts_pill)
+    sign_check = SignCheckBanner(self.star.fonts)
+    self._home_layout = runtime.StarShellPage(self.star, runtime.ShellMode.HOME, alerts_pill=native_home._alerts_pill,
+                                              sign_check=sign_check)
     self._car_onroad_layout = runtime.StarShellPage(self.star, runtime.ShellMode.ONROAD,
-                                            on_background_tap=lambda: self._scroll_to(self._home_layout))
+                                            on_background_tap=lambda: self._scroll_to(self._home_layout),
+                                            sign_check=sign_check)
     self._settings_layout = runtime.StarCompactSettings(self.star)
     self._scroller.items[1] = self._home_layout
     self._scroller.items[2] = self._car_onroad_layout

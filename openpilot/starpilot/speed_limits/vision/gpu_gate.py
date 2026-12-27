@@ -24,6 +24,7 @@ WATCH_FRAMES = 200
 MAX_SLOWER_S = .003     # the driving model
 MAX_MONITOR_S = .035    # driver monitoring, slowest 1%: it only has to be done well before the next frame
 MAX_DROP_PERC = 1.
+MAX_WAITING_S = 180.    # the screen stops asking to stay in Park when the Jetson does not come
 
 
 class DriveTiming:
@@ -87,6 +88,9 @@ class ParkedTest:
   def working(self) -> bool:
     return self.turn in (1, 3)
 
+  def left_s(self, now: float) -> float:
+    return 4 * self.TURN_S if self.turn < 0 else (4 - self.turn) * self.TURN_S - (now - self.began)
+
   def add(self, timing: DriveTiming, now: float) -> dict | None:
     if self.turn < 0:
       self.turn, self.began = 0, now
@@ -123,10 +127,21 @@ class ParkedTest:
     return result
 
 
+def passed_test(path: Path, key: str) -> dict | None:
+  try:
+    state = json.loads(path.read_text())
+    if state['key'] == key and state['ok'] is True and math.isfinite(state['usual_model_s']):
+      return state
+  except (OSError, ValueError, KeyError, TypeError):
+    pass
+  return None
+
+
 class Gate:
   """Decides for each look, and for each piece of it. `state` is what earlier parked tests on this comma said."""
 
-  def __init__(self, sm, state_path: Path, key: str, event=lambda *a, **k: None, clock=time.monotonic, sleep=time.sleep):
+  def __init__(self, sm, state_path: Path, key: str, event=lambda *a, **k: None, clock=time.monotonic, sleep=time.sleep,
+               say=lambda *a: None):
     self.sm, self.path, self.key, self.event, self.clock, self.sleep = sm, state_path, key, event, clock, sleep
     self.timing = DriveTiming()
     self.test = ParkedTest()
@@ -134,23 +149,27 @@ class Gate:
     self.off_reason = ''
     self.tried_this_drive = False
     self.look_began = 0.
-    self.passed: dict | None = None
-    try:
-      state = json.loads(state_path.read_text())
-      if state['key'] == key and state['ok'] is True and math.isfinite(state['usual_model_s']):
-        self.passed = state
-    except (OSError, ValueError, KeyError, TypeError):
-      pass
+    self.passed = passed_test(state_path, key)
+    self.say = say  # to the screen
+    self.said = ('', 0.)
+    self.waiting_since: float | None = None
 
   def _save(self, state: dict) -> None:
     temporary = self.path.with_suffix('.tmp')
     temporary.write_text(json.dumps(state | {'key': self.key}))
     os.replace(temporary, self.path)
 
+  def _tell(self, phase: str, now: float, left_s: float = 0.) -> None:
+    if phase != self.said[0] or (phase in ('waiting', 'testing') and now - self.said[1] >= 1.):
+      self.said = (phase, now)
+      self.say(phase, left_s)
+
   def stop(self, reason: str) -> None:
     """Off for the rest of the drive, and a new parked test before it is used again."""
     if self.off_reason:
       return
+    if self.test.turn >= 0 and self.passed is None and not self.tried_this_drive:
+      self._tell('failed', self.clock())
     self.off_reason, self.passed = reason, None
     self.event('vision.gpu_off', reason=reason)
     try:
@@ -180,9 +199,17 @@ class Gate:
       return
     if self.tried_this_drive:
       return
-    if not self._parked() or not self.timing.jetson_drives(now):
+    parked = self._parked()
+    if not parked or not self.timing.jetson_drives(now):
       self.test.restart()
+      if not parked:
+        self.waiting_since = None
+      elif self.waiting_since is None:
+        self.waiting_since = now
+      waiting = self.waiting_since is not None and now - self.waiting_since < MAX_WAITING_S
+      self._tell('waiting' if waiting else '', now)
       return
+    self.waiting_since = None
     result = self.test.add(self.timing, now)
     if result is not None:
       self.tried_this_drive = True
@@ -190,6 +217,9 @@ class Gate:
       self._save(result)
       if result['ok']:
         self.passed = result
+      self._tell('passed' if result['ok'] else 'failed', now)
+    else:
+      self._tell('testing', now, self.test.left_s(now))
 
   def open(self) -> bool:
     return not self.off_reason and (self.passed is not None or self.test.working) and self.timing.jetson_drives(self.clock())

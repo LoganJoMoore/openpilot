@@ -12,8 +12,8 @@ from pathlib import Path
 import shutil
 import time
 
-from openpilot.starpilot.speed_limits.vision import gpu_models
-from openpilot.starpilot.speed_limits.vision.gpu_gate import Gate
+from openpilot.starpilot.speed_limits.vision import gpu_models, sign_check
+from openpilot.starpilot.speed_limits.vision.gpu_gate import Gate, passed_test
 
 BUILD_TRIES = 2
 
@@ -149,7 +149,7 @@ def load(sm, event, store: Path = gpu_models.STORE, device: str = 'QCOM') -> Gpu
     event('vision.gpu_off', reason=f'{type(error).__name__}: {error}'[:200])
     return None
   # nothing has run on the chip yet: the first run waits for the gate like every other
-  return GpuSigns(models, Gate(sm, folder / 'parked_test.json', key, event), trial)
+  return GpuSigns(models, Gate(sm, folder / 'parked_test.json', key, event, say=sign_check.say), trial)
 
 
 def setup(store: Path = gpu_models.STORE, device: str = 'QCOM') -> dict | None:
@@ -167,6 +167,7 @@ def setup(store: Path = gpu_models.STORE, device: str = 'QCOM') -> dict | None:
     for old in store.iterdir():  # earlier versions, and a build the car start cut short
       if old.is_dir() and old.name != 'cache':
         shutil.rmtree(old, ignore_errors=True)
+  sign_check.say('building', sign_check.BUILD_S)
   try:
     return gpu_models.build(store, device)
   except Exception as error:
@@ -174,6 +175,18 @@ def setup(store: Path = gpu_models.STORE, device: str = 'QCOM') -> dict | None:
     (store / f'{key}.error').write_text(f'{type(error).__name__}: {error}'[-2000:])
     tries.write_text(str(count + 1))  # a build cut short by the car starting does not count
     raise
+
+
+def test_needed(store: Path = gpu_models.STORE) -> bool:
+  """Built and usable, but the test in Park has not passed yet."""
+  key = gpu_models.build_key()
+  folder = store / key
+  try:
+    usable = json.loads((folder / 'manifest.json').read_text())['check']['ok'] is True
+  except (OSError, ValueError, KeyError, TypeError):
+    return False
+  return (usable and not (store / 'off').exists() and Trial(folder / 'died').count() < 2 and
+          passed_test(folder / 'parked_test.json', key) is None)
 
 
 def main() -> None:
@@ -186,7 +199,9 @@ def main() -> None:
     manifest = setup()
   except Exception:
     cloudlog.exception('vision sign models: GPU build failed')
+    sign_check.say('')
     return
+  sign_check.say('needed' if test_needed() else '')
   if manifest is not None:
     cloudlog.event('vision.gpu_build', build_s=manifest['build_s'], **manifest['check'])
 

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import gpu_models, gpu_signs
+from openpilot.starpilot.speed_limits.vision import gpu_models, gpu_signs, sign_check
 from openpilot.starpilot.speed_limits.vision.gpu_gate import BUSY_AFTER_START_S, FRAME_S, MARGIN_S, Gate
 
 
@@ -112,6 +112,38 @@ class GateTest(unittest.TestCase):
         self.frames(82)
         self.assertEqual(self.gate.passed is not None, passes)
         self.path.unlink()
+
+  def told(self, seconds):
+    self.gate.say = Mock()
+    self.frames(seconds)
+    return [(call.args[0], round(call.args[1])) for call in self.gate.say.call_args_list]
+
+  def test_the_screen_counts_down_in_park(self):
+    self.car.big = False
+    self.assertEqual({phase for phase, _ in self.told(3)}, {'waiting'})
+    self.car.big = True
+    told = self.told(83)
+    self.assertEqual(told[0], ('testing', 80))
+    self.assertEqual([left for phase, left in told if phase == 'testing'], sorted((left for phase, left in told[:-1]), reverse=True))
+    self.assertEqual(told[-1], ('passed', 0))
+    self.assertEqual(self.told(30), [])
+    self.assertEqual(self.make().passed is not None, True)
+
+  def test_the_screen_is_cleared_when_driving_off_or_without_a_jetson(self):
+    self.assertEqual(self.told(10)[0][0], 'testing')
+    self.car.gear = 'drive'
+    self.assertEqual(self.told(5), [('', 0)])
+    self.car.gear, self.car.big = 'park', False
+    self.assertEqual([phase for phase, _ in self.told(200)][-1], '')
+
+  def test_the_screen_tells_when_the_test_did_not_pass(self):
+    self.car.slower_with_work = .005
+    self.assertEqual(self.told(82)[-1][0], 'failed')
+    self.gate = self.make()
+    self.frames(30)
+    self.gate.say = Mock()
+    self.gate.stop('chip error')
+    self.gate.say.assert_called_once_with('failed', 0.)
 
   def test_driving_off_starts_the_parked_test_over(self):
     self.frames(50)
@@ -242,6 +274,29 @@ class LoadTest(unittest.TestCase):
           gpu_signs.setup(self.store)
       self.assertIsNone(gpu_signs.setup(self.store))
     self.assertEqual(build.call_count, 2)
+
+  def test_needed_until_the_test_in_park_passed(self):
+    self.assertFalse(gpu_signs.test_needed(self.store))
+    folder = self.store / gpu_models.build_key()
+    folder.mkdir(parents=True)
+    (folder / 'manifest.json').write_text(json.dumps({'build_s': 1, 'check': {'ok': True}}))
+    self.assertTrue(gpu_signs.test_needed(self.store))
+    for ok, needed in ((False, True), (True, False)):
+      (folder / 'parked_test.json').write_text(json.dumps({'key': folder.name, 'ok': ok, 'usual_model_s': .02}))
+      self.assertEqual(gpu_signs.test_needed(self.store), needed)
+
+  def test_what_is_said_is_heard_until_it_is_old(self):
+    path = self.store / 'said'
+    self.assertEqual(sign_check.heard(path), ('', 0.))
+    sign_check.say('testing', 42., path)
+    phase, left = sign_check.heard(path)
+    self.assertEqual((phase, round(left)), ('testing', 42))
+    with patch.object(sign_check.time, 'monotonic', return_value=sign_check.time.monotonic() + 6):
+      self.assertEqual(sign_check.heard(path), ('', 0.))
+    path.write_text('{"phase"')
+    self.assertEqual(sign_check.heard(path), ('', 0.))
+    sign_check.say('', path=path)
+    self.assertFalse(path.exists())
 
   def test_the_next_drive_tells_why_the_build_failed(self):
     event = Mock()
