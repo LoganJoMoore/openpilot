@@ -239,6 +239,39 @@ class TestCore(unittest.TestCase):
          patch.object(core, '_night_scores', side_effect=lambda c: self.night_scores(65 if c[len(c) // 2, 0, 0] == 200 else 40)):
       self.assertEqual(core._read_plate(image, (100, 101, 130, 139), False).speed, 65)
 
+  def test_box_around_a_minimum_plate_and_half_the_limit_is_never_the_limit(self):
+    core, image = self.core(), np.full((240, 240, 3), 12, np.uint8)
+    image[60:101, 100:130], image[101:138, 100:130] = 180, 150  # route 35, 39:17: 65 over MINIMUM 40, the box starts at row 85
+    core.night_net = object()
+
+    def scores(crop):
+      if len(crop) < 40 and crop[0, 0, 0] == 180:
+        return self.night_scores(65)
+      return self.night_scores(40 if crop[len(crop) // 2, len(crop[0]) // 2, 0] == 150 else 0)
+    with patch.object(core, '_night_scores', side_effect=scores), patch.object(P, 'lit_neighbors', return_value=(False, False)):
+      self.assertIsNone(core._read_plate(image, (100, 85, 130, 138), True))
+      image[60:101] = 12  # a 40 on its own
+      self.assertEqual(core._read_plate(image, (100, 101, 130, 138), True).speed, 40)
+
+  def test_a_60_on_bright_red_posts_is_not_trusted_but_a_55_is(self):
+    core, image = self.core(), np.full((240, 240, 3), 12, np.uint8)
+    image[100:138, 100:130] = 200
+    image[138:200, 100:130] = (30, 40, 230)  # route 2d, 50:53: a 65 with a washed out last digit
+    core.night_net = object()
+    for speed, expected in ((60, None), (55, 55)):
+      with patch.object(core, '_night_scores', side_effect=lambda c, v=speed: self.night_scores(v if c[len(c) // 2, len(c[0]) // 2, 0] == 200 else 0)):
+        read = core._read_plate(image, BOX, True)
+        self.assertEqual(read and read.speed, expected)
+
+  def test_a_dim_plate_above_is_still_a_plate(self):
+    image = np.full((240, 240, 3), 12, np.uint8)
+    image[100:138, 100:130] = 58  # route 28, 20:16
+    self.assertEqual(P.lit_neighbors(image, BOX), (False, False))
+    image[62:100, 100:130] = 34
+    self.assertEqual(P.lit_neighbors(image, BOX), (True, False))
+    image[62:100, 100:130] = (20, 12, 58)  # the red panel above a reduced limit
+    self.assertEqual(P.lit_neighbors(image, BOX), (False, False))
+
   def test_night_model_reads_a_drawn_sign_as_a_probability(self):
     core = self.core()
     core.night_net, core.last_classifier_forward_count, core.last_classifier_forward_duration_s = core._load_night_net(), 0, 0.

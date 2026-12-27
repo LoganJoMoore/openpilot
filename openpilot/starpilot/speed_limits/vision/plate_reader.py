@@ -29,6 +29,7 @@ MAX_PLATES = 3
 MIN_SIZE = (14, 18)
 ASPECT = (.40, 1.)           # width / height
 STACK_ASPECT = (.28, .62)    # one box around a limit and the MINIMUM plate below it
+STRADDLE = (-.30, .20)       # part of the box height: a number here belongs to a plate the box cuts through
 NEIGHBOR_SHIFTS = (.92, 1.02, 1.14)  # plate heights up or down to a stacked plate
 VALUES = frozenset(range(15, 85, 5))
 CROP_READ = .60              # one crop's certainty to count as a vote
@@ -137,7 +138,7 @@ def lit_neighbors(image, box) -> tuple[bool, bool]:
   Above, a lit frame is enough: the digits of an electronic limit can be dark over its MINIMUM plate."""
   x1, y1, x2, y2 = box
   w, h = x2 - x1, y2 - y1
-  value = image.max(2)
+  value = image[..., 1]  # green: a red panel above a reduced limit is no plate
   plate = float(np.percentile(value[max(0, y1):y2, max(0, x1):x2], 70))
   result = []
   for center in (y1 - .5 * h, y2 + .5 * h):
@@ -148,7 +149,7 @@ def lit_neighbors(image, box) -> tuple[bool, bool]:
     if center < y1 and middle.size:
       edge = max(2, w // 6)
       level = max(level, min(float(np.percentile(rows[:, max(0, x):x + edge], 70)) for x in (max(0, x1), x2 - edge)))
-    result.append(bool(sides.size) and level >= max(40., .45 * plate, 2.2 * float(np.median(sides))))
+    result.append(bool(sides.size) and level >= max(20., .45 * plate, 2. * float(np.median(sides))))
   return result[0], result[1]
 
 
@@ -318,7 +319,15 @@ class PlateReaderCore(TrafficSignModelCore):
     above = neighbors(-1) if speed <= MAX_MINIMUM_PLATE else ()
     below = neighbors(1) if night and speed <= MAX_MINIMUM_PLATE else ()
     lit = lit_neighbors(frame, box) if night and speed <= MAX_MINIMUM_PLATE else (False, False)
+    if night and speed in NIGHT_SECOND_LOOK:  # a glaring 65 on red posts passes for a 60: any light below is a doubt
+      lit = lit[0], lit_neighbors(np.repeat(frame.max(2, keepdims=True), 3, 2), box)[1]
     read = judge(reads, box, night=night, above=above, below=below, lit=lit)
+    if read is not None and read.speed == speed <= MAX_MINIMUM_PLATE:
+      # A box around a MINIMUM plate and half of the limit above it finds nothing one box height up.
+      top, bottom = (int(y1 + part * h) for part in STRADDLE)
+      upper, certainty = self._read_crop(frame[max(0, top):bottom, max(0, x1):x2], night)
+      if upper in VALUES and upper > speed and certainty >= CROP_READ:
+        return None
     if read is not None and not night and not self._second_opinion(crops if read.speed == speed else neighbor_crops(-1), read.speed):
       return None
     return read
