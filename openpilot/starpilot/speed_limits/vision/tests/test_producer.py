@@ -70,7 +70,7 @@ class TestVisionProducer(unittest.TestCase):
     return next_pair
 
   def run_frame(self, streams, *, completion_age_ns=10_000_000, model_states=None, metric=False, number=55, speed_enabled=True, stops=()):
-    core = Mock(last_published_support_at=1., last_detection_at=0., stop_detections=stops)
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=stops)
     core.observe.return_value = (number, 0.9, 2, 1) if speed_enabled else None
     client = Mock()
     client.is_connected.return_value = True
@@ -211,7 +211,7 @@ class TestVisionProducer(unittest.TestCase):
       return Buffer(frame_id)
 
     client.recv.side_effect = receive
-    core = Mock(last_published_support_at=1., last_detection_at=0., stop_detections=())
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=())
 
     def observe(_frame, *, now):
       self.assertEqual(released, [12] if core.observe.call_count == 1 else [12, 13, 14, 15, 16, 17])
@@ -253,7 +253,7 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual(messages[2].producerSessionId, messages[3].producerSessionId)
 
   def test_throttled_and_already_stale_frames_do_not_convert(self):
-    core = Mock(last_published_support_at=1., last_detection_at=0., stop_detections=())
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=())
     core.observe.return_value = None
     client = Mock()
     client.is_connected.return_value = True
@@ -288,7 +288,7 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual([message.frameId for message in messages], [12, 14])
 
   def test_expired_inference_cools_down_without_accepting_old_result(self):
-    core = Mock(last_published_support_at=1., last_detection_at=0., stop_detections=())
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=())
     core.observe.return_value = None
     client = Mock()
     client.is_connected.return_value = True
@@ -407,6 +407,20 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual(interval(slow, 1_000_000_000, 1_800_000_000, coexistence=True), slow)
     self.assertEqual(interval(slow, 1_000_000_000, 1_800_000_000, coexistence=True, confirming=True), 400_000_000)
     self.assertEqual(interval(slow, 0, 1_800_000_000, coexistence=True, confirming=True), slow)
+
+  def test_after_dark_a_plate_in_view_is_looked_at_without_a_rest(self):
+    interval = producer._inference_interval_ns
+    slow = 2_000_000_000
+    for coexistence in (False, True):
+      self.assertEqual(interval(slow, 1_000_000_000, 1_800_000_000, coexistence=coexistence, dark=True),
+                       producer.FOLLOWUP_INFERENCE_INTERVAL_NS)
+      self.assertEqual(interval(slow, 0, 1_800_000_000, coexistence=coexistence, dark=True), slow)  # nothing in view
+      self.assertEqual(interval(slow, 1_000_000_000, 3_100_000_000, coexistence=coexistence, dark=True), slow)
+    core = Mock(last_detection_at=1., dark=True)
+    self.assertEqual(producer._gpu_interval_ns(core, 1_800_000_000), producer.GPU_DARK_FOLLOWUP_INTERVAL_NS)
+    self.assertEqual(producer._gpu_interval_ns(core, 3_100_000_000), producer.GPU_INTERVAL_NS)
+    core.dark = False
+    self.assertEqual(producer._gpu_interval_ns(core, 1_800_000_000), producer.GPU_INTERVAL_NS)
 
   def test_coexistence_bounds_followup_and_respects_slow_processing(self):
     interval = producer._inference_interval_ns

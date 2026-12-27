@@ -42,16 +42,22 @@ MAX_YELLOW = .40
 MAX_GREEN = .10
 MIN_CONTRAST = 18
 NIGHT_BRIGHTNESS = 45.       # median of the frame above the hood; daylight is 60 and up
-NIGHT_YELLOW_SATURATION = 175  # a dim exit speed and a dim tan limit overlap above this: read neither
+DUSK_BRIGHTNESS = 115.       # headlights turn a white plate tan while the sky is still bright
+DUSK_SATURATION = 150        # a real yellow sign is mostly above this
+DUSK_READ = .85              # the night reader knows yellow signs; every read above this was a limit
+NIGHT_YELLOW_SATURATION = 175  # a dim exit speed and a dim tan limit overlap above this: the night reader must be sure
 NIGHT_WIDTH = 18
 NIGHT_READ = .80            # two looks must agree; the night reader is never more than about .97 sure
+NIGHT_FAINT_READ = .65       # washed out or shaken: three looks must agree and none may differ
 NIGHT_SURE_READ = .95        # one look is enough
 NIGHT_SURE_WIDTH = 20
 NIGHT_SECOND_LOOK = frozenset((60, 70))  # a blurred 80 passes for a 60 and a glaring 75 for a 70
-NIGHT_CERTAIN_READ = .90    # every crop: a taillight glowing under a slow limit is not a second plate
-NIGHT_CERTAIN_MAX = 45       # a blurred 75 or 80 never reads this low with that certainty
+NIGHT_DOUBTFUL = 60          # a blurred 65 on red posts or a blurred 80 reads as this
+NIGHT_CERTAIN_READ = .80    # every crop: light below the plate is then a post, a taillight or its MINIMUM plate
 SAME_PLATE = .6
 AGREE_S = 3.
+FAINT_LOOKS = 3
+NEXT_SIGN_WIDTH = .7         # a plate only grows on approach: another number this much smaller is the next sign
 MAX_CONFIRM_LOOKS = 3        # looks in a row without a rest to confirm a number
 MAX_MINIMUM_PLATE = 60
 MINIMUM_PLATE = 40           # "MINIMUM SPEED 40" below or beside a freeway limit
@@ -60,11 +66,13 @@ MINIMUM_PLATE_LIMIT = 55
 SCHOOL_VALUES = frozenset((15, 20, 25))
 SCHOOL_ASPECT = .68          # SCHOOL / SPEED LIMIT 25 / WHEN FLASHING is twice as tall as wide
 NIGHT_MODEL = 'speed_limit_us_night_numbers.onnx'
-NIGHT_MODEL_SHA256 = '4d7abdfde9852ea631550207e412d2b86dbfa48755b027404147e4ba346fbe7d'
+NIGHT_MODEL_SHA256 = '5edf4cb342926051466c6af1c51ae1a9bfb9e63f322c89328cac216c32792e7f'
 NIGHT_NOT_A_LIMIT = .85      # the night reader's own "this is no speed limit"
 SECOND_OPINION = .90         # by day the night reader must see the same number this clearly in one crop
 VIEW_CONFIDENCE = .12        # a possible plate: worth looking again soon
 VIEW_MAX_S = 6.              # but not for as long as the car sits in front of it
+VIEW_MAX_DARK_S = 20.        # moving after dark: in a work zone one sign follows the other
+MOVING_V = 5.                # m/s
 
 
 @dataclass(frozen=True)
@@ -73,6 +81,7 @@ class PlateRead:
   confidence: float
   strong: bool
   box: tuple[int, int, int, int]
+  faint: bool = False  # at night, below NIGHT_READ
 
 
 @dataclass(frozen=True)
@@ -82,6 +91,14 @@ class PlateColors:
   hue: float
   green: float       # in or around the plate
   contrast: float
+
+  def tan(self) -> bool:
+    """Yellow by the daylight rule, but no more than headlights on a white plate at dusk."""
+    return self.yellow > MAX_YELLOW and self.saturation < DUSK_SATURATION and self.green <= MAX_GREEN and self.contrast >= MIN_CONTRAST
+
+  def amber(self) -> bool:
+    """At night: too yellow to tell by color, but nothing else is wrong with it."""
+    return self.look_alike(True) and self.green <= MAX_GREEN and self.contrast >= MIN_CONTRAST
 
   def look_alike(self, night: bool) -> bool:
     yellow = (self.saturation >= NIGHT_YELLOW_SATURATION and 5 <= self.hue <= 35) if night else self.yellow > MAX_YELLOW
@@ -153,23 +170,29 @@ def lit_neighbors(image, box) -> tuple[bool, bool]:
   return result[0], result[1]
 
 
+def agreed_speed(reads) -> int:
+  """The number most crops of one plate agree on, or 0."""
+  votes = Counter(speed for speed, certainty in reads if certainty >= CROP_READ)
+  speed, count = votes.most_common(1)[0] if votes else (0, 0)
+  return speed if speed in VALUES and count >= VOTES else 0
+
+
 def judge(reads, box, *, night=False, above=(), below=(), lit=(False, False)) -> PlateRead | None:
   """`reads` holds one (speed, certainty) per crop, `above` and `below` those of the neighbor positions,
   `lit` whether a headlit plate is there."""
   width = box[2] - box[0]
   if night and width < NIGHT_WIDTH:
     return None
-  votes = Counter(speed for speed, certainty in reads if certainty >= CROP_READ)
-  if not votes:
+  speed = agreed_speed(reads)
+  if not speed:
     return None
-  speed, count = votes.most_common(1)[0]
-  if speed not in VALUES or count < VOTES:
-    return None
+  count = sum(s == speed and c >= CROP_READ for s, c in reads)
   certainty = float(np.mean([c for s, c in reads if s == speed]))
   # A limit is always higher than the MINIMUM plate hanging below it.
   if any(s >= speed and s in VALUES and c >= CROP_READ for s, c in below):
     return None
-  certain = speed <= NIGHT_CERTAIN_MAX and count == len(CROPS) and min(c for _, c in reads) >= NIGHT_CERTAIN_READ
+  worst = min(c for _, c in reads) if count == len(CROPS) else 0.
+  certain = worst >= NIGHT_CERTAIN_READ and speed != NIGHT_DOUBTFUL
   if lit[1] and not certain and not any(s < speed and s in VALUES and c >= CROP_READ for s, c in below):
     return None
   upper = max(above, key=lambda r: r[1], default=(0, 0.))
@@ -178,11 +201,11 @@ def judge(reads, box, *, night=False, above=(), below=(), lit=(False, False)) ->
     speed, certainty = upper
   elif lit[0]:
     return None
-  if certainty < (NIGHT_READ if night else SMALL_READ if width < SMALL_WIDTH else 0.) or (night and not stacked and count < len(CROPS)):
+  if certainty < (NIGHT_FAINT_READ if night else SMALL_READ if width < SMALL_WIDTH else 0.) or (night and not stacked and count < len(CROPS)):
     return None
   strong = (not stacked and count == len(CROPS) and certainty >= (NIGHT_SURE_READ if night else STRONG_READ) and
             width >= (NIGHT_SURE_WIDTH if night else STRONG_WIDTH) and not (night and speed in NIGHT_SECOND_LOOK))
-  return PlateRead(speed, min(certainty, .95), strong, box)
+  return PlateRead(speed, min(certainty, .95), strong, box, night and certainty < NIGHT_READ)
 
 
 def overlap(a, b):
@@ -202,7 +225,7 @@ def best_read(reads: list[PlateRead]) -> PlateRead | None:
 
 
 class PlateVotes:
-  """One clear look, or two agreeing looks, make a limit."""
+  """One clear look, two agreeing looks, or three faint ones that nothing speaks against make a limit."""
 
   def __init__(self):
     self.recent: deque[tuple[float, PlateRead]] = deque()
@@ -216,9 +239,20 @@ class PlateVotes:
       return None
     while self.recent and now - self.recent[0][0] > AGREE_S:
       self.recent.popleft()
+    if self.recent:
+      last = self.recent[-1][1]
+      if read.speed != last.speed and read.box[2] - read.box[0] < NEXT_SIGN_WIDTH * (last.box[2] - last.box[0]):
+        self.recent.clear()  # the looks at the sign just passed say nothing about this one
     self.recent.append((now, read))
-    same = [r for _, r in self.recent if r.speed == read.speed]
-    if len(same) * 2 <= len(self.recent):
+    everything = [r for _, r in self.recent]
+    same = [r for r in everything if r.speed == read.speed]
+    if len(same) >= FAINT_LOOKS and len(same) == len(everything):
+      return read.speed, max(r.confidence for r in same), len(same)
+    if read.faint:
+      return None
+    clear = [r for r in everything if not r.faint]
+    same = [r for r in clear if r.speed == read.speed]
+    if len(same) * 2 <= len(clear):
       return None  # looks at the same sign disagree
     if read.strong or len(same) >= 2:
       return read.speed, max(r.confidence for r in same), len(same)
@@ -229,6 +263,7 @@ class PlateReaderCore(TrafficSignModelCore):
   """The shared detector and number reader, with plate agreement instead of brightness gates."""
 
   night_net = None
+  dark = False  # night or dusk at the last look: signs are readable for a second or two only
 
   def __init__(self, *, is_metric: bool, speed_enabled: bool = True):
     self.v_ego: float | None = None
@@ -303,7 +338,8 @@ class PlateReaderCore(TrafficSignModelCore):
       reads.append(self._read_crop(crop, night))
       if sum(certainty < CROP_READ for _, certainty in reads) > len(CROPS) - VOTES:
         return None
-    if judge(reads, box) is None:
+    speed = agreed_speed(reads)
+    if not speed or (not night and judge(reads, box) is None):
       return None
 
     def neighbor_crops(direction):
@@ -315,14 +351,15 @@ class PlateReaderCore(TrafficSignModelCore):
     def neighbors(direction):
       return tuple(self._read_crop(crop, night) for crop in neighbor_crops(direction))
     # A MINIMUM plate is 60 or less, and daylight reads need no check from below.
-    speed = Counter(s for s, c in reads if c >= CROP_READ).most_common(1)[0][0]
     above = neighbors(-1) if speed <= MAX_MINIMUM_PLATE else ()
     below = neighbors(1) if night and speed <= MAX_MINIMUM_PLATE else ()
     lit = lit_neighbors(frame, box) if night and speed <= MAX_MINIMUM_PLATE else (False, False)
-    if night and speed in NIGHT_SECOND_LOOK:  # a glaring 65 on red posts passes for a 60: any light below is a doubt
+    if night and speed < MINIMUM_PLATE:  # never a MINIMUM plate, and the night reader sees a 35 in plain darkness
+      above, below = above if lit[0] else (), below if lit[1] else ()
+    if night and speed == NIGHT_DOUBTFUL:  # a glaring 65 on red posts passes for a 60: any light below is a doubt
       lit = lit[0], lit_neighbors(np.repeat(frame.max(2, keepdims=True), 3, 2), box)[1]
     read = judge(reads, box, night=night, above=above, below=below, lit=lit)
-    if read is not None and read.speed == speed <= MAX_MINIMUM_PLATE:
+    if read is not None and read.speed == speed and MINIMUM_PLATE <= speed <= MAX_MINIMUM_PLATE:
       # A box around a MINIMUM plate and half of the limit above it finds nothing one box height up.
       top, bottom = (int(y1 + part * h) for part in STRADDLE)
       upper, certainty = self._read_crop(frame[max(0, top):bottom, max(0, x1):x2], night)
@@ -332,8 +369,20 @@ class PlateReaderCore(TrafficSignModelCore):
       return None
     return read
 
+  def _tan_at_dusk(self, frame, box, night: bool) -> bool:
+    """Too yellow for the color rule, but it could still be a white plate in headlights."""
+    colors = plate_colors(frame, box)
+    return self.dark and self.night_net is not None and (colors.amber() if night else colors.tan())
+
+  def _read_at_dusk(self, frame, box) -> PlateRead | None:
+    """By color this could be a yellow sign, so only the night reader counts: it was trained to tell them apart."""
+    read = self._read_plate(frame, box, True)
+    return read if read is not None and read.confidence >= DUSK_READ else None
+
   def _read_plates(self, frame, proposals) -> PlateRead | None:
-    night = float(np.median(frame[:int(.66 * frame.shape[0]):8, ::8])) < NIGHT_BRIGHTNESS
+    brightness = float(np.median(frame[:int(.66 * frame.shape[0]):8, ::8]))
+    night = brightness < NIGHT_BRIGHTNESS
+    self.dark = brightness < DUSK_BRIGHTNESS
     seen: list[tuple[int, int, int, int]] = []
     found = []
     for confidence, kind, box in proposals:
@@ -348,16 +397,18 @@ class PlateReaderCore(TrafficSignModelCore):
       read = None
       # At night a tall box is two glowing plates; by day it can also be one tall plate.
       whole = ASPECT[0] <= w / h <= ASPECT[1] and not (night and w / h <= STACK_ASPECT[1])
-      if whole and not plate_colors(frame, box).look_alike(night):
+      dusk = self._tan_at_dusk(frame, box, night)
+      if whole and (dusk or not plate_colors(frame, box).look_alike(night)):
         self._in_view |= confidence >= VIEW_CONFIDENCE
-        read = self._read_plate(frame, box, night)
+        read = self._read_at_dusk(frame, box) if dusk else self._read_plate(frame, box, night)
         if read is not None and read.speed in SCHOOL_VALUES and w / h <= SCHOOL_ASPECT and not lamp_lit(frame, box):
           continue
       if read is None and STACK_ASPECT[0] <= w / h <= STACK_ASPECT[1]:
         upper = (x1, y1, x2, y1 + h // 2)
-        if not plate_colors(frame, upper).look_alike(night):
+        dusk = self._tan_at_dusk(frame, upper, night)
+        if dusk or not plate_colors(frame, upper).look_alike(night):
           self._in_view |= confidence >= VIEW_CONFIDENCE
-          read = self._read_plate(frame, upper, night)
+          read = self._read_at_dusk(frame, upper) if dusk else self._read_plate(frame, upper, night)
           if read is not None and read.speed in SCHOOL_VALUES:
             continue
       if read is not None:
@@ -398,7 +449,8 @@ class PlateReaderCore(TrafficSignModelCore):
       if now - self._viewed_at > AGREE_S:
         self._view_since = now
       self._viewed_at = now
-      if now - self._view_since <= VIEW_MAX_S:
+      moving = self.v_ego is not None and self.v_ego >= MOVING_V
+      if now - self._view_since <= (VIEW_MAX_DARK_S if self.dark and moving else VIEW_MAX_S):
         self.last_detection_at = now
     confirmed = None if self._read is None else self.votes.add(self._read, now, self.published_speed_limit_mph, self.v_ego)
     waiting = self._read is not None and confirmed is None and self._read.speed != self.published_speed_limit_mph

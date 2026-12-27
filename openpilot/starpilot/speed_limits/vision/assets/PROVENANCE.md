@@ -1,7 +1,7 @@
 ## Night number reader (December 26, 2026)
 
 `speed_limit_us_night_numbers.onnx`, SHA-256
-`4d7abdfde9852ea631550207e412d2b86dbfa48755b027404147e4ba346fbe7d`.
+`5edf4cb342926051466c6af1c51ae1a9bfb9e63f322c89328cac216c32792e7f`.
 A small plain convolutional network (1.2 million parameters, 128 x 128 RGB in,
 18 speeds plus "no speed limit" out), trained from random weights on this
 fork's own camera recordings and on drawn signs. No weights or pictures of

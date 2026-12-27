@@ -55,7 +55,10 @@ class TestJudge(unittest.TestCase):
     small = (100, 100, 118, 124)
     self.assertIsNone(P.judge(reads(70, .85), small))
     self.assertEqual(P.judge(reads(70, .85), BOX).speed, 70)
-    self.assertIsNone(P.judge(reads(70, .75), BOX, night=True))
+    self.assertIsNone(P.judge(reads(70, .62), BOX, night=True))
+    self.assertTrue(P.judge(reads(70, .75), BOX, night=True).faint)
+    self.assertFalse(P.judge(reads(70, .85), BOX, night=True).faint)
+    self.assertFalse(P.judge(reads(70, .75), BOX).faint)
     self.assertEqual(P.judge(reads(75, .85), BOX, night=True).speed, 75)
     self.assertFalse(P.judge(reads(75, .85), BOX, night=True).strong)
     self.assertTrue(P.judge(reads(75, .96), BOX, night=True).strong)
@@ -91,7 +94,8 @@ class TestJudge(unittest.TestCase):
   def test_a_taillight_under_a_certain_slow_limit_is_not_a_plate(self):
     under = (False, True)
     self.assertEqual(P.judge(((25, .999), (25, 1.), (25, .995), (25, 1.)), BOX, night=True, lit=under).speed, 25)
-    self.assertIsNone(P.judge(((25, .97), (25, .97), (25, .88), (25, .97)), BOX, night=True, lit=under))
+    self.assertEqual(P.judge(((55, .97), (55, .97), (55, .88), (55, .97)), BOX, night=True, lit=under).speed, 55)
+    self.assertIsNone(P.judge(((25, .97), (25, .97), (25, .78), (25, .97)), BOX, night=True, lit=under))
     self.assertIsNone(P.judge(((60, 1.),) * 4, BOX, night=True, lit=under))  # may be a blurred 80
     self.assertIsNone(P.judge(((25, 1.),) * 4, BOX, night=True, below=((40, .9),), lit=under))
 
@@ -139,6 +143,34 @@ class TestVotes(unittest.TestCase):
     self.assertIsNotNone(self.votes.add(forty, 1., 45, 30.))
     self.assertIsNotNone(self.votes.add(forty, 1., 70, 18.))
 
+  def test_three_faint_looks_make_a_limit_only_when_none_differs(self):
+    def faint(speed):
+      return P.PlateRead(speed, .7, False, BOX, True)
+    self.assertIsNone(self.votes.add(faint(55), 10., 65, 25.))
+    self.assertIsNone(self.votes.add(faint(55), 10.5, 65, 25.))
+    self.assertEqual(self.votes.add(faint(55), 11., 65, 25.)[0], 55)
+    self.votes.clear()
+    for t, speed in ((20., 55), (20.5, 50), (21., 55), (21.5, 55)):
+      self.assertIsNone(self.votes.add(faint(speed), t, 65, 25.))
+
+  def test_the_sign_just_passed_does_not_argue_with_the_next_one(self):
+    near, far = (100, 100, 130, 138), (100, 100, 118, 124)
+    for t in (10., 10.4, 10.8):
+      self.votes.add(P.PlateRead(35, .9, False, near), t, 45, 15.)
+    self.assertIsNone(self.votes.add(P.PlateRead(25, .9, False, far), 11.6, 35, 15.))
+    self.assertEqual(self.votes.add(P.PlateRead(25, .9, False, far), 11.9, 35, 15.)[0], 25)
+    self.votes.clear()
+    for t in (20., 20.4, 20.8):
+      self.votes.add(P.PlateRead(75, .9, False, near), t, 75, 25.)
+    for t in (21.2, 21.6):  # the same size: the same sign, read differently
+      self.assertIsNone(self.votes.add(P.PlateRead(70, .9, False, near), t, 75, 25.))
+
+  def test_faint_looks_do_not_stop_clear_ones(self):
+    for t in (10., 10.4):
+      self.assertIsNone(self.votes.add(P.PlateRead(60, .7, False, BOX, True), t, 70, 25.))
+    self.assertIsNone(self.votes.add(P.PlateRead(65, .85, False, BOX), 10.8, 70, 25.))
+    self.assertEqual(self.votes.add(P.PlateRead(65, .85, False, BOX), 11.2, 70, 25.)[0], 65)
+
 
 class TestCore(unittest.TestCase):
   def core(self, metric=False):
@@ -174,6 +206,14 @@ class TestCore(unittest.TestCase):
     self.assertLessEqual(core.last_detection_at, 5. + P.VIEW_MAX_S)
     self.look(core, 60., None)
     self.assertEqual(core.last_detection_at, 60.)
+
+  def test_faster_looks_last_longer_only_when_moving_after_dark(self):
+    for dark, v_ego, longest in ((True, 30., P.VIEW_MAX_DARK_S), (True, 0., P.VIEW_MAX_S), (True, None, P.VIEW_MAX_S), (False, 30., P.VIEW_MAX_S)):
+      core = self.core()
+      core.dark, core.v_ego = dark, v_ego
+      for i in range(80):
+        self.look(core, 5. + i / 2, None)
+      self.assertEqual(core.last_detection_at, 5. + longest)
 
   def test_a_new_number_asks_for_a_second_look_but_not_forever(self):
     core, weak = self.core(), P.PlateRead(60, .95, False, BOX)
@@ -271,6 +311,41 @@ class TestCore(unittest.TestCase):
     self.assertEqual(P.lit_neighbors(image, BOX), (True, False))
     image[62:100, 100:130] = (20, 12, 58)  # the red panel above a reduced limit
     self.assertEqual(P.lit_neighbors(image, BOX), (False, False))
+
+  def test_a_number_seen_in_plain_darkness_does_not_reject_a_25(self):
+    core, image = self.core(), np.full((240, 240, 3), 12, np.uint8)
+    image[100:138, 100:130] = 150
+    core.night_net = object()
+
+    def scores(crop):
+      return self.night_scores(25, .98) if crop[len(crop) // 2, len(crop[0]) // 2, 0] == 150 else self.night_scores(35, .7)
+    with patch.object(core, '_night_scores', side_effect=scores):  # route 1b, 87:22
+      self.assertEqual(core._read_plate(image, BOX, True).speed, 25)
+      image[138:180, 100:130] = 140  # a real plate below that says 35
+      self.assertIsNone(core._read_plate(image, BOX, True))
+
+  def test_tan_plate_at_dusk_is_read_by_the_night_reader_only(self):
+    core, tan, yellow = self.core(), (110, 160, 200), (20, 160, 230)
+    core.night_net = object()
+    with patch.object(core, '_classify_speed_limit_from_model', return_value=(70, .99)) as day, \
+         patch.object(core, '_night_scores') as night:
+      for sky, plate, certainty, expected in ((90, tan, .97, 75), (90, tan, .82, None), (90, yellow, .97, None), (140, tan, .97, None)):
+        night.side_effect = lambda c, p=plate, q=certainty: self.night_scores(75 if tuple(c[2, len(c[0]) // 2]) == p else 0, q)
+        image, box = np.full((300, 300, 3), sky, np.uint8), (100, 80, 140, 130)
+        image[70:140, 90:150] = plate
+        image[100:122, 107:133:2] = np.array(plate) // 4
+        read = core._read_plates(image, [(.8, 0, box)])
+        self.assertEqual(read and read.speed, expected, (sky, plate, certainty))
+        self.assertEqual(core.dark, sky < P.DUSK_BRIGHTNESS)
+      day.assert_not_called()
+
+  def test_small_plate_at_night_needs_the_night_certainty_only(self):
+    core = self.core()
+    core.night_net = object()
+    image, box = np.zeros((300, 300, 3), np.uint8), (100, 80, 120, 105)
+    image[80:105, 100:120] = 200
+    with patch.object(core, '_night_scores', side_effect=lambda c: self.night_scores(70, .86)):
+      self.assertEqual(core._read_plate(image, box, True).speed, 70)
 
   def test_night_model_reads_a_drawn_sign_as_a_probability(self):
     core = self.core()

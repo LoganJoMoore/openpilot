@@ -26,6 +26,7 @@ FOLLOWUP_WINDOW_NS = 2_000_000_000
 FOLLOWUP_COOLDOWN_DIVISOR = 2
 FOLLOWUP_MAX_COOLDOWN_NS = 1_000_000_000  # a look that took 0.4 s
 GPU_INTERVAL_NS = 400_000_000  # replayed drives: looking more often starts to read wrong signs at night
+GPU_DARK_FOLLOWUP_INTERVAL_NS = 150_000_000
 COEXISTENCE_INTERVAL_NS = 800_000_000
 COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 # Retain a cooldown even when processing reaches the result-age budget.
@@ -41,21 +42,27 @@ def _requested_tasks(params) -> tuple[bool, bool]:
 
 
 def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, now_ns: int,
-                           *, coexistence: bool = False, confirming: bool = False) -> int:
+                           *, coexistence: bool = False, confirming: bool = False, dark: bool = False) -> int:
   # Original Dom follow-up after a usable candidate, still bounded by measured
   # processing cost. Holding a published sign alone does not renew this window.
   followup = last_detection_ns > 0 and 0 <= now_ns - last_detection_ns < FOLLOWUP_WINDOW_NS
   if followup and processing_interval_ns <= FOLLOWUP_MAX_COOLDOWN_NS:
     # A sign is in view for only a few seconds: rest less, unless the CPU is overloaded.
     processing_interval_ns //= FOLLOWUP_COOLDOWN_DIVISOR
-  if followup and confirming:
+  if followup and (confirming or dark):
+    # A sign is readable for a second or two after dark. The reader ends this after a while with plates in view.
     # A number was read but needs a second look, and resting after a slow look would outlast the sign.
     processing_interval_ns = 0
   interval = max(processing_interval_ns, FOLLOWUP_INFERENCE_INTERVAL_NS if followup else INFERENCE_INTERVAL_NS)
-  if coexistence:
+  if coexistence and not (followup and dark):
     floor = COEXISTENCE_FOLLOWUP_INTERVAL_NS if followup else COEXISTENCE_INTERVAL_NS
     return max(interval, floor)
   return interval
+
+
+def _gpu_interval_ns(core, now_ns: int) -> int:
+  sign_near = 0 <= now_ns - int(core.last_detection_at * 1e9) < FOLLOWUP_WINDOW_NS
+  return GPU_DARK_FOLLOWUP_INTERVAL_NS if core.dark and sign_near else GPU_INTERVAL_NS
 
 
 def _processing_cost_ns(look_ns: int, cpu_ns: int, gpu) -> int:
@@ -382,9 +389,9 @@ def main() -> None:
                        abs(admission_offset_ns - last_clock_offset_ns) <= MAX_PAIR_SKEW_NS)
       inference_interval_ns = _inference_interval_ns(
         processing_interval_ns, int(core.last_detection_at * 1e9), admission_pair[0],
-        coexistence=coexistence, confirming=core.confirming)
+        coexistence=coexistence, confirming=core.confirming, dark=core.dark)
       if gpu is not None and gpu.gate.open():
-        inference_interval_ns = max(inference_interval_ns, GPU_INTERVAL_NS)
+        inference_interval_ns = max(inference_interval_ns, _gpu_interval_ns(core, admission_pair[0]))
       if offset_stable and admission_pair[0] - last_inference_ns < inference_interval_ns:
         del buffer_info
         # Camera/model liveness is separate from costly sign inference. Keep
@@ -452,9 +459,9 @@ def main() -> None:
         processing_interval_ns = 0
       last_clock_offset_ns = offset_ns
       inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0],
-                                                   coexistence=coexistence, confirming=core.confirming)
+                                                   coexistence=coexistence, confirming=core.confirming, dark=core.dark)
       if gpu is not None and gpu.gate.open():
-        inference_interval_ns = max(inference_interval_ns, GPU_INTERVAL_NS)
+        inference_interval_ns = max(inference_interval_ns, _gpu_interval_ns(core, pair[0]))
       if pair[0] - last_inference_ns < inference_interval_ns:
         continue
       # Budget camera conversion together with inference, as in the original Dom loop.
