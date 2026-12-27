@@ -122,7 +122,8 @@ DESCRIPTIONS = {
   'CurveSpeedControllerNoLead': 'Pauses curve-speed adjustments while following a lead vehicle.',
   'ShowCSCStatus': 'Shows when Curve Speed Controller is adjusting speed on the driving screen.',
   'curve_reset': 'Deletes saved cornering learning so Curve Speed Controller can learn your preferences again.',
-  'SpeedLimitController': 'Follows accepted limits plus offsets up to SET speed. Missing data uses the previous accepted limit.',
+  'SpeedLimitController': ('On the CR-V, each new limit moves SET to the limit plus your offset, and a SET you choose stays until the next new limit. ' +
+                           'Other cars follow the limit plus offset up to SET. If no new limit is read, the last one stays in use.'),
   'SLCOnEngage': ('Starts software cruise SET at the SLC limit plus offset. ' +
                   'A limit accepted this session remains available during data gaps. Previous-drive history does not initialize SET. ' +
                   'RES restores the previous SET. Redneck Cruise lowers the new SET only when a current limit is available.'),

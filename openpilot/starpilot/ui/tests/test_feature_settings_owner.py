@@ -655,6 +655,18 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
     self.assertTrue(self.owner.apply(request))
     self.assertTrue(self.params.get_bool('SLCWheelOverride'))
 
+  def test_cr_v_speed_limit_page_describes_set_and_has_no_override_settings(self):
+    from opendbc.car.structs import car
+    from openpilot.starpilot.galaxy.setting_descriptions import description
+    cp = car.CarParams(brand='honda', carFingerprint='HONDA_CRV_5G', openpilotLongitudinalControl=True, pcmCruise=False)
+    self.owner.vehicle_params = lambda: cp
+    state = self.owner.snapshot('slc', parked=True, system_long=True, lateral_context=True, metric=False)
+    rows = {row.key: row for row in state.rows}
+    self.assertFalse({'SLCOverrideMode', 'SLCWheelOverride'} & rows.keys())
+    self.assertTrue({'SLCOnEngage', 'SLCConfirmation', 'SLCPriority1'} <= rows.keys())
+    self.assertIn('Each new limit moves SET', rows['SpeedLimitController'].reason)
+    self.assertIn('each new limit moves SET', description(rows['SpeedLimitController']))
+
   def test_limit_sign_preference_needs_parked_authority_not_long_control_or_vehicle(self):
     self.fingerprint = None
     self.owner = FeatureSettingsOwner(self.params, lambda group: self.allowed and group == "preferences",

@@ -56,6 +56,7 @@ from openpilot.starpilot.ui.vehicle_feature_rows import vehicle_rows
 from openpilot.starpilot.ui.feature_settings_state import (
   FeaturePage, FeatureRow, FeatureSettingsRequest, FeatureSettingsState, SettingLevel, SLC_CONFIRM_ACTIONS, SLC_OFFSET_KEYS, TORQUE_CONFIRM_ACTIONS,
 )
+from openpilot.starpilot.speed_limits import honda_set_speed
 from openpilot.starpilot.speed_limits.offset_document import MPH_TO_MPS
 from openpilot.starpilot.speed_limits.runtime_settings import (
   ADVANCE_BYTES, ADVANCE_KEYS, CONFIRMATION_CHOICES,
@@ -1309,6 +1310,8 @@ class FeatureSettingsOwner:
       allowed = configurable and system_long
       offsets_ready, offset_rows = self.slc_offsets.rows(allowed, repair_allowed=parked and allowed)
       control, _, _ = self._value("SpeedLimitController")
+      # On the CR-V the accelerator never changes SET and the buttons always can, so neither override setting applies.
+      follows_set = cp is not None and honda_set_speed.selected(cp)
       if self.vehicle_params() is None:
         control_reason = "Select or connect a vehicle to configure speed control"
       elif not slc_available:
@@ -1320,7 +1323,8 @@ class FeatureSettingsOwner:
       elif not offsets_ready:
         control_reason = "Repair invalid saved speed-limit offsets or units before enabling control"
       else:
-        control_reason = "Follow accepted limits plus offsets, up to your SET speed"
+        control_reason = ("Each new limit moves SET to the limit plus your offset. A SET you choose stays until the next new limit"
+                          if follows_set else "Follow accepted limits plus offsets, up to your SET speed")
       control_row = self._bool_row("SpeedLimitController", "Speed Limit Controller",
                                    allowed and (offsets_ready or control == "1"), reason=control_reason)
       rows.append(replace(control_row, reason=control_reason) if control_row.choices else control_row)
@@ -1330,8 +1334,8 @@ class FeatureSettingsOwner:
                                    if button_cruise else "Start SET at the SLC limit plus offset. RES restores your previous SET"))
       rows.append(self._bool_row("ShowSpeedLimits", "Show speed limit signs", self.authority("preferences"),
                                  reason="Display signs independently of Speed Limit Controller; does not change cruise speed"))
-      rows.extend(policy_rows(self._value, self._readable, allowed=allowed))
-      if cp is not None and not cp.pcmCruise:
+      rows.extend(policy_rows(self._value, self._readable, allowed=allowed, accelerator_override=not follows_set))
+      if cp is not None and not cp.pcmCruise and not follows_set:
         rows.append(self._bool_row(WHEEL_OVERRIDE_KEY, "Override speed limit with +", allowed and control == "1",
                                    reason="Press + to raise SET past the adjusted limit and use your new SET speed."))
       source_capability = self._source_capability()

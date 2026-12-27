@@ -18,7 +18,7 @@ commands and checks as the Tesla rule below. It is on whenever Speed Limit Contr
 - Each newly accepted limit writes SET to the limit plus offset, up or down. No planner cap is published.
 - A SET the driver chooses with the buttons holds until the next new limit, higher or lower.
 - Adoption timing, **Confirm limits**, **Match Speed Limit on Engage** and RES work as they do on other cars.
-- The accelerator never changes SET, so the **After an accelerator override** choice and the wheel override do nothing here.
+- The accelerator never changes SET, so the **After an accelerator override** and **Override speed limit with +** settings are not shown.
 
 ## Tesla set-speed rule
 
