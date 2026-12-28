@@ -132,11 +132,25 @@ def test_a_new_farther_lead_drops_the_old_range_at_once():
   assert out[2] < 21.0 and out[4] == pytest.approx(55.0, abs=0.5)  # 0.2 s: the list point and vision agree on another car
 
 
-@pytest.mark.parametrize('point,vision,radar', [(55.0, 20.0, True), (19.0, 54.0, True), (40.0, 60.0, True), (55.0, None, True), (55.0, 54.0, False)])
+@pytest.mark.parametrize('point,vision,radar', [(55.0, 20.0, True), (19.0, 54.0, True), (40.0, 60.0, True), (55.0, None, True)])
 def test_without_both_cameras_agreeing_the_old_range_is_kept(point, vision, radar):
   lr = LeadRange()
   run(lr, 2.0, d=19.0, point=19.0, vision=20.0)
   assert run(lr, 0.5, d=point, point=point, vision=vision, radar=radar)[-1] < 23.0
+
+
+def test_camera_only_lead_far_beyond_the_old_range_drops_it():
+  """Route 3a 14:45: the car ahead turned off, the next one 98 m away was only seen by the camera, 29 m was kept."""
+  lr = LeadRange()
+  run(lr, 2.0, d=29.0, point=29.0, vision=30.0)
+  out = run(lr, 0.8, d=98.0, point=None, vision=98.0, radar=False)
+  assert out[5] < 32.0 and out[9] == pytest.approx(98.0, abs=0.5)  # after 0.4 s
+
+
+def test_camera_only_lead_keeps_the_old_range_while_xcp_still_sees_that_car():
+  lr = LeadRange()
+  run(lr, 2.0, d=29.0, point=29.0, vision=30.0)
+  assert run(lr, 0.8, d=98.0, point=None, vision=98.0, radar=False, targets=[target(1, 30.0)])[-1] < 36.0
 
 
 def test_non_finite_input_passes_the_lead_through_and_resets():

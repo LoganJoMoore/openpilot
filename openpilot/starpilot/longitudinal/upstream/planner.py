@@ -24,7 +24,7 @@ from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollD
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
-from openpilot.starpilot.longitudinal.lead_comfort import NewFarLead, far_lead_floor, near_lead_cap
+from openpilot.starpilot.longitudinal.lead_comfort import CameraCheck, NewFarLead, far_lead_floor, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake
 from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness,
                                                                TurnedOff, gas_cap, gentle_brake)
@@ -102,6 +102,7 @@ class LongitudinalPlanner:
     enhancement = HondaBoschALongEnhancement(CP, dt)
     self.bosch_a_long = enhancement if enhancement.stock_feel else None
     self.new_far_lead = NewFarLead(dt) if self.bosch_a_long is not None else None  # lead_comfort.py
+    self.camera_check = CameraCheck(dt) if self.bosch_a_long is not None else None
     # Bosch-A brake release smoothing + short plan read-ahead (always on for Bosch-A Hondas; bosch_a_release.py).
     from openpilot.starpilot.longitudinal.bosch_a_release import BoschARelease
     self.bosch_a_release = BoschARelease(CP, dt)
@@ -310,6 +311,13 @@ class LongitudinalPlanner:
         leads, float(lead_a), float(unboosted_e2e), v_ego,
         float(np.interp(float(leads[0].dRel) + RADAR_TO_CAMERA, path.x, path.y)) if len(path.x) and len(path.x) == len(path.y) else None,
         float(model_leads[0].prob) if seen else None, float(model_leads[0].x[0]) - RADAR_TO_CAMERA if seen else None, camera_v,
+        reset=bool(reset_state or self.fcw or output_should_stop_mpc or sm['carState'].standstill or
+                   not sm['selfdriveState'].experimentalMode))
+    if self.camera_check is not None:  # the radar's lead slows, the camera's does not (lead_comfort.py)
+      sees = len(model_leads) > 0 and len(model_leads[0].x) > 0 and len(model_leads[0].a) > 0 and camera_v is not None
+      lead_a = self.camera_check.update(
+        leads, float(lead_a), float(unboosted_e2e), v_ego,
+        (float(model_leads[0].prob), float(model_leads[0].x[0]) - RADAR_TO_CAMERA, camera_v, float(model_leads[0].a[0])) if sees else None,
         reset=bool(reset_state or self.fcw or output_should_stop_mpc or sm['carState'].standstill or
                    not sm['selfdriveState'].experimentalMode))
     candidates = [(lead_a, self.mpc.source, output_should_stop_mpc),

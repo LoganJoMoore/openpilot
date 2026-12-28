@@ -102,3 +102,78 @@ def test_cruise_trim_is_bounded_and_resets():
   trim.trim = .5
   assert trim.update(32., 28.8, 0., allowed=False, cruising=True) == 0.0   # disengaged, pedal, or a speed limit in charge
   assert trim.update(32., 10.0, 0., allowed=True, cruising=True) == 0.0    # low speed
+
+
+# --- CameraCheck ---
+
+DT = 0.05
+V = 21.5  # 48 mph
+
+
+def check(radar_v, camera_v, *, d=42.0, a=0.0, camera_a=0.0, moves=False, target=-2.3, model=0.0, prob=0.98, v_ego=V, radar=True, camera_d=None, n=30):
+  """1.5 s of agreement, then n frames of the given radar and camera speeds; moves: the radar's distance follows its speed."""
+  c, out = lc.CameraCheck(DT), []
+  for _ in range(30):
+    c.update((lead(d, v_ego), None), 0.0, 0.0, v_ego, (prob, d, v_ego, 0.0))
+  cam_d = d
+  for i in range(n):
+    vr, vc = radar_v(i) if callable(radar_v) else radar_v, camera_v(i) if callable(camera_v) else camera_v
+    d += ((vr if moves else vc) - v_ego) * DT
+    cam_d += (vc - v_ego) * DT
+    out.append(c.update((lead(d, vr, a, radar), None), target, model, v_ego, (prob, camera_d or cam_d, vc, camera_a)))
+  return out
+
+
+def test_radar_misread_of_a_steady_lead_brakes_little():
+  out = check(17.0, V)
+  assert min(out) == pytest.approx(-lc.CHECK_EXTRA, abs=0.02)
+
+
+def test_the_models_own_braking_is_kept():
+  assert min(check(17.0, V, model=-1.0)) == pytest.approx(-1.0 - lc.CHECK_EXTRA, abs=0.02)
+
+
+def test_a_lasting_disagreement_gets_the_full_brake():
+  out = check(17.0, V, n=80)
+  assert out[-1] == -2.3 and min(out[:round(lc.CHECK_S / DT) - 1]) > -0.5
+
+
+def test_distance_that_shrinks_as_the_radar_speed_says_is_a_real_slowdown():
+  out = check(lambda i: V - 0.25 * i, V, a=-5.0, moves=True, n=40)  # the camera misses a hard stop
+  assert out[20:] == [-2.3] * 20  # within 1 s
+
+
+@pytest.mark.parametrize('kw', [
+  {'camera_a': -1.0},                 # the camera sees it brake too
+  {'prob': 0.8},                      # not sure of the car
+  {'d': 18.0},                        # close
+  {'radar': False},
+  {'v_ego': 7.0, 'camera_v': 7.0, 'radar_v': 3.0},  # low speed
+  {'camera_d': 70.0},                 # another car
+  {'camera_v': float('nan')},
+  {'radar_v': V - 1.0},               # no disagreement
+])
+def test_every_other_case_keeps_the_brake(kw):
+  assert check(**{'radar_v': 17.0, 'camera_v': V, **kw}) == [-2.3] * 30
+
+
+def test_camera_that_sees_the_lead_slow_gives_the_full_brake():
+  out = check(17.0, lambda i: V - 0.2 * i)  # 4 m/s^2, its accel output still at 0
+  assert out[7:] == [-2.3] * 23  # within 0.35 s
+
+
+def test_second_radar_lead_elsewhere_and_reset_keep_the_brake():
+  c = lc.CameraCheck(DT)
+  for _ in range(30):
+    c.update((lead(42.0, V), None), 0.0, 0.0, V, (0.98, 42.0, V, 0.0))
+  assert c.update((lead(42.0, 17.0), lead(25.0, 17.0)), -2.3, 0.0, V, (0.98, 42.0, V, 0.0)) == -2.3
+  assert c.update((lead(42.0, 17.0), None), -2.3, 0.0, V, (0.98, 42.0, V, 0.0)) > -0.5
+  assert c.update((lead(42.0, 17.0), None), -2.3, 0.0, V, (0.98, 42.0, V, 0.0), reset=True) == -2.3
+  assert c.update((lead(42.0, 17.0), None), -2.3, 0.0, V, None) == -2.3
+
+
+def test_camera_check_never_brakes_harder_and_never_adds_gas():
+  for target in (-3.5, -1.0, -0.2, 0.0, 0.5):
+    for model in (-3.0, 0.0, 1.5):
+      for out in (check(vr, V, target=target, model=model, d=d) for vr in (5.0, 15.0, 19.0) for d in (15.0, 40.0, 90.0)):
+        assert all(target <= x <= max(target, 0.0) for x in out)
