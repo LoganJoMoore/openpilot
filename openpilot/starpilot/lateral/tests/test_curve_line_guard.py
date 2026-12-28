@@ -76,9 +76,34 @@ def test_never_wants_more_than_the_middle_of_a_narrow_lane():
 def test_fades_out_when_the_driver_steers_or_the_lines_are_lost(lost):
   guard, k = CurveLineGuard(), 2.5 / V ** 2
   before = run(guard, model(), k)[-1]
-  out = run(guard, model(prob=(0.0, 0.0)) if lost else model(), k, start=40, paused=not lost)
+  out = run(guard, model(prob=(0.0, 0.0)) if lost else model(), k, frames=160 if lost else 40, start=40, paused=not lost)
   assert max(abs(np.diff([before, *out]))) * V ** 2 <= MAX_JERK * 0.01 + 1e-9
   assert out[-1] == pytest.approx(k, abs=1e-5)
+
+
+@pytest.mark.parametrize('flicker', ({'std': (0.4, 0.1)}, {'prob': (0.35, 0.9)}))
+def test_a_flickering_line_does_not_shake_the_wheel(flicker):
+  """Route 3a 12:41: the inside line jumped around the limit, the push went on and off by up to 1 m/s^2 each time."""
+  guard, k, out = CurveLineGuard(), 2.5 / V ** 2, []
+  for i in range(0, 200, 8):
+    out += run(guard, model(), k, frames=4, start=i) + run(guard, model(**flicker), k, frames=4, start=i + 4)
+  added = [(c - k) * V ** 2 for c in out[500:]]
+  assert max(added) < -0.2
+  assert max(added) - min(added) < 0.25
+
+
+def test_a_line_that_shows_up_is_not_trusted_at_once():
+  guard, k = CurveLineGuard(), 2.5 / V ** 2
+  run(guard, model(prob=(0.1, 0.9)), k)
+  added = [(k - c) * V ** 2 for c in run(guard, model(inner=0.0), k, start=40)]
+  assert added[49] < 0.4 < 0.8 < added[-1]
+
+
+def test_the_push_is_let_go_slowly_while_the_line_is_clear():
+  guard, k = CurveLineGuard(), 2.5 / V ** 2
+  before = run(guard, model(inner=1.0), k)[-1] - k
+  assert before < 0.0
+  assert (run(guard, model(inner=1.4), k, frames=10, start=40)[-1] - k) / before > 0.6
 
 
 def test_disengaging_resets():
@@ -97,20 +122,20 @@ def test_steers_back_in_near_the_outside_line_but_only_after_a_push():
   run(guard, model(inner=1.8), 2.5 / V ** 2, start=40, frames=20)
   out = run(guard, wide, k, start=60)
   assert 0.1 < (out[-1] - k) * V ** 2 <= MAX_RETURN_ACCEL
-  assert run(guard, wide, k, start=100, frames=200)[-1] == pytest.approx(k, abs=1e-6)
+  assert run(guard, wide, k, start=100, frames=400)[-1] == pytest.approx(k, abs=1e-6)
 
 
 def test_never_steers_past_straight():
   guard = CurveLineGuard()
-  run(guard, model(inner=0.0), 2.5 / V ** 2)
+  run(guard, model(inner=0.0), 2.5 / V ** 2, frames=80)
   assert guard.accel < -1.0
-  assert guard.update(model(inner=0.0), 40, 0.5 / V ** 2, V, 0.01, active=True) == 0.0
+  assert guard.update(model(inner=0.0), 80, 0.5 / V ** 2, V, 0.01, active=True) == 0.0
 
 
 def test_does_not_add_up_with_lane_centering():
   k = 2.5 / V ** 2
-  alone = run(CurveLineGuard(), model(inner=1.0), k)[-1]
-  shared = run(CurveLineGuard(), model(inner=1.0), k, centering=-0.1 / V ** 2)[-1]
+  alone = run(CurveLineGuard(), model(inner=1.0), k, frames=120)[-1]
+  shared = run(CurveLineGuard(), model(inner=1.0), k, frames=120, centering=-0.1 / V ** 2)[-1]
   assert shared - alone == pytest.approx(0.1 / V ** 2, abs=1e-6)
 
 
