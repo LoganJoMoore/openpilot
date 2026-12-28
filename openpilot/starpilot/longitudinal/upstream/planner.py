@@ -26,7 +26,8 @@ from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follo
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake
-from openpilot.starpilot.longitudinal.lead_reaction import CHANGING, LaneChangeBrake, Launch, PlanSmoothness, TurnedOff, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness,
+                                                               TurnedOff, gas_cap, gentle_brake)
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -110,6 +111,7 @@ class LongitudinalPlanner:
     self.launch = Launch(dt)
     self.lane_change_brake = LaneChangeBrake(dt)
     self.turned_off = TurnedOff(dt)
+    self.leaving_lead = LeavingLead(dt)
     self.curve_brake = CurveBrake(self.pedal_smoothing.enabled, dt)  # slower into curves, no boost toward them (curve_brake.py)
     # Bosch-A stop hold + no gas inside the stop gap (always on for Bosch-A Hondas with the radar; bosch_a_stop_gap.py).
     from openpilot.starpilot.longitudinal.bosch_a_stop_gap import BoschAStopGap
@@ -297,6 +299,13 @@ class LongitudinalPlanner:
                                       float(model_leads[0].x[0]) - RADAR_TO_CAMERA if seen else None,
                                       reset=bool(reset_state or self.fcw or output_should_stop_mpc or sm['carState'].standstill or
                                                  not sm['selfdriveState'].experimentalMode))
+      path = sm['modelV2'].position
+      lead_a = self.leaving_lead.update(
+        leads, float(lead_a), float(unboosted_e2e), v_ego,
+        float(np.interp(float(leads[0].dRel) + RADAR_TO_CAMERA, path.x, path.y)) if len(path.x) and len(path.x) == len(path.y) else None,
+        float(model_leads[0].prob) if seen else None, float(model_leads[0].x[0]) - RADAR_TO_CAMERA if seen else None, camera_v,
+        reset=bool(reset_state or self.fcw or output_should_stop_mpc or sm['carState'].standstill or
+                   not sm['selfdriveState'].experimentalMode))
     candidates = [(lead_a, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     if sm['selfdriveState'].experimentalMode:
@@ -321,7 +330,8 @@ class LongitudinalPlanner:
     if self.bosch_a_long is not None and self.bosch_a_long.stock_feel and not reset_state:
       output_a_target = near_lead_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego)
     launching = self.launch.update(leads, v_ego, t_follow, reset=bool(reset_state))
-    if self.pedal_smoothing.enabled and not (reset_state or launching):  # ease off the gas before the car is faster than the lead (lead_reaction.py)
+    # ease off the gas before the car is faster than the lead (lead_reaction.py)
+    if self.pedal_smoothing.enabled and not (reset_state or launching or self.leaving_lead.free):
       output_a_target = gas_cap(leads, float(output_a_target), v_ego, t_follow,
                                 bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker), model_leads)
     if self.bosch_a_long is not None:
@@ -330,11 +340,12 @@ class LongitudinalPlanner:
         target=float(output_a_target), v_ego=v_ego, stopping=bool(self.output_should_stop),
         standstill=bool(sm['carState'].standstill), reset_state=bool(reset_state), fcw=bool(self.fcw))
     output_a_target = self.bosch_a_release.smooth(float(a_prev), float(output_a_target),
-                                                 reset=bool(reset_state or sm['carState'].standstill))
+                                                 reset=bool(reset_state or sm['carState'].standstill),
+                                                 fast_jerk=LEAVE_JERK if self.leaving_lead.active else None)
     output_a_target = self.pedal_smoothing.limit_rise(float(a_prev), float(output_a_target), v_ego,
                                                       bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker),
                                                       reset=bool(reset_state), standstill=bool(sm['carState'].standstill),
-                                                      turned_off=self.turned_off.quick_gas)
+                                                      turned_off=self.turned_off.quick_gas or self.leaving_lead.quick_gas)
     output_a_target, self.output_should_stop = self.bosch_a_stop_gap.step(
       lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, target=float(output_a_target),
       should_stop=bool(self.output_should_stop), v_ego=v_ego, standstill=bool(sm['carState'].standstill),

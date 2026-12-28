@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.starpilot.longitudinal import lead_reaction as lr
-from openpilot.starpilot.longitudinal.lead_reaction import GAS_FLOOR, LaneChangeBrake, Launch, PlanSmoothness, TurnedOff, brake_need, close_s, closing_speed, expected_gain, gas_cap, gentle_brake
+from openpilot.starpilot.longitudinal.lead_reaction import (GAS_FLOOR, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness, TurnedOff, brake_need,
+                                                               close_s, closing_speed, expected_gain, gas_cap, gentle_brake)
 
 T_FOLLOW = 1.25
 V = 20.0
@@ -352,3 +353,67 @@ def test_the_upstream_planner_uses_the_turned_off_rule_on_the_lead_candidate():
   src = inspect.getsource(planner.LongitudinalPlanner.update)
   assert src.index('self.lane_change_brake.update(') < src.index('self.turned_off.update(') < src.index('candidates = [')
   assert 'turned_off=self.turned_off.quick_gas' in src
+
+
+def slide(speed, target, model=0.4, seconds=2.0, v_ego=10.0, d=22.0, v_lead=5.5, a_lead=-1.5, prob=0.99, ahead=20.0, camera_v=None, path=0.0,
+          start=0.0, second=NONE, rule=None):
+  """The rule after `seconds` with the lead moving sideways at `speed` m/s and the camera on a car `ahead` m farther."""
+  rule, out = rule or LeavingLead(), target
+  for i in range(round(seconds / lr.DT_MDL)):
+    first = SimpleNamespace(present=True, dRel=d, vLead=v_lead, aLeadK=a_lead, vRel=v_lead - v_ego,
+                            yRel=-(start + speed * i * lr.DT_MDL + path), radarTrackId=7)
+    out = rule.update((first, second), target, model, v_ego, path, prob, d + ahead, v_ego if camera_v is None else camera_v)
+  return rule, out
+
+
+def test_a_braking_car_that_slides_out_of_our_path_needs_no_hard_braking():
+  """Route 37 17:31: 22 m behind a car that brakes for its turn; TurnedOff gives up because it brakes, the camera and the radar both see it go."""
+  for side in (-1.0, 1.0):
+    rule, out = slide(0.8 * side, -1.5, seconds=1.2)
+    assert rule.active and rule.quick_gas and out > -0.3
+
+
+def test_leaving_needs_both_the_camera_and_the_radar():
+  assert slide(0.0, -1.5)[1] == -1.5                             # not moving sideways: the camera may have lost it
+  assert slide(0.8, -1.5, ahead=0.5)[1] == -1.5                  # the camera still has it
+  assert slide(0.0, -1.5, start=1.2)[1] == -1.5                  # off the middle, but not moving
+  assert slide(-0.8, -1.5, start=2.0, seconds=1.5)[1] == -1.5    # moving in, not out
+  assert slide(0.35, -1.5, seconds=2.0)[1] == -1.5               # wandering in its lane
+  assert slide(0.0, -1.5, path=3.0)[1] == -1.5                   # only our path bends
+
+
+def test_leaving_never_goes_past_the_planner_or_the_model():
+  for d in (6.0, 12.0, 22.0, 45.0):
+    for a_lead in (-4.0, -1.0, 0.0):
+      for target in (-3.5, -1.0, 0.0, 0.6):
+        for model in (-1.0, 0.0, 0.5):
+          out = slide(0.8, target, model=model, d=d, a_lead=a_lead, seconds=1.2)[1]
+          assert target <= out <= max(target, 0.0, model)
+
+
+def test_leaving_keeps_braking_when_there_is_no_room_or_another_car():
+  assert slide(0.8, -3.0, d=7.0, a_lead=-4.0, seconds=1.0)[1] < -2.0
+  assert slide(0.8, -1.5, camera_v=2.0, ahead=8.0, seconds=1.2)[1] == -1.5  # the next car is slow
+  other = SimpleNamespace(present=True, dRel=40.0, vLead=5.0, aLeadK=0.0, vRel=-5.0, yRel=0.0, radarTrackId=9)
+  assert slide(0.8, -1.5, second=other, seconds=1.2)[1] == -1.5
+
+
+def test_leaving_ends_for_a_car_the_radar_keeps():
+  rule, out = slide(0.8, -1.5, seconds=1.2)
+  rule, out = slide(0.0, -1.5, start=1.0, seconds=lr.LEAVE_LEFT_S[1] + lr.LEAVE_LATE_S, rule=rule)
+  assert out == -1.5 and not rule.active
+
+
+def test_highway_gas_needs_a_comfortable_gap():
+  near = slide(1.0, -0.8, v_ego=24.0, v_lead=23.0, a_lead=0.0, d=22.0, seconds=1.2)
+  far = slide(1.0, -0.8, v_ego=24.0, v_lead=24.0, a_lead=0.0, d=35.0, seconds=1.2)
+  assert near[0].active and not near[0].free and near[1] <= 0.0
+  assert far[0].free and far[1] == pytest.approx(0.4)
+
+
+def test_a_highway_car_that_brakes_hard_keeps_the_planners_braking():
+  """With the camera blind a car that wobbles in its lane looks like one that leaves; at speed its hard braking ends the rule (made-up crashes)."""
+  easy = {'v_ego': 27.0, 'v_lead': 24.0, 'd': 45.0, 'ahead': 30.0, 'prob': 0.0, 'seconds': 1.2}
+  assert slide(0.8, -1.0, a_lead=0.0, **easy)[0].active
+  rule, out = slide(0.8, -3.5, a_lead=-4.0, **easy)
+  assert out == -3.5 and not rule.active

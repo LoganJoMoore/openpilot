@@ -1,7 +1,7 @@
 """Smoother following behind a lead (verified Bosch-A Hondas, upstream planner).
 
 The planner copies the lead's speed 2-5 s late, passes it and then corrects the other way: gas, brake, gas (routes 29 6:54, 2d 23:42, 43:33,
-45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Five pieces:
+45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Six pieces:
 
 1. gas_cap: no more gas than brings the car to the lead's speed and closes the spare gap: gently while it is a little long, as fast as
    lifting off the gas can take back once it is far too long (closing_speed). It only lowers gas and never brakes. The lead's
@@ -11,6 +11,7 @@ The planner copies the lead's speed 2-5 s late, passes it and then corrects the 
 3. PlanSmoothness: a smoother lead plan while next to no braking is needed.
 4. LaneChangeBrake: no braking to win back the gap to the car being left in a lane change (route 2f 26:19: 65 -> 55 mph, then hard gas).
 5. TurnedOff: no braking for a car that has turned off the road, which the radar keeps 0.5-1 s longer than the camera (route 32 61:42, 2a 16:39).
+6. LeavingLead: the same at any speed for a car that is seen sliding out of our path: turning off, taking an exit (route 37 16:42, 30:03).
 
 2 and 3 stop within one cycle once brake_need says real braking is needed, the gap is short or the camera sees a slower lead. All are off
 below GAS_V_MPS[0] (stop and go). Simulation on logged drives and made-up hard brakes only, not road tested."""
@@ -80,6 +81,26 @@ TURN_ABORT = (0.7, 1.2)     # m/s^2 of brake_need: the rule in full up to the fi
                             # car the camera had lost but that was still there and braked was met with up to 1.2 m/s^2 harder braking)
 TURN_MAX_S = 1.2            # s; a car the radar keeps for longer gets the planner's own braking again
 TURN_GAS_S = 2.0            # s after the rule was last on in which the gas may build faster (pedal_smoothing.TURN_JERK)
+
+# LeavingLead
+LEAVE_V_MPS = (3.0, 42.0)   # m/s; only between these speeds
+LEAVE_MAX_D = 70.0          # m; only for a car this near
+LEAVE_BEYOND = (6.0, 0.35)  # m, share of the range; the camera's lead this much farther than the radar's is another car ...
+LEAVE_SEEN_S = 0.1          # ... s of that before it counts
+LEAVE_LOOK_S = 1.5          # s; in this time the radar must have seen the car slide out ...
+LEAVE_SLID = ((0.3, 0.4), (0.35, 0.6))  # m; ... by the first, to at least the second off the middle of our path: in town, on the highway
+LEAVE_TOWN_V = (13.0, 18.0)  # m/s; town below the first, highway above the second
+LEAVE_JERK = 5.0            # m/s^3; the brake may let off this fast, the rate of a confirmed turn-off (bosch_a_ghost.FAST_JERK)
+LEAVE_RATE = (0.5, 0.4)     # s, m/s; its sideways speed is measured over the first and taken as at least the second
+LEAVE_BRISK = (0.5, 0.3)    # m/s; it must slide out at least this fast, in town and on the highway: slower is a car wandering in its lane
+LEAVE_CLEAR_M = 2.0         # m off the middle of our path where it is out of the way
+LEAVE_LEFT_S = (0.4, 1.5)   # s; least and most time until then
+LEAVE_KEEP = (0.3, 3.0)     # s, m; the gap that must be there until then
+LEAVE_GAS_KEEP = (0.8, 3.0)  # s, m; with this gap the car may already speed up again
+LEAVE_NEXT = (0.2, 0.5)     # m/s^2 of brake_need for the next car ahead: the rule in full up to the first, off from the second
+LEAVE_LATE_S = 0.5          # s; a car that is not gone this long after it should have been gets the planner's own braking again
+LEAVE_ABORT = ((3.0, 6.0), (0.7, 1.2))  # m/s^2 of brake_need, the rule in full up to the first, off from the second: in town, on the highway.
+                            # Cars brake hard for a turn in town; on the highway a car that brakes hard may be braking for something in our lane.
 
 
 def _ramp(x: float, zero: float, one: float) -> float:
@@ -279,6 +300,91 @@ class TurnedOff:
     if self.active:
       self.since_s = 0.0
     return target + weight * max(0.0, needed - target)
+
+
+class LeavingLead:
+  """The lead candidate for a car that is leaving our path. Two things must agree: the camera already looks past it, and the radar has seen it slide
+  out of our path. TurnedOff has only the first and so must stop as soon as the car looks like it needs braking, which a car slowing for its turn
+  always does. Kept is the braking that leaves LEAVE_KEEP until the car is out of the way; no gas before LEAVE_GAS_KEEP is there."""
+  def __init__(self, dt: float = DT_MDL):
+    self.dt = dt
+    self.since_s = math.inf
+    self._forget()
+
+  def _forget(self):
+    self.track = -1
+    self.d: float | None = None
+    self.offsets: list[float] = []  # m off the middle of our path, one per cycle
+    self.seen_s = 0.0
+    self.active_s = 0.0
+    self.left_s = 0.0    # s, from the start of the rule until the car should be gone
+    self.leaving = False
+    self.active = False
+    self.free = False    # active, and with room to speed up: gas_cap must not hold the car back for this lead either
+
+  @property
+  def quick_gas(self) -> bool:
+    return self.since_s <= TURN_GAS_S
+
+  def update(self, leads, target: float, model_accel: float, v_ego: float, path_y: float | None, camera_prob: float | None,
+             camera_d: float | None, camera_v: float | None, reset: bool = False) -> float:
+    """path_y: how far (m, right positive) our path has moved sideways at the lead's range; camera_d, camera_v: the camera's first lead."""
+    first, self.active, self.free = leads[0], False, False
+    self.since_s = math.inf if reset else self.since_s + self.dt
+    if (reset or not first.present or path_y is None or camera_prob is None or camera_d is None or
+        not LEAVE_V_MPS[0] < v_ego < LEAVE_V_MPS[1] or
+        not all(math.isfinite(float(x)) for x in (first.dRel, first.vLead, first.aLeadK, first.yRel, path_y, camera_d))):
+      self._forget()
+      return target
+    d, track = float(first.dRel), int(first.radarTrackId)
+    jumped = self.d is not None and abs(d - self.d) > max(CHANGE_JUMP[0], CHANGE_JUMP[1] * self.d)
+    # Once it is leaving, another echo at the same range is the same car: a car really in our path there would be the camera's lead.
+    if jumped or track < 0 or (track != self.track and not self.leaving):
+      self._forget()
+    self.d = d
+    if track < 0:
+      return target
+    if track == self.track or not self.offsets:
+      self.offsets = (self.offsets + [-float(first.yRel) - path_y])[-round(LEAVE_LOOK_S / self.dt) - 1:]
+      self.track = track
+    past = camera_prob < TURN_PROB or camera_d - d > max(LEAVE_BEYOND[0], LEAVE_BEYOND[1] * d)
+    self.seen_s = self.seen_s + self.dt if past else 0.0
+    if self.seen_s < LEAVE_SEEN_S - 1e-6:
+      self.leaving = False
+      self.active_s = self.left_s = 0.0
+      return target
+    side = math.copysign(1.0, self.offsets[-1])
+    off = [side * x for x in self.offsets]
+    highway = _ramp(v_ego, *LEAVE_TOWN_V)
+    grown, beyond = (a + highway * (b - a) for a, b in zip(*LEAVE_SLID, strict=True))
+    n = min(round(LEAVE_RATE[0] / self.dt), len(off) - 1)
+    rate = (off[-1] - off[-1 - n]) / (n * self.dt) if n else 0.0
+    brisk = rate >= LEAVE_BRISK[0] + highway * (LEAVE_BRISK[1] - LEAVE_BRISK[0])
+    self.leaving = self.leaving or (brisk and off[-1] >= beyond and off[-1] - min(off) >= grown)
+    if not self.leaving or model_accel <= target:
+      return target
+    self.active_s += self.dt
+    second = leads[1]
+    if d > LEAVE_MAX_D or (second.present and abs(float(second.dRel) - d) > CHANGE_JUMP[0]):
+      return target  # a second radar lead at another range is a car the plan may be braking for
+    abort = [a + highway * (b - a) for a, b in zip(*LEAVE_ABORT, strict=True)]
+    weight = 1.0 - _ramp(brake_need(first, v_ego), *abort)
+    if camera_prob >= TURN_PROB and camera_v is not None:
+      closing = max(0.0, v_ego - camera_v)
+      need = closing ** 2 / (2.0 * max(camera_d - (NEED_GAP[0] * camera_v + NEED_GAP[1]), 1.0))
+      weight *= 1.0 - _ramp(need, *LEAVE_NEXT)
+    left_s = min(max((LEAVE_CLEAR_M - off[-1]) / max(rate, LEAVE_RATE[1]), LEAVE_LEFT_S[0]), LEAVE_LEFT_S[1])
+    self.left_s = self.left_s or left_s
+    if self.active_s > self.left_s + LEAVE_LATE_S:
+      return target
+    room = d - max(0.0, v_ego - float(first.vLead)) * left_s - 0.5 * max(0.0, -float(first.aLeadK)) * left_s ** 2
+    short = LEAVE_KEEP[0] * v_ego + LEAVE_KEEP[1] - room
+    self.free = weight >= 1.0 and room >= LEAVE_GAS_KEEP[0] * v_ego + LEAVE_GAS_KEEP[1]
+    wanted = max(0.0, model_accel) if self.free else -2.0 * max(0.0, short) / left_s ** 2
+    self.active = weight > 0.0
+    if self.active:
+      self.since_s = 0.0
+    return target + weight * max(0.0, wanted - target)
 
 
 class PlanSmoothness:
