@@ -12,6 +12,7 @@ import os
 import stat
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from openpilot.starpilot.system.starport.network import (
   CONNECTION_ID, DEVICE_STATE_ACTIVATED, DEVICE_STATE_DISCONNECTED, NM_AP_IFACE, NM_DEVICE_IFACE, NM_IFACE, NM_PATH,
@@ -28,6 +29,9 @@ SCAN_GAP_S = 60.0     # between scans that found no saved network, doubling up t
 SCAN_GAP_MAX_S = 300.0
 RETRY_S = 60.0        # between joins that did not hold, doubling up to RETRY_MAX_S
 RETRY_MAX_S = 600.0
+FAST_CHECK_S = 2.0    # how often the fast scanner looks while disconnected
+FAST_SCAN_S = 10.0    # between the end of one scan and the next request; NetworkManager alone backs off to 120 s
+SAVED_CHECK_S = 60.0  # how often the saved networks are listed again
 
 
 def close_router(router) -> None:
@@ -175,6 +179,85 @@ class HomeWifiKeeper:
       except NetworkError:
         continue  # aged out meanwhile
     return visible
+
+
+class FastScanner:
+  """Scans every FAST_SCAN_S while no Wi-Fi is connected, parked or driving, so a phone hotspot is joined soon after it
+  is switched on. It only asks for scans: NetworkManager joins the saved network by itself once a scan shows it."""
+
+  def __init__(self, log: Callable[..., None], interface: str = "wlan0", lease: Callable[..., NetworkLease] = NetworkLease,
+               boottime: Callable[[], float] = _boottime, carrier: Callable[[], bool] | None = None):
+    self.log = log
+    self.interface = interface
+    self._boottime = boottime
+    self._carrier = carrier or self._read_carrier
+    self._reader = HomeWifiKeeper(log, interface, lease)
+    self._lease = lease
+    self._held: NetworkLease | None = None
+    self._check_at = 0.0
+    self._scan_at = 0.0
+    self._saved_at = 0.0
+    self._any_saved = False
+    self._last_error = ""
+
+  def _read_carrier(self) -> bool:
+    try:
+      return Path(f"/sys/class/net/{self.interface}/carrier").read_text().strip() == "1"
+    except OSError:
+      return False  # also raised while the interface is down
+
+  def step(self, now: float) -> None:
+    if now < self._check_at:
+      return
+    self._check_at = now + FAST_CHECK_S
+    if self._carrier():
+      self.close()  # connected: one small file read per check is all that is left
+      return
+    try:
+      if self._held is None:
+        self._held = self._lease(self.log, self.interface)
+      self._step(self._held, now)
+      self._last_error = ""
+    except (NetworkError, OSError) as error:
+      self.close()
+      self._check_at = now + CHECK_S
+      if str(error) != self._last_error:
+        self._last_error = str(error)
+        self.log("fast_wifi_scan_failed", error=str(error))
+
+  def close(self) -> None:
+    held, self._held = self._held, None
+    if held is not None and held.router is not None:
+      try:
+        close_router(held.router)
+      except OSError:
+        pass
+
+  def _step(self, lease: NetworkLease, now: float) -> None:
+    if now < self._scan_at:
+      return
+    device = next((path for path, name in lease._wifi_devices() if name == self.interface), "")
+    if not device or int(lease._get(device, NM_DEVICE_IFACE, "State")) != DEVICE_STATE_DISCONNECTED or \
+       not lease._get(device, NM_DEVICE_IFACE, "Autoconnect"):
+      return  # joining a network, or Android Auto holds the radio
+    last_scan = int(lease._get(device, NM_WIRELESS_IFACE, "LastScan"))
+    if last_scan >= 0 and (wait := FAST_SCAN_S - (self._boottime() - last_scan / 1000.0)) > 0:
+      self._scan_at = now + min(wait, FAST_SCAN_S)  # NetworkManager or the Wi-Fi screen just scanned
+      return
+    if now >= self._saved_at:
+      self._any_saved = bool(self._reader._saved(lease))
+      self._saved_at = now + SAVED_CHECK_S
+    if self._any_saved:
+      lease._call(device, NM_WIRELESS_IFACE, "RequestScan", "a{sv}", ({},))
+    self._scan_at = now + FAST_SCAN_S
+
+
+def tend_fast(scanner: FastScanner, now: float, radio_shared: Callable[[], bool]) -> None:
+  """Leave the radio alone while it also carries the Galaxy hotspot or Android Auto; a scan takes it off their channel."""
+  if radio_shared():
+    scanner.close()
+  else:
+    scanner.step(now)
 
 
 def tend(keeper: HomeWifiKeeper, now: float, parked: Callable[[], bool], hotspot_up: Callable[[], bool]) -> None:

@@ -4,7 +4,7 @@ from typing import cast
 import pytest
 
 from openpilot.starpilot.system import home_wifi
-from openpilot.starpilot.system.home_wifi import HomeWifiKeeper, candidate, choose, tend
+from openpilot.starpilot.system.home_wifi import FastScanner, HomeWifiKeeper, candidate, choose, tend, tend_fast
 from openpilot.starpilot.system.starport import network
 
 DEVICE = "/dev/wlan0"
@@ -188,3 +188,74 @@ def test_keeps_home_wifi_only_while_parked_with_the_hotspot_down(monkeypatch):
   tend(keeper, 2.0, parked=lambda: True, hotspot_up=lambda: True)
   tend(keeper, 3.0, parked=lambda: True, hotspot_up=lambda: False)
   assert steps == [3.0] and len(closed) == 2
+
+
+def fast_run(world, seconds, scanner=None, opened=None):
+  def lease(log, interface):
+    if opened is not None:
+      opened.append(1)
+    return cast("network.NetworkLease", FakeLease(world))
+  scanner = scanner or FastScanner(lambda event, **fields: world.events.append(event), lease=lease, boottime=lambda: world.clock,
+                                   carrier=lambda: world.state == network.DEVICE_STATE_ACTIVATED)
+  for _ in range(int(seconds)):
+    world.clock += 1
+    scanner.step(world.clock)
+  return scanner
+
+
+def test_fast_scanner_keeps_scanning_without_backing_off():
+  world, opened = World(in_range=("CoffeeShop",)), []
+  scanner = fast_run(world, 600, opened=opened)
+  early = world.calls.count("RequestScan")
+  assert 38 <= early <= 60  # every 10 to 16 s
+  fast_run(world, 3000, scanner)
+  assert world.calls.count("RequestScan") >= 5.9 * early
+  assert world.activated == [] and len(opened) == 1  # joining is NetworkManager's job
+
+
+def test_fast_scanner_is_silent_while_connected_joining_or_held_by_android_auto():
+  for change in ({"state": network.DEVICE_STATE_ACTIVATED}, {"state": network.DEVICE_STATE_PREPARE}, {"autoconnect": False}):
+    world = World()
+    for name, value in change.items():
+      setattr(world, name, value)
+    fast_run(world, 600)
+    assert world.calls == []
+
+
+def test_fast_scanner_needs_a_saved_network_and_notices_a_new_one():
+  world = World()
+  saved, world.profiles = world.profiles, {}
+  scanner = fast_run(world, 300)
+  assert "RequestScan" not in world.calls
+  world.profiles = saved
+  fast_run(world, 80, scanner)
+  assert "RequestScan" in world.calls
+
+
+def test_fast_scanner_resumes_soon_after_the_network_is_lost():
+  world = World()
+  world.state = network.DEVICE_STATE_ACTIVATED
+  scanner = fast_run(world, 300)
+  world.state = network.DEVICE_STATE_DISCONNECTED
+  fast_run(world, 5, scanner)
+  assert world.calls.count("RequestScan") == 1
+
+
+def test_fast_scanner_waits_after_a_failure_and_logs_it_once():
+  world, opened = World(), []
+  world.failing = True
+  scanner = fast_run(world, 300, opened=opened)
+  assert world.events == ["fast_wifi_scan_failed"] and len(opened) <= 11
+  world.failing = False
+  fast_run(world, 40, scanner)
+  assert "RequestScan" in world.calls
+
+
+def test_fast_scanner_leaves_a_shared_radio_alone(monkeypatch):
+  steps, closed = [], []
+  scanner = FastScanner(lambda *args, **kwargs: None)
+  monkeypatch.setattr(scanner, "step", steps.append)
+  monkeypatch.setattr(scanner, "close", lambda: closed.append(True))
+  tend_fast(scanner, 1.0, radio_shared=lambda: True)
+  tend_fast(scanner, 2.0, radio_shared=lambda: False)
+  assert steps == [2.0] and closed == [True]

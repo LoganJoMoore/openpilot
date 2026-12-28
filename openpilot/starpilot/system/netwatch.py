@@ -222,8 +222,10 @@ def main() -> None:
   from openpilot.common.params import Params
   from openpilot.starpilot.galaxy.hotspot import INTERFACE as HOTSPOT_INTERFACE
   from openpilot.starpilot.system import home_wifi
+  from openpilot.starpilot.system.starport.car_interface import INTERFACE as CAR_INTERFACE
   params = Params()
   keeper = home_wifi.HomeWifiKeeper(lambda event, **fields: cloudlog.event(event, **fields))
+  scanner = home_wifi.FastScanner(lambda event, **fields: cloudlog.event(event, **fields))
   watcher = Watcher()
   watcher.start()
   reconcile_at = 0.0
@@ -243,8 +245,13 @@ def main() -> None:
       home_wifi.tend(keeper, now, lambda: params.get_bool('IsOffroad'), lambda: Path(f'/sys/class/net/{HOTSPOT_INTERFACE}').exists())
     except Exception:
       cloudlog.exception('home_wifi_failed')
+    try:
+      home_wifi.tend_fast(scanner, now, lambda: any(Path(f'/sys/class/net/{name}').exists() for name in (HOTSPOT_INTERFACE, CAR_INTERFACE)))
+    except Exception:
+      cloudlog.exception('fast_wifi_scan_failed')
     stop.wait(1.0)
   keeper.close()
+  scanner.close()
 
 
 if __name__ == '__main__':
