@@ -477,9 +477,13 @@ class HondaBoschALongEnhancement:
     bound (below) clamps a leadOne velocity-glitch brake; otherwise radar_state itself. Chained so both can apply."""
     if self.newborn_hold is not None:
       radar_state = bound_newborn_leads(radar_state, a_ego, self.newborn_hold, model_v2=model_v2)
-    if self.drop_bound is not None:
-      radar_state = bound_implausible_drop(radar_state, model_v2, self.drop_bound)
-    return radar_state
+    return self.without_glitches(radar_state, model_v2)
+
+  def without_glitches(self, radar_state, model_v2):
+    """radarState with a leadOne velocity glitch bounded. The upstream planner uses only this part."""
+    if self.drop_bound is None:
+      return radar_state
+    return bound_implausible_drop(radar_state, model_v2, self.drop_bound)
 
   def reset(self):
     self.reset_onset()
@@ -873,6 +877,17 @@ MAX_S = 1.0                  # s; hard cap on how long the bound can run
 RETRIGGER_COOLDOWN_S = 2.0   # s a track id is blocked from re-triggering after the bound ends on it
 MODEL_V_MARGIN_MPS = 1.0     # m/s below the model's v that the bounded vLead may not go
 IMPLAUSIBLE_DROP_DT = 0.05   # s per planner frame (DT_MDL)
+# A second trigger for a drop within a frame or two: 62 of them in 243 minutes behind a radar lead (21 drives), most of them with the camera
+# steady; the car braked -1.2 for one at 67 mph (32 59:01) and -1.1 at 57 mph (34 22:09), and the trigger above missed them. No car loses
+# INSTANT_DROP_MPS that fast, so the range gates are not needed, but the radar also jumps when it is late on a lead that really brakes
+# (29 8:22): the camera must see a steady lead, and the bound ends as soon as the camera's lead slows.
+INSTANT_FRAMES = 2
+INSTANT_DROP_MPS = 2.5       # m/s within INSTANT_FRAMES (25 m/s^2)
+INSTANT_MODEL_DROP_MPS = 0.7  # m/s the camera lead's v may have dropped over DROP_WINDOW_S
+INSTANT_MODEL_A = -0.8       # m/s^2; a camera lead braking harder is no glitch
+INSTANT_RANGE = (6.0, 0.12)  # m, share of the range; the camera's lead is the same car within this
+INSTANT_V_EGO_MIN = 2.0      # m/s
+INSTANT_END_DROP_MPS = 1.0   # m/s; ends when the camera lead's v has dropped this much since the trigger
 
 
 # Lazy import, same reasoning as active_for's: this module is imported before radard's car gates are known to apply.
@@ -912,6 +927,7 @@ class ImplausibleDropBound:
     self.active = False
     self.trigger_frame = 0
     self.trigger_model_v = 0.0
+    self.end_drop = END_MODEL_DROP_MPS
     self.cooldown_until: dict[int, int] = {}
 
   def tick(self):
@@ -945,11 +961,14 @@ class ImplausibleDropBound:
 
     if self.active:
       if model is None or abs(v_lead - model[2]) < END_CONVERGE_MPS or \
-         (self.trigger_model_v - model[2]) > END_MODEL_DROP_MPS or \
+         (self.trigger_model_v - model[2]) > self.end_drop or \
          (self.frame - self.trigger_frame) * IMPLAUSIBLE_DROP_DT >= MAX_S:
         self._end(track_id)
         return None
       return self._bounded(lead, model, v_ego)
+
+    if self._instant(v_lead, d_rel, model, v_ego):
+      return self._start(lead, model, v_ego, INSTANT_END_DROP_MPS)
 
     if model is None or model[0] <= MODEL_PROB_MIN or v_ego <= TRIGGER_V_EGO_MIN or len(self.hist) < 2 or \
        self.cooldown_until.get(track_id, -1) > self.frame:
@@ -966,10 +985,25 @@ class ImplausibleDropBound:
       return None
     if not abs(start_d_rel - (start_model[1] - _radar_to_camera())) < AGREE_M:
       return None
+    return self._start(lead, model, v_ego, END_MODEL_DROP_MPS)
+
+  def _start(self, lead, model: tuple, v_ego: float, end_drop: float):
     self.active = True
     self.trigger_frame = self.frame
     self.trigger_model_v = model[2]
+    self.end_drop = end_drop
     return self._bounded(lead, model, v_ego)
+
+  def _instant(self, v_lead: float, d_rel: float, model: tuple | None, v_ego: float) -> bool:
+    if model is None or model[0] <= MODEL_PROB_MIN or v_ego <= INSTANT_V_EGO_MIN or len(self.hist) <= INSTANT_FRAMES or \
+       model[3] < INSTANT_MODEL_A or self.cooldown_until.get(self.track_id, -1) > self.frame:
+      return False
+    if self.hist[-1 - INSTANT_FRAMES][1] - v_lead < INSTANT_DROP_MPS or model[2] - v_lead < END_CONVERGE_MPS:
+      return False
+    if abs(d_rel - (model[1] - _radar_to_camera())) > max(INSTANT_RANGE[0], INSTANT_RANGE[1] * d_rel):
+      return False
+    seen = [h[3][2] for h in self.hist if h[3] is not None]
+    return max(seen) - model[2] < INSTANT_MODEL_DROP_MPS
 
   @staticmethod
   def _bounded(lead, model: tuple, v_ego: float):

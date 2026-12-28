@@ -196,7 +196,9 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    leads = (sm['radarState'].leadOne, sm['radarState'].leadTwo)
+    # a radar speed that drops faster than any car can brake, with the camera's lead steady, is a glitch (ImplausibleDropBound)
+    radar_state = sm['radarState'] if self.bosch_a_long is None else self.bosch_a_long.without_glitches(sm['radarState'], sm['modelV2'])
+    leads = (radar_state.leadOne, radar_state.leadTwo)
     t_follow = follow_time(get_T_FOLLOW(sm['selfdriveState'].personality), v_ego, self.highway_follow.reduction)
     model_leads, model_v = sm['modelV2'].leadsV3, sm['modelV2'].velocity.x
     camera_v = (v_ego + float(model_leads[0].v[0]) - float(model_v[0])
@@ -207,12 +209,12 @@ class LongitudinalPlanner:
     # ---- BOSCH-A HOOK 2/3: HumanFollowing lead paths and the HumanAcceleration MPC cap (StarPilot planner: the
     # mpc.update call). Empty (stock call) unless the car passes human_following.enabled_for. ----
     bosch_a_mpc = {}
-    mpc_radar_state = self.pedal_smoothing.radar_state(sm['radarState'], v_ego)
+    mpc_radar_state = self.pedal_smoothing.radar_state(radar_state, v_ego)
     if self.bosch_a_model_leads is not None:
       human_following, human_acceleration, qualified_model_leads, clock_ns = self.bosch_a_human
       human_accel_base = ACCEL_MAX if sm['selfdriveState'].experimentalMode else get_max_accel(v_ego)
       model = qualified_model_leads(sm, clock_ns(), self.bosch_a_model_leads)
-      bosch_a_mpc = {'lead_paths': human_following.upstream_lead_paths(model, sm['radarState'], self.mpc.x0[1], mpc_radar_state)}
+      bosch_a_mpc = {'lead_paths': human_following.upstream_lead_paths(model, radar_state, self.mpc.x0[1], mpc_radar_state)}
       if human_acceleration.applies(sm['selfdriveState'].personality):
         bosch_a_mpc['acceleration_max'] = human_acceleration.cap(human_accel_base, v_cruise, v_ego)
     # ---- end BOSCH-A HOOK ----
@@ -285,7 +287,7 @@ class LongitudinalPlanner:
     lead_a = output_a_target_mpc
     if self.bosch_a_long is not None:
       lead_a = self.bosch_a_long.lead(
-        lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, target=float(output_a_target_mpc),
+        lead_one=radar_state.leadOne, lead_two=radar_state.leadTwo, target=float(output_a_target_mpc),
         v_ego=v_ego, stopping=bool(output_should_stop_mpc), standstill=bool(sm['carState'].standstill),
         reset_state=bool(reset_state), fcw=bool(self.fcw), floor=False)
       if self.bosch_a_long.stock_feel and not (reset_state or self.fcw or output_should_stop_mpc or self.bosch_a_long.emergency):
@@ -329,7 +331,7 @@ class LongitudinalPlanner:
                                                           self.dt, accel_coast, self.allow_throttle, jerk_limit=False))
     if self.bosch_a_long is not None and self.bosch_a_long.stock_feel and not reset_state:
       sure = len(model_leads) > 0 and len(model_leads[0].x) > 0 and model_leads[0].prob > 0.9
-      output_a_target = near_lead_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego,
+      output_a_target = near_lead_cap((radar_state.leadOne, radar_state.leadTwo), float(output_a_target), v_ego,
                                       float(model_leads[0].x[0]) - RADAR_TO_CAMERA if sure else None)
     launching = self.launch.update(leads, v_ego, t_follow, reset=bool(reset_state))
     # ease off the gas before the car is faster than the lead (lead_reaction.py)
@@ -338,7 +340,7 @@ class LongitudinalPlanner:
                                 bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker), model_leads)
     if self.bosch_a_long is not None:
       output_a_target = self.bosch_a_long.step(
-        lead_one=sm['radarState'].leadOne, lead_two=sm['radarState'].leadTwo, prev=float(a_prev),
+        lead_one=radar_state.leadOne, lead_two=radar_state.leadTwo, prev=float(a_prev),
         target=float(output_a_target), v_ego=v_ego, stopping=bool(self.output_should_stop),
         standstill=bool(sm['carState'].standstill), reset_state=bool(reset_state), fcw=bool(self.fcw))
     output_a_target = self.bosch_a_release.smooth(float(a_prev), float(output_a_target),

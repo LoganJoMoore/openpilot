@@ -7,7 +7,7 @@ import unittest
 
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.starpilot.longitudinal.honda_bosch_a_long import (
-    END_MODEL_DROP_MPS, IMPLAUSIBLE_DROP_DT, MAX_S, MODEL_RANGE_SHRINK_MAX_M, RETRIGGER_COOLDOWN_S,
+    END_MODEL_DROP_MPS, IMPLAUSIBLE_DROP_DT, INSTANT_END_DROP_MPS, MAX_S, MODEL_RANGE_SHRINK_MAX_M, RETRIGGER_COOLDOWN_S,
     ImplausibleDropBound, bound_implausible_drop)
 
 
@@ -39,6 +39,40 @@ def run(state, v_lead_seq, v_ego=10.3, d_rel=18.0, model_v_seq=None, model_x=19.
     rs = radar_state(lead(v_lead, v_lead - v_ego, d_rel=d_rel, track_id=track_id))
     out.append(bound_implausible_drop(rs, model(v=mv, x=mx, prob=model_prob), state))
   return out
+
+
+class TestInstantDrop(unittest.TestCase):
+  """A jump within a frame or two. Route 32 59:01: 67 mph, radar 64 -> 59 mph at once, camera steady; the car braked -1.2."""
+  JUMP = [28.6] * 12 + [26.0] * 6
+  HIGHWAY = {'v_ego': 30.0, 'd_rel': 49.0, 'model_x': 49.0}
+
+  def test_a_jump_with_a_steady_camera_lead_is_bounded(self):
+    out = run(ImplausibleDropBound(), self.JUMP, model_v_seq=[29.0] * 18, **self.HIGHWAY)
+    self.assertEqual(out[11].leadOne.vLead, 28.6)
+    for rs in out[12:]:
+      self.assertAlmostEqual(rs.leadOne.vLead, 28.0)
+      self.assertEqual(rs.leadOne.aLeadK, 0.0)
+      self.assertEqual(rs.leadOne.dRel, 49.0)
+
+  def test_creeping_and_a_camera_that_reads_nearer(self):
+    """Route 23 20:11: 11 mph, radar 12.5 m and camera 7.6 m, 11 -> 0 mph for a moment."""
+    out = run(ImplausibleDropBound(), [4.9] * 12 + [0.0], v_ego=4.8, d_rel=12.5, model_v_seq=[4.9] * 13, model_x=9.1)
+    self.assertAlmostEqual(out[-1].leadOne.vLead, 3.9)
+
+  def test_a_lead_the_camera_sees_slowing_is_real(self):
+    slowing = [29.0 - 0.15 * i for i in range(18)]
+    self.assertEqual(run(ImplausibleDropBound(), self.JUMP, model_v_seq=slowing, **self.HIGHWAY)[12].leadOne.vLead, 26.0)
+
+  def test_it_ends_once_the_camera_sees_the_lead_slow(self):
+    late = [29.0] * 14 + [29.0 - INSTANT_END_DROP_MPS - 0.1] * 4
+    out = run(ImplausibleDropBound(), self.JUMP, model_v_seq=late, **self.HIGHWAY)
+    self.assertGreater(out[13].leadOne.vLead, 27.9)
+    self.assertEqual(out[14].leadOne.vLead, 26.0)
+
+  def test_an_unsure_camera_or_another_car_changes_nothing(self):
+    self.assertEqual(run(ImplausibleDropBound(), self.JUMP, model_v_seq=[29.0] * 18, model_prob=0.6, **self.HIGHWAY)[12].leadOne.vLead, 26.0)
+    far = {**self.HIGHWAY, 'model_x': 70.0}
+    self.assertEqual(run(ImplausibleDropBound(), self.JUMP, model_v_seq=[29.0] * 18, **far)[12].leadOne.vLead, 26.0)
 
 
 class TestImplausibleDropBound(unittest.TestCase):
