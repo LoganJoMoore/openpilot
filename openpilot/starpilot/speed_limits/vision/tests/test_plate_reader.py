@@ -220,6 +220,19 @@ class TestCore(unittest.TestCase):
       beside[110:270, 260:310] = (20, 109, 148)  # route 32, 61:04
       self.assertEqual([r.speed for r in core._read_plates(beside, [(.8, 0, box)])], [0])
 
+  def test_speed_limit_ahead_on_an_orange_diamond(self):
+    image, box = np.full((400, 400, 3), 120, np.uint8), (200, 150, 260, 230)
+    image[150:230, 200:260] = 110
+    image[190:222, 210:250:2] = 30
+    core = self.core()
+    with patch.object(core, '_night_scores', return_value=scores(55, .97)):
+      panel = image.copy()
+      panel[110:148, 195:265] = panel[235:300, 205:215] = panel[235:300, 245:255] = (20, 60, 200)  # a work-zone limit: panel above, posts below
+      self.assertEqual([r.speed for r in core._read_plates(panel, [(.8, 0, box)])], [55])
+      for orange in ((12, 80, 190), (52, 62, 130)):  # route 26, 49:58 and route 2f, 32:04
+        image[110:270, 150:200] = image[110:270, 260:310] = orange
+        self.assertEqual([r.speed for r in core._read_plates(image, [(.8, 0, box)])], [0])
+
   def test_a_clear_number_costs_few_crops(self):
     core, image = self.core(), np.full((240, 240, 3), 12, np.uint8)
     image[100:138, 100:130] = 180

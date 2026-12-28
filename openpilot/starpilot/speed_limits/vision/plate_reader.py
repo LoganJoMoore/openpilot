@@ -62,7 +62,9 @@ SCHOOL_VALUES = frozenset((15, 20, 25))
 SCHOOL_ASPECT = .68          # SCHOOL / SPEED LIMIT 25 / WHEN FLASHING is twice as tall as wide
 SCHOOL_READ = .93            # surer than this is a plain limit with "BEGIN" above it
 SCHOOL_YELLOW = .12          # of the top quarter: a box that cuts through the yellow SCHOOL header
-AHEAD_YELLOW = .8           # of both strips beside the plate: it is printed on a yellow diamond, the limit comes later
+AHEAD_YELLOW = .8           # of both strips beside the plate: it is printed on a yellow or orange diamond, the limit comes later
+AHEAD_ORANGE = .6           # or this much orange, which grass never is
+ORANGE_HUES = 0, 17         # the camera sees an orange diamond almost as red (route 2f, 32:04)
 AHEAD_BRIGHT = .9            # times the plate; dry grass and trees are darker
 NIGHT_MODEL = 'speed_limit_us_night_numbers.onnx'  # reads by day too since it was trained on both
 NIGHT_MODEL_SHA256 = '7a8c3355c2866a3f81ebeb4fe1c46f2b227b1ab9ffd96826d7170396703ce92c'
@@ -136,13 +138,13 @@ def yellow_header(image, box) -> bool:
   return yellow_part(top) >= SCHOOL_YELLOW
 
 
-def yellow_part(pixels) -> float:
+def yellow_part(pixels, hues=(14, 40)) -> float:
   hsv = model.cv2.cvtColor(pixels, model.cv2.COLOR_BGR2HSV)
-  return float(((hsv[..., 0] >= 14) & (hsv[..., 0] <= 40) & (hsv[..., 1] >= 90) & (hsv[..., 2] >= 40)).mean())
+  return float(((hsv[..., 0] >= hues[0]) & (hsv[..., 0] <= hues[1]) & (hsv[..., 1] >= 90) & (hsv[..., 2] >= 40)).mean())
 
 
-def on_yellow_diamond(image, box) -> bool:
-  """SPEED LIMIT AHEAD: a small white plate drawn on a yellow diamond."""
+def on_diamond(image, box) -> bool:
+  """SPEED LIMIT AHEAD: a small white plate drawn on a yellow diamond, or on an orange one before road work."""
   x1, y1, x2, y2 = box
   w, h = x2 - x1, y2 - y1
   plate = image[max(0, y1):y2, max(0, x1):x2]
@@ -151,7 +153,8 @@ def on_yellow_diamond(image, box) -> bool:
   bright = AHEAD_BRIGHT * float(np.percentile(plate.max(2), 75))
   for a, b in ((x1 - int(.22 * w), x1 - int(.05 * w)), (x2 + int(.05 * w), x2 + int(.22 * w))):
     side = image[max(0, y1 + h // 4):y1 + 3 * h // 4, max(0, a):max(0, b)]
-    if side.size < 12 or float(side.max(2).mean()) < bright or yellow_part(side) < AHEAD_YELLOW:
+    if (side.size < 12 or float(side.max(2).mean()) < bright or
+        (yellow_part(side) < AHEAD_YELLOW and yellow_part(side, ORANGE_HUES) < AHEAD_ORANGE)):
       return False
   return True
 
@@ -340,7 +343,7 @@ class PlateReaderCore(TrafficSignModelCore):
       if minimum:
         return PlateRead(above, above_certainty, 0., 0., (x1, y1 - h, x2, y1)) if above_certainty >= LIMIT_ABOVE_READ else None
     index = model.US_CLASSIFIER_SPEED_VALUES.index(speed)
-    if not night and on_yellow_diamond(frame, box):
+    if not night and on_diamond(frame, box):
       return PlateRead(0, certainty, 0., 0., box)
     if (speed in SCHOOL_VALUES and not night and not use_upper and certainty < SCHOOL_READ and
         (w / h <= SCHOOL_ASPECT or yellow_header(frame, box)) and not lamp_lit(frame, box)):
