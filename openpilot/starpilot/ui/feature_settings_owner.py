@@ -1435,8 +1435,8 @@ class FeatureSettingsOwner:
       follow_row = self._number_row(HIGHWAY_FOLLOW_KEY, "Closer Highway Following",
                                     downhill_allowed and self._value(PLANNER_SELECTION_KEY)[0] != "1")
       rows.append(replace(follow_row, reason=follow_row.reason or
-                          "Shortens the following time at highway speeds for every personality, fading in from 45 mph. There is no " +
-                          "minimum: at 0.5 Aggressive is 0.75 s, Standard 0.95 s and Relaxed 1.25 s. 0 is no change. " +
+                          "Shortens the following time at highway speeds for every personality, fading in from 45 to 60 mph. This is " +
+                          "the real gap: at 0.4 Aggressive follows at about 0.85 s, Standard 1.05 s and Relaxed 1.35 s. There is no minimum. 0 is no change. " +
                           "Upstream planner only. Changes apply while driving."))
       rows.append(self._bool_row(LOW_SPEED_CRUISE_ON_SET, "Low-Speed Cruise Start", self.authority("preferences"),
                                 reason="Lets StarPilot SET at your current speed down to the vehicle’s minimum engagement speed. " +

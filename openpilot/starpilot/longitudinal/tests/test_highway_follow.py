@@ -8,7 +8,9 @@ import pytest
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
-from openpilot.starpilot.longitudinal.highway_follow import DEFAULT, FADE_SPEED, KEY, MAX_REDUCTION, HighwayFollow, follow_time, read_reduction
+from openpilot.starpilot.longitudinal.highway_follow import (
+  DEFAULT, FADE_SPEED, KEY, MAX_REDUCTION, STANDSTILL_M, WHOLE_CUT, HighwayFollow, follow_time, read_reduction,
+)
 from openpilot.starpilot.longitudinal.upstream import mpc
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
@@ -16,34 +18,45 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
 PERSONALITIES = {log.LongitudinalPersonality.relaxed: 1.75, log.LongitudinalPersonality.standard: 1.45, log.LongitudinalPersonality.aggressive: 1.25}
 
 
+def real_gap(base, v, reduction):
+  """The time gap the MPC settles at behind a steady lead."""
+  return follow_time(base, v, reduction) + mpc.STOP_DISTANCE / v
+
+
+def test_standstill_distance_is_the_mpcs():
+  assert STANDSTILL_M == mpc.STOP_DISTANCE
+
+
 @pytest.mark.parametrize('base', PERSONALITIES.values())
-def test_city_speed_is_unchanged_and_highway_is_shorter(base):
-  assert follow_time(base, 0., MAX_REDUCTION) == follow_time(base, FADE_SPEED[0], MAX_REDUCTION) == base
-  assert follow_time(base, FADE_SPEED[1], .15) == follow_time(base, 40., .15) == pytest.approx(base - .15)
-  assert follow_time(base, 40., .25) == pytest.approx(base - .25)
-  assert follow_time(base, 40., MAX_REDUCTION) == pytest.approx(base - .5)
+def test_city_speed_is_unchanged(base):
+  for v in (0., 10., FADE_SPEED[0]):
+    assert follow_time(base, v, MAX_REDUCTION) == base
 
 
-@pytest.mark.parametrize('reduction', np.linspace(.05, MAX_REDUCTION, 10))
-def test_fade_never_shrinks_the_gap_in_meters_as_speed_rises(reduction):
-  speeds = np.linspace(0., 45., 451)
+@pytest.mark.parametrize('base', PERSONALITIES.values())
+@pytest.mark.parametrize('reduction', (WHOLE_CUT, .35, .4, .45, MAX_REDUCTION))
+def test_the_setting_is_the_real_gap_on_the_highway(base, reduction):
+  for v in (FADE_SPEED[1], 30., 40.):
+    assert real_gap(base, v, reduction) == pytest.approx(base - reduction)
+
+
+@pytest.mark.parametrize('base', PERSONALITIES.values())
+def test_a_higher_setting_is_always_closer_and_a_small_one_a_small_change(base):
+  for v in np.linspace(FADE_SPEED[0] + .1, 45., 100):
+    times = [follow_time(base, v, r) for r in np.linspace(0., MAX_REDUCTION, 51)]
+    assert np.all(np.diff(times) < 0.) and np.all(np.diff(times) > -.03)
+
+
+@pytest.mark.parametrize('reduction', (.15, .4, MAX_REDUCTION))
+def test_no_jump_with_speed_and_never_a_tiny_gap(reduction):
   for base in PERSONALITIES.values():
-    gaps = [v * follow_time(base, v, reduction) for v in speeds]
-    assert np.all(np.diff(gaps) > -1e-9)
+    times = [follow_time(base, v, reduction) for v in np.linspace(0., 45., 4501)]
+    assert np.max(np.abs(np.diff(times))) < .002
+    assert min(real_gap(base, v, reduction) for v in np.linspace(1., 45., 441)) >= base - MAX_REDUCTION - 1e-9
 
 
-def test_settings_up_to_the_old_maximum_are_unchanged():
-  for base in PERSONALITIES.values():
-    for reduction in (.05, .1, .15, .2, .25):
-      for v in np.linspace(0., 45., 451):
-        share = min(1., max(0., (v - FADE_SPEED[0]) / (FADE_SPEED[1] - FADE_SPEED[0])))
-        assert follow_time(base, v, reduction) == pytest.approx(base - reduction * share)
-
-
-def test_no_minimum_and_bad_values_change_nothing():
-  assert follow_time(1.25, 40., .5) == .75
-  assert follow_time(1.45, 40., .5) == pytest.approx(.95)
-  assert follow_time(1.25, 40., 5.) == .75  # never more than MAX_REDUCTION
+def test_bad_values_change_nothing():
+  assert follow_time(1.25, 40., 5.) == follow_time(1.25, 40., MAX_REDUCTION)  # never more than MAX_REDUCTION
   for bad in (math.nan, math.inf, -.1, 0.):
     assert follow_time(1.25, 40., bad) == 1.25
   assert follow_time(1.25, math.nan, .15) == 1.25
@@ -86,9 +99,9 @@ def test_mpc_uses_the_shorter_time(personality, speed, share):
     assert np.all(solver.params[:, 4] == base)
     owner = HighwayFollow()
     assert owner.mpc_args() == {}  # off until refreshed: the stock call
-    owner.reduction = .15
+    owner.reduction = .4
     solver.update(radar, personality=personality, **owner.mpc_args())
-    np.testing.assert_allclose(solver.params[:, 4], base - .15 * share)
+    np.testing.assert_allclose(solver.params[:, 4], base - (.4 + mpc.STOP_DISTANCE / speed) * share)
 
 
 @pytest.mark.parametrize('starpilot_planner', [False, True])

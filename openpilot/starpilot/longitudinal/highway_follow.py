@@ -1,10 +1,11 @@
 """Closer Highway Following: a shorter following time at highway speeds for every personality (upstream planner only).
 
-The personality's following time is unchanged up to FADE_SPEED[0], shortened by the setting from FADE_SPEED[1] and faded in
-between, but never so fast that the gap in meters shrinks as speed rises (the largest setting is fully in at about 75 mph for
-aggressive, 69 for standard, 63 for relaxed). There is no minimum following time: at MAX_REDUCTION aggressive is 0.75 s and
-standard 0.95 s. The MPC's stopping distance, braking comfort and danger-zone terms are unchanged; the danger zone keeps its
-share of the shorter gap.
+The setting is the real time gap: with it, the car settles about (personality's time - setting) seconds behind a steady lead, e.g.
+aggressive 1.25 s at 0.4 is 0.85 s. The MPC keeps STANDSTILL_M on top of its following time, which made that 1.05 s at 60 mph and the
+setting look as if it stopped at 1 s, so that distance is taken out of the time here. Settings below WHOLE_CUT take out only their
+share of it, so that a small setting stays a small change. Nothing changes up to FADE_SPEED[0]; all of it applies from FADE_SPEED[1].
+The gap in meters therefore shrinks while speeding up through the fade. There is no minimum following time. The MPC's stopping
+distance, braking comfort and danger-zone terms are unchanged.
 """
 import math
 
@@ -14,6 +15,8 @@ from openpilot.starpilot.saved_source import read_saved
 KEY = 'HighwayFollowReduction'
 DEFAULT = 0.15               # s, also the registry default (params_keys.h)
 MAX_REDUCTION = 0.5          # s; the full cut applies to every personality
+STANDSTILL_M = 6.0           # m, the MPC's STOP_DISTANCE
+WHOLE_CUT = 0.3              # s; from this setting on all of STANDSTILL_M counts as part of the gap
 FADE_SPEED = (45. * CV.MPH_TO_MS, 60. * CV.MPH_TO_MS)
 
 
@@ -36,12 +39,8 @@ def follow_time(base: float, v_ego: float, reduction: float) -> float:
   cut = min(reduction, MAX_REDUCTION)
   if v_ego <= start:
     return base
-  target = base - cut * min(1.0, (v_ego - start) / (end - start))
-  # A cut this large would make speed * time peak inside the fade and then drop: hold the peak gap until the full cut fits.
-  peak = max(start, (base * (end - start) + cut * start) / (2.0 * cut))
-  if v_ego > peak and peak < end:
-    target = max(target, peak * (base - cut * (peak - start) / (end - start)) / v_ego)
-  return target
+  standstill = STANDSTILL_M / v_ego * min(1.0, cut / WHOLE_CUT)
+  return base - (cut + standstill) * min(1.0, (v_ego - start) / (end - start))
 
 
 class HighwayFollow:
