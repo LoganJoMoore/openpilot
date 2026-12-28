@@ -1,7 +1,7 @@
 """Smoother following behind a lead (verified Bosch-A Hondas, upstream planner).
 
 The planner copies the lead's speed 2-5 s late, passes it and then corrects the other way: gas, brake, gas (routes 29 6:54, 2d 23:42, 43:33,
-45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Six pieces:
+45:34 of 1d0dbbb037cf4572). Behind a lead whose speed drifts over 40 s the car swung 1.3 times as much as the lead. Seven pieces:
 
 1. gas_cap: no more gas than brings the car to the lead's speed and closes the spare gap: gently while it is a little long, as fast as
    lifting off the gas can take back once it is far too long (closing_speed). It only lowers gas and never brakes. The lead's
@@ -12,6 +12,9 @@ The planner copies the lead's speed 2-5 s late, passes it and then corrects the 
 4. LaneChangeBrake: no braking to win back the gap to the car being left in a lane change (route 2f 26:19: 65 -> 55 mph, then hard gas).
 5. TurnedOff: no braking for a car that has turned off the road, which the radar keeps 0.5-1 s longer than the camera (route 32 61:42, 2a 16:39).
 6. LeavingLead: the same at any speed for a car that is seen sliding out of our path: turning off, taking an exit (route 37 16:42, 30:03).
+7. CloseUp: in Experimental Mode the driving model has its own, longer gap and holds the gas near zero once it is there (route 3a: 1.5 s
+   behind steady leads at 60-66 mph with Closer Highway Following at 0.75 s). While the lead is steady, there is spare gap and the model asks
+   for neither braking nor slowing ahead, its target is lifted to what the lead plan asks. When it wants to brake it is in charge at once.
 
 2 and 3 stop within one cycle once brake_need says real braking is needed, the gap is short or the camera sees a slower lead. All are off
 below GAS_V_MPS[0] (stop and go). Simulation on logged drives and made-up hard brakes only, not road tested."""
@@ -21,6 +24,7 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
+from openpilot.starpilot.longitudinal.highway_follow import FADE_SPEED
 
 # gas_cap
 STOP_M = 6.0                # m, the MPC's standstill gap
@@ -101,6 +105,20 @@ LEAVE_NEXT = (0.2, 0.5)     # m/s^2 of brake_need for the next car ahead: the ru
 LEAVE_LATE_S = 0.5          # s; a car that is not gone this long after it should have been gets the planner's own braking again
 LEAVE_ABORT = ((3.0, 6.0), (0.7, 1.2))  # m/s^2 of brake_need, the rule in full up to the first, off from the second: in town, on the highway.
                             # Cars brake hard for a turn in town; on the highway a car that brakes hard may be braking for something in our lane.
+
+# CloseUp: nothing at the first value, all of it from the second
+UP_MODEL = (-0.25, -0.1)     # m/s^2 the model asks for
+UP_MODEL_SLOWS = (-2.0, -1.0)  # m/s the model's plan gains (loses) over UP_LOOK_S
+UP_LEAD_ACCEL = (-0.5, -0.2)  # m/s^2, the lead's acceleration, the lower of radar and camera
+UP_CLOSING = (2.0, 1.0)      # m/s faster than the lead
+UP_SPARE_M = (0.0, 5.0)      # m beyond the following distance
+UP_FAR_S = (3.5, 3.0)        # s of gap
+UP_LAT = (2.0, 1.2)          # m/s^2 sideways along the model's plan
+UP_LOOK_S = 4.0
+UP_MAX = 0.5                 # m/s^2, the target is never lifted above this
+UP_PROB = 0.9                # the camera must surely see the same car: within ...
+UP_MATCH = (6.0, 0.2)        # ... m, or this share of the distance
+UP_RATE = (0.5, 2.0)         # per s: how fast the lift comes in and goes
 
 
 def _ramp(x: float, zero: float, one: float) -> float:
@@ -408,3 +426,35 @@ class PlanSmoothness:
     weight = min(weight, 1.0 - _ramp(faster, *SMOOTH_PULL_AWAY))
     self.factor = min(weight * SMOOTH_FACTOR, self.factor + SMOOTH_RISE * self.dt)
     return self.factor
+
+
+class CloseUp:
+  """The model's target behind a steady lead with spare gap; call `update` once per frame."""
+
+  def __init__(self, dt: float = DT_MDL):
+    self.dt = dt
+    self.weight = 0.0
+
+  def share(self, lead, model, v_ego: float, t_follow: float, lat: float) -> float:
+    if not (lead.present and lead.radar and len(model.leadsV3)):
+      return 0.0
+    camera = model.leadsV3[0]
+    if not (camera.prob > UP_PROB and len(camera.x) and len(camera.a) and len(model.velocity.x) and
+            len(model.velocity.x) == len(model.velocity.t)):
+      return 0.0
+    d, v_lead = float(lead.dRel), float(lead.vLead)
+    slows = float(np.interp(UP_LOOK_S, model.velocity.t, model.velocity.x)) - float(model.velocity.x[0])
+    values = (d, v_lead, float(lead.aLeadK), float(camera.x[0]), float(camera.a[0]), slows, lat, v_ego, t_follow)
+    if not all(map(math.isfinite, values)) or abs(float(camera.x[0]) - RADAR_TO_CAMERA - d) > max(UP_MATCH[0], UP_MATCH[1] * d):
+      return 0.0
+    return min(_ramp(v_ego, *FADE_SPEED), _ramp(min(float(lead.aLeadK), float(camera.a[0])), *UP_LEAD_ACCEL),
+               _ramp(v_ego - v_lead, *UP_CLOSING), _ramp(d - (t_follow * v_lead + STOP_M), *UP_SPARE_M),
+               _ramp(d / max(v_ego, 1.0), *UP_FAR_S), _ramp(slows, *UP_MODEL_SLOWS), _ramp(lat, *UP_LAT))
+
+  def update(self, target: float, lead_accel: float, model_accel: float, lead, model, v_ego: float, t_follow: float, lat: float, *,
+             allowed: bool) -> float:
+    """target: the model's candidate as it stands; model_accel: what the model itself asks for; lead_accel: the lead candidate."""
+    share = self.share(lead, model, v_ego, t_follow, lat) if allowed else 0.0
+    self.weight = min(max(share, self.weight - UP_RATE[1] * self.dt), self.weight + UP_RATE[0] * self.dt) if allowed else 0.0
+    weight = min(self.weight, _ramp(model_accel, *UP_MODEL))
+    return target + weight * max(0.0, min(lead_accel, UP_MAX) - target) if weight > 0.0 else target

@@ -25,8 +25,8 @@ from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import CameraCheck, NewFarLead, far_lead_floor, near_lead_cap
-from openpilot.starpilot.longitudinal.curve_brake import CurveBrake
-from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness,
+from openpilot.starpilot.longitudinal.curve_brake import CurveBrake, plan_lat
+from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, CloseUp, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness,
                                                                TurnedOff, gas_cap, gentle_brake)
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -133,6 +133,7 @@ class LongitudinalPlanner:
     self.roll_down = RollDown()  # Coast to Lower Speeds; plannerd refreshes it; off by default
     self.dash_speed = DashSpeedRatio(dt)  # Match Dashboard Speed; plannerd refreshes it
     self.highway_follow = HighwayFollow()  # Closer Highway Following; plannerd refreshes it; no change until then
+    self.close_up = CloseUp(dt)  # the model does not hold the car back from that gap (lead_reaction.py)
     self.cruise_trim = CruiseTrim(dt)
     self.cruise_in_charge = False
     self.allow_throttle = True
@@ -320,6 +321,15 @@ class LongitudinalPlanner:
         (float(model_leads[0].prob), float(model_leads[0].x[0]) - RADAR_TO_CAMERA, camera_v, float(model_leads[0].a[0])) if sees else None,
         reset=bool(reset_state or self.fcw or output_should_stop_mpc or sm['carState'].standstill or
                    not sm['selfdriveState'].experimentalMode))
+    if self.pedal_smoothing.enabled:  # Closer Highway Following: the model does not hold the gas back behind a steady lead
+      cs = sm['carState']
+      output_a_target_e2e = self.close_up.update(
+        float(output_a_target_e2e), float(lead_a), float(unboosted_e2e), radar_state.leadOne, sm['modelV2'], v_ego, t_follow,
+        plan_lat(sm['modelV2'].velocity.x, sm['modelV2'].orientationRate.z, sm['vehicleParameters'].roll),
+        allowed=bool(self.highway_follow.reduction > 0.0 and sm['selfdriveState'].experimentalMode and
+                     not (reset_state or self.fcw or output_should_stop_mpc or output_should_stop_e2e or cs.standstill or
+                          cs.leftBlinker or cs.rightBlinker or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel) and
+                     str(sm['modelV2'].meta.laneChangeState) not in CHANGING and curve_offset >= 0.0 and self.curve_brake.brake <= 0.0))
     candidates = [(lead_a, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
     if sm['selfdriveState'].experimentalMode:
