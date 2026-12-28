@@ -56,6 +56,7 @@ from openpilot.starpilot.aol.runtime import (
 )
 from openpilot.starpilot.aol.transition_diagnostic import TransitionDiagnostic
 from openpilot.starpilot.aol.vehicle import policy_for as axis_policy_for, ordinary_axis_request_allowed, allow_lateral_onset
+from openpilot.starpilot.lateral.curve_line_guard import SUPPORTED_CARS as CURVE_LINE_GUARD_CARS, CurveLineGuard
 from openpilot.starpilot.lateral.lane_centering import (
   LaneCenteringController,
   LaneCenteringInput,
@@ -197,6 +198,7 @@ class Controls:
       body_required=predict_lane_clearance,
       damp_centered_highway=camry_highway_damping,
     )
+    self.curve_line_guard = CurveLineGuard() if self.CP.carFingerprint in CURVE_LINE_GUARD_CARS else None
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)
     self.live_steering_preferences = (
@@ -743,6 +745,13 @@ class Controls:
         steering_limited=self.steer_limited_by_safety,
         actuator_delay_s=lat_delay,
       )
+    curve_line_guard = getattr(self, 'curve_line_guard', None)
+    if curve_line_guard is not None:
+      new_desired_curvature = curve_line_guard.update(
+        model_v2, int(self.sm.logMonoTime['modelV2']), new_desired_curvature, CS.vEgo, DT_CTRL, active=CC.latActive,
+        paused=bool(CS.steeringPressed or CS.leftBlinker or CS.rightBlinker or self.sm.valid['lateralManeuverPlan'] or
+                    not self.sm.all_checks(['modelV2'])),
+        centering=self.lane_centering_applied)
     lane_base_curvature = new_desired_curvature
     self.lane_centering_applied = 0.0
     self.lane_centering_inactive_reason = 'inactive'
