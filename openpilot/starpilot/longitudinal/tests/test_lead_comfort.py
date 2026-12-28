@@ -52,6 +52,17 @@ def test_no_gas_when_already_too_close_at_low_speed():
   assert lc.near_lead_cap((lead(3.0, 2.0), None), 0.34, 7.15) == lc.NEAR_MIN
 
 
+def test_creeping_close_behind_a_lead_gives_no_gas():
+  """Route 37 37:11: 6.8 mph, radar 7.2 m, camera 5.2 m, matched speed, the plan asked +0.37."""
+  close = (lead(7.2, 3.0), None)
+  assert lc.near_lead_cap(close, 0.37, 3.0) < 0.0
+  assert lc.near_lead_cap(close, 0.37, 3.0, 5.2) < lc.near_lead_cap(close, 0.37, 3.0)
+  assert lc.near_lead_cap(close, 0.37, 3.0, 9.0) == lc.near_lead_cap(close, 0.37, 3.0)   # the camera never lengthens it
+  assert lc.near_lead_cap((lead(30.0, 3.0), None), 0.37, 3.0, 5.2) == 0.37               # another car
+  assert lc.near_lead_cap((lead(7.2, 6.0), None), 1.2, 3.0) == 1.2                       # a lead that pulls away
+  assert lc.near_lead_cap((lead(11.5, 9.0), None), 0.5, 9.0) == 0.5                      # faster: as before
+
+
 @pytest.mark.parametrize('leads,v_ego', [
   ((lead(7.0, 4.0),), 1.5),                 # pulling away from a stop
   ((lead(15.0, 7.1),), 7.15),               # normal following gap

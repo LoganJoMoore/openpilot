@@ -328,7 +328,9 @@ class LongitudinalPlanner:
                                                           self.a_cruise, steer_angle_without_offset, self.CP,
                                                           self.dt, accel_coast, self.allow_throttle, jerk_limit=False))
     if self.bosch_a_long is not None and self.bosch_a_long.stock_feel and not reset_state:
-      output_a_target = near_lead_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego)
+      sure = len(model_leads) > 0 and len(model_leads[0].x) > 0 and model_leads[0].prob > 0.9
+      output_a_target = near_lead_cap((sm['radarState'].leadOne, sm['radarState'].leadTwo), float(output_a_target), v_ego,
+                                      float(model_leads[0].x[0]) - RADAR_TO_CAMERA if sure else None)
     launching = self.launch.update(leads, v_ego, t_follow, reset=bool(reset_state))
     # ease off the gas before the car is faster than the lead (lead_reaction.py)
     if self.pedal_smoothing.enabled and not (reset_state or launching or self.leaving_lead.free):
