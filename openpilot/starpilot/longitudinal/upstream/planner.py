@@ -24,7 +24,7 @@ from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollD
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
-from openpilot.starpilot.longitudinal.lead_comfort import far_lead_floor, near_lead_cap
+from openpilot.starpilot.longitudinal.lead_comfort import NewFarLead, far_lead_floor, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake
 from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness,
                                                                TurnedOff, gas_cap, gentle_brake)
@@ -101,6 +101,7 @@ class LongitudinalPlanner:
     from openpilot.starpilot.longitudinal.honda_bosch_a_long import HondaBoschALongEnhancement
     enhancement = HondaBoschALongEnhancement(CP, dt)
     self.bosch_a_long = enhancement if enhancement.stock_feel else None
+    self.new_far_lead = NewFarLead(dt) if self.bosch_a_long is not None else None  # lead_comfort.py
     # Bosch-A brake release smoothing + short plan read-ahead (always on for Bosch-A Hondas; bosch_a_release.py).
     from openpilot.starpilot.longitudinal.bosch_a_release import BoschARelease
     self.bosch_a_release = BoschARelease(CP, dt)
@@ -198,6 +199,9 @@ class LongitudinalPlanner:
 
     # a radar speed that drops faster than any car can brake, with the camera's lead steady, is a glitch (ImplausibleDropBound)
     radar_state = sm['radarState'] if self.bosch_a_long is None else self.bosch_a_long.without_glitches(sm['radarState'], sm['modelV2'])
+    # a far lead the radar has only just found reads as braking hard while the camera sees it hold its speed (lead_comfort.py)
+    if self.new_far_lead is not None:
+      radar_state = self.new_far_lead.bound(radar_state, sm['modelV2'].leadsV3, v_ego)
     leads = (radar_state.leadOne, radar_state.leadTwo)
     t_follow = follow_time(get_T_FOLLOW(sm['selfdriveState'].personality), v_ego, self.highway_follow.reduction)
     model_leads, model_v = sm['modelV2'].leadsV3, sm['modelV2'].velocity.x
