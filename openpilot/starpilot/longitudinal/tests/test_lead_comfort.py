@@ -172,6 +172,38 @@ def test_second_radar_lead_elsewhere_and_reset_keep_the_brake():
   assert c.update((lead(42.0, 17.0), None), -2.3, 0.0, V, None) == -2.3
 
 
+def slide(*, camera_follows=0.0, share=1.0, jump=0.0, n=40):
+  """Route 3b 20:58: at 60 mph the radar's distance falls 61 -> 45 m in 1.8 s and its speed by 4 m/s, far less than that explains."""
+  c, out, v, d, cam_d = lc.CameraCheck(DT), [], 26.8, 61.0, 61.0
+  for _ in range(40):
+    c.update((lead(d, v), None), 0.0, 0.0, v, (0.98, cam_d, v, 0.0))
+  for i in range(n):
+    vr = v - min(4.0, 0.4 * i)
+    step = 9.0 * DT * share if i < 36 else 0.0
+    d -= step + (jump if i == 10 else 0.0)
+    cam_d -= step * camera_follows
+    out.append(c.update((lead(d, vr, -2.5), None), -1.5, 0.0, v, (0.98, cam_d, v, 0.0)))
+  return out
+
+
+def test_radar_distance_that_slides_away_from_the_camera_brakes_little():
+  out = slide()
+  assert out[16:] == pytest.approx([-lc.CHECK_EXTRA] * 24, abs=0.02)
+
+
+@pytest.mark.parametrize('kw', [
+  {'camera_follows': 1.0},   # the camera sees it get closer too
+  {'camera_follows': 0.6},
+  {'jump': 8.0},             # another car
+])
+def test_a_distance_the_camera_confirms_or_another_car_keeps_the_brake(kw):
+  assert slide(**kw)[-15:] == [-1.5] * 15
+
+
+def test_a_lasting_slide_gets_the_full_brake():
+  assert slide(n=110)[-1] == -1.5
+
+
 def test_camera_check_never_brakes_harder_and_never_adds_gas():
   for target in (-3.5, -1.0, -0.2, 0.0, 0.5):
     for model in (-3.0, 0.0, 1.5):

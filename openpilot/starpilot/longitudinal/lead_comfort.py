@@ -20,6 +20,8 @@ CameraCheck: route 3a 17:33, 48 mph: the radar speed of a steady lead fell 50 ->
 the car braked -2.3. While the radar claims a slower or braking lead, the camera sees the same car hold its speed and there is room, the
 lead candidate brakes no harder than the model, or than the camera's lead needs, plus CHECK_EXTRA. It ends when the camera's lead slows,
 when the radar's distance shrinks as its speed says, when it gets close, or after CHECK_S, from where the rest of the braking comes in.
+Route 3b 20:58, 60 mph: the distance slid too, 61 -> 43 m, twice as far as the radar's own speed said, while the camera's lead stayed at 58 m;
+the car braked -1.55. A distance that the radar's speed cannot explain, against a camera whose distance and speed agree, is a misread as well.
 
 These change only the plan; radar points, should_stop and the model's own braking are untouched. Log replay only, not driven.
 """
@@ -67,6 +69,13 @@ CHECK_V = (8.0, 12.0)   # m/s, eases in
 CHECK_GAP_S = (1.0, 1.4)  # s of time gap, eases in
 CHECK_SHRINK = (0.7, 0.5)  # m, share of what the radar speed claims: a distance really shorter by more than the camera's speed says is no glitch
 CHECK_TTC_S = (4.0, 5.5)  # s to contact by the radar's own numbers, eases in
+SLIDE_LOOK_S = 2.0      # s over which distances and speeds are compared
+SLIDE_M = (3.0, 0.7)    # m, share of what the radar speed explains: the radar's distance shrank by more than that on top of it ..
+SLIDE_CAMERA = (1.5, 0.35)  # m, share of that: .. and the camera's distance by less than this on top of what the camera's speed explains
+SLIDE_JUMP_M = 3.0      # m in one frame is another car, not a slide
+SLIDE_SOON_S = 0.5      # s after the distance first looked really shorter in which it must show; a real stop looks like this only later
+SLIDE_S = 3.0           # s at most, instead of CHECK_S
+SLIDE_DROP = 2.0        # m/s, instead of CHECK_DROP: the camera's distance vouches for it too
 NEAR_GAP_M, NEAR_GAP_S = 4.0, 0.8
 NEAR_CREEP_M = 6.0      # m, instead of NEAR_GAP_M at creeping speed: the distance the car stops at
 NEAR_CREEP_V = (5.0, 9.0)  # m/s, creeping below the first, NEAR_GAP_M from the second
@@ -181,13 +190,29 @@ class CameraCheck:
     self.reset()
 
   def reset(self) -> None:
+    self.track = []      # (radar distance, camera distance, their change by the radar's and the camera's speed) over SLIDE_LOOK_S
     self.raw = []        # the camera's last CHECK_FRAMES speeds of the lead
     self.speeds = []     # their average over the last CHECK_LOOK_S
     self.active_s = 0.0
     self.expected = self.claimed = 0.0  # since the disagreement began: the distance if the camera is right, and how much shorter the radar speed says
-    self.real = False
+    self.real = self.slid = False
+    self.real_s = 0.0
     self.rest_s = math.inf
     self.active = False
+
+  def slides(self, d: float, camera_d: float, v_rel: float, camera_v_rel: float) -> bool:
+    """The radar's distance shrank much more than its own speed explains, the camera's did not."""
+    if self.track and abs(d - self.track[-1][0]) > SLIDE_JUMP_M:
+      self.track = []
+    self.track = [*self.track, (d, camera_d, v_rel * self.dt, camera_v_rel * self.dt)][-round(SLIDE_LOOK_S / self.dt):]
+    if len(self.track) < 4 * CHECK_FRAMES:
+      return False
+    first, last = (np.mean([x[:2] for x in part], axis=0) for part in (self.track[:CHECK_FRAMES], self.track[-CHECK_FRAMES:]))
+    middle = self.track[CHECK_FRAMES // 2:len(self.track) - CHECK_FRAMES // 2]
+    explained, camera_explained = (max(0.0, -sum(x[i] for x in middle)) for i in (2, 3))
+    extra = first[0] - last[0] - explained
+    return bool(extra > max(SLIDE_M[0], SLIDE_M[1] * explained) and
+                first[1] - last[1] - camera_explained < max(SLIDE_CAMERA[0], SLIDE_CAMERA[1] * extra))
 
   def update(self, leads, target: float, model_accel: float, v_ego: float, camera, reset: bool = False) -> float:
     """camera: (prob, distance from the radar, speed, accel) of the model's first lead, or None. It only lets off a brake."""
@@ -202,14 +227,17 @@ class CameraCheck:
     self.speeds = [*self.speeds, speed][-round(CHECK_LOOK_S / self.dt):]
     present = _leads(leads)
     if not first.present or not first.radar or not present:
+      self.track = []
       return target
     d, v_lead, a_lead = float(first.dRel), float(first.vLead), float(first.aLeadK)
+    slides = self.slides(d, camera_d, v_lead - v_ego, speed - v_ego)
     self.expected += (speed - v_ego) * self.dt
-    if speed - v_lead <= CHECK_SLOWER and camera_a - a_lead <= CHECK_BRAKES:
+    still_short = self.slid and len(self.track) > 1 and camera_d - d > SLIDE_M[0]  # the speed is back before the distance
+    if speed - v_lead <= CHECK_SLOWER and camera_a - a_lead <= CHECK_BRAKES and not still_short:
       self.rest_s += self.dt
       if self.rest_s >= CHECK_REST_S:
-        self.active_s = self.claimed = 0.0
-        self.real = False
+        self.active_s = self.claimed = self.real_s = 0.0
+        self.real = self.slid = False
       return target
     if self.active_s <= 0.0:
       self.expected = d
@@ -217,14 +245,20 @@ class CameraCheck:
     self.active_s += self.dt
     self.claimed += max(0.0, speed - v_lead) * self.dt
     self.real = self.real or self.expected - d > max(CHECK_SHRINK[0], CHECK_SHRINK[1] * self.claimed)
-    if (self.real or target >= 0.0 or len(self.speeds) < round(CHECK_LOOK_S / self.dt) or max(self.speeds) - speed > CHECK_DROP or
-        camera_a < -CHECK_DECEL or abs(camera_d - d) > max(CHECK_RANGE[0], CHECK_RANGE[1] * d) or
+    self.real_s += self.dt if self.real else 0.0
+    if len(self.track) < 2:  # another car
+      self.slid = False
+    elif slides and self.real_s <= SLIDE_SOON_S:
+      self.slid = True
+    real, drop = self.real and not self.slid, SLIDE_DROP if self.slid else CHECK_DROP
+    if (real or target >= 0.0 or len(self.speeds) < round(CHECK_LOOK_S / self.dt) or max(self.speeds) - speed > drop or
+        camera_a < -CHECK_DECEL or (abs(camera_d - d) > max(CHECK_RANGE[0], CHECK_RANGE[1] * d) and not self.slid) or
         any(abs(float(lead.dRel) - d) > CHECK_RANGE[0] for lead in present)):
       return target
     near = min(d, camera_d)
     closing = max(0.0, v_ego - speed)
     need = closing ** 2 / (2.0 * max(near - (NEAR_GAP_S * v_ego + NEAR_GAP_M), 1.0))
-    floor = min(model_accel, -NEED_MULT * need) - CHECK_EXTRA - CHECK_FADE * max(0.0, self.active_s - CHECK_S)
+    floor = min(model_accel, -NEED_MULT * need) - CHECK_EXTRA - CHECK_FADE * max(0.0, self.active_s - (SLIDE_S if self.slid else CHECK_S))
     weight = min(float(np.interp(v_ego, CHECK_V, (0.0, 1.0))), float(np.interp(near / max(v_ego, 1.0), CHECK_GAP_S, (0.0, 1.0))),
                  float(np.interp(near / max(v_ego - v_lead, 0.1), CHECK_TTC_S, (0.0, 1.0))))
     out = float(target + weight * max(0.0, floor - target))
