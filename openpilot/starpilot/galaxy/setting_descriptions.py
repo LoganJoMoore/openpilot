@@ -161,6 +161,7 @@ DESCRIPTIONS = {
   'DownhillSpeedSurplus': 'Sets how far above set speed downhill coasting can go at 70 mph and up. Shrinks at lower set speeds, to about a third at 25 mph.',
   'MatchDashSpeed': 'Holds the set speed as the dashboard speedometer shows it instead of the wheel-speed estimate.',
   'HighwayFollowReduction': 'Shortens the following time at highway speeds, fading in from 45 to 60 mph. This is the real gap: at 0.4 Aggressive follows at about 0.85 s, Standard 1.05 s and Relaxed 1.35 s. No minimum.',
+  'SmootherStops': 'Brakes earlier and more evenly for stops the driving model already expects, such as red lights with no car ahead. 0 is off, 1 is the default; higher starts sooner, but may also slow for lights that turn green.',
   'CoastToLowerSpeed': 'Coasts instead of braking whenever slowing is not required (lower set speed or speed limit, over the set speed, the model easing off). Leads, stops, stop lights and curves still brake as needed.',
   'GMLongitudinalTune': 'Selects the supported vehicle speed-control response tune.',
   'TruckTuning': 'Softens small acceleration requests, reduces grade correction and smooths light braking on supported GM trucks.',

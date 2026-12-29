@@ -26,6 +26,7 @@ from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follo
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import CameraCheck, FarLead, NewFarLead, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake, plan_lat
+from openpilot.starpilot.longitudinal.smooth_stop import SmoothStop
 from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, CloseUp, LaneChangeBrake, LeavingLead, TurnedOff)
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -131,6 +132,7 @@ class LongitudinalPlanner:
     self.roll_down = RollDown()  # Coast to Lower Speeds; plannerd refreshes it; off by default
     self.dash_speed = DashSpeedRatio(dt)  # Match Dashboard Speed; plannerd refreshes it
     self.highway_follow = HighwayFollow()  # Closer Highway Following; plannerd refreshes it; no change until then
+    self.smooth_stop = SmoothStop(dt)  # Smoother Stops; plannerd refreshes it; off by default
     self.close_up = CloseUp(dt)  # the model does not hold the car back from that gap (lead_reaction.py)
     self.cruise_trim = CruiseTrim(dt)
     self.cruise_in_charge = False
@@ -284,6 +286,13 @@ class LongitudinalPlanner:
     if e2e_floor is not None:
       output_a_target_e2e = max(output_a_target_e2e, e2e_floor)
     output_a_target_e2e = self.curve_brake.limit(float(output_a_target_e2e), sm['modelV2'], v_ego, sm['vehicleParameters'].roll, bool(reset_state))
+
+    path, speeds, cs = sm['modelV2'].position.x, sm['modelV2'].velocity.x, sm['carState']
+    output_a_target_e2e = self.smooth_stop.limit(  # Smoother Stops: even braking for a stop the model already expects
+      float(output_a_target_e2e), path_end=float(path[-1]) if len(path) else math.nan, end_speed=float(speeds[-1]) if len(speeds) else math.nan,
+      path_lat=plan_lat(speeds, sm['modelV2'].orientationRate.z, sm['vehicleParameters'].roll), v_ego=v_ego,
+      lead=bool(leads[0].present or leads[1].present),
+      allowed=bool(sm['selfdriveState'].experimentalMode and not (reset_state or cs.standstill or cs.gasPressed or cs.brakePressed)))
 
     # Stock Brake Feel depth cap on the lead MPC candidate only (no need floor here; the build rate is in step()); d2 t1297.6 red-light let-off, 2026-11-15
     lead_a = output_a_target_mpc

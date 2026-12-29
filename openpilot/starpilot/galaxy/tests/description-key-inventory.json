@@ -480,5 +480,6 @@
   "CoastToLowerSpeed",
   "MatchDashSpeed",
   "HighwayFollowReduction",
+  "SmootherStops",
   "SpeedSignChime"
 ]

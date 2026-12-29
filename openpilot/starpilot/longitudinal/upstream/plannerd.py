@@ -75,6 +75,7 @@ def main():
         if not replay:
           longitudinal_planner.dash_speed.persist(params)
         longitudinal_planner.highway_follow.refresh(params)
+        longitudinal_planner.smooth_stop.refresh(params)
       sm.update()
       if sm.updated['modelV2']:
         clocks = paired_clocks_ns() if conditional is not None and not replay else None
