@@ -17,6 +17,11 @@ def enabled(params) -> bool:
   return not (readable and raw == b'0')
 
 
+def another_sign(read_ns: int, speed: float, last_ns: int, last_speed: float) -> bool:
+  """Whether this read is a new sign, not one more look at the last one."""
+  return read_ns - last_ns > SAME_SIGN_NS or abs(speed - last_speed) > .1
+
+
 class SignChime:
   def __init__(self):
     self.enabled = True
@@ -31,7 +36,7 @@ class SignChime:
     read_ns, speed = int(event.observedMonoTime), float(event.speedMps)
     if read_ns <= self.read_ns or not 0 <= now_ns - read_ns <= FRESH_NS:
       return
-    if self.enabled and (read_ns - self.read_ns > SAME_SIGN_NS or abs(speed - self.speed) > .1):
+    if self.enabled and another_sign(read_ns, speed, self.read_ns, self.speed):
       self.due_ns = now_ns
     self.read_ns, self.speed = read_ns, speed
 

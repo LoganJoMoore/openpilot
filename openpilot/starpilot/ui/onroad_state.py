@@ -254,6 +254,8 @@ class OnroadState:
     return self.longitudinal_active or self.longitudinal_overridden or self.stock_cruise_active
 
   stop_sign_observed_ns: int = 0
+  sign_read_ns: int = 0  # when the camera last read a speed limit sign
+  sign_read_mps: float = 0.0
   weather_location: tuple[float, float] | None = None
   weather: WeatherReading | None = None
   ford_rear_fog_on: bool = False
