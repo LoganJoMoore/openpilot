@@ -313,6 +313,19 @@ class LoadTest(unittest.TestCase):
       self.assertIsNone(gpu_signs.load(Mock(), Mock(), self.store))
     load.assert_not_called()
 
+  def test_switching_the_car_off_does_not_count_as_dying(self):
+    with TemporaryDirectory() as folder:
+      trial = gpu_signs.Trial(Path(folder) / 'died')
+      for stop in (KeyboardInterrupt, ValueError):
+        with self.assertRaises(stop), trial:
+          self.assertEqual(trial.count(), 1)  # a crash in here would leave this
+          raise stop
+        self.assertEqual(trial.count(), 0)
+      with patch.object(gpu_signs.time, 'monotonic', side_effect=(0., gpu_signs.STUCK_S + 1.)):
+        with self.assertRaises(KeyboardInterrupt), trial:  # stuck until the car was switched off
+          raise KeyboardInterrupt
+      self.assertEqual(trial.count(), 1)
+
   def test_not_used_again_after_the_process_died_twice(self):
     self.built()
     model = Mock(longest_piece_s=0.)

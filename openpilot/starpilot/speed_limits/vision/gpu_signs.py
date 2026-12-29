@@ -16,10 +16,12 @@ from openpilot.starpilot.speed_limits.vision import gpu_models, sign_check
 from openpilot.starpilot.speed_limits.vision.gpu_gate import Gate, passed_test
 
 BUILD_TRIES = 2
+STUCK_S = 60.  # a risky step takes seconds
 
 
 class Trial:
-  """Counts risky steps that never came back (the process died in one). Two of them, and this version is not used again."""
+  """Counts risky steps that never came back (the process died in one). Two of them, and this version is not used again.
+  Being stopped in one because the car was switched off is not counted, unless it had been stuck in there."""
 
   def __init__(self, path: Path):
     self.path = path
@@ -31,11 +33,13 @@ class Trial:
       return 0
 
   def __enter__(self):
-    self.before = self.count()
+    self.before, self.began = self.count(), time.monotonic()
     self.path.write_text(str(self.before + 1))
 
   def __exit__(self, kind, error, trace):
-    if kind is None or issubclass(kind, Exception):  # it came back, with an answer or an ordinary error
+    came_back = kind is None or issubclass(kind, Exception)  # with an answer or an ordinary error
+    switched_off = kind is KeyboardInterrupt and time.monotonic() - self.began < STUCK_S  # manager's SIGINT
+    if came_back or switched_off:
       self.path.write_text(str(self.before))
 
   def clear(self) -> None:
