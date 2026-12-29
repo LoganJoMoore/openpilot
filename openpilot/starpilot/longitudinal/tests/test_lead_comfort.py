@@ -209,3 +209,22 @@ def test_camera_check_never_brakes_harder_and_never_adds_gas():
     for model in (-3.0, 0.0, 1.5):
       for out in (check(vr, V, target=target, model=model, d=d) for vr in (5.0, 15.0, 19.0) for d in (15.0, 40.0, 90.0)):
         assert all(target <= x <= max(target, 0.0) for x in out)
+
+
+def test_far_lead_let_off_is_eased_and_steady():
+  rule = lc.FarLead(0.05)
+  out = [rule.update((lead(84.2, 25.7 + (.4 if i % 10 < 5 else -.4), -0.1),), -0.74, 30.5, 1.1) for i in range(200)]
+  raw = [lc.far_lead_floor((lead(84.2, 25.7 + (.4 if i % 10 < 5 else -.4), -0.1),), -0.74, 30.5, 1.1) for i in range(200)]
+  assert out[0] < -0.7 and out[-1] > -0.6
+  assert max(out[100:]) - min(out[100:]) < 0.4 * (max(raw[100:]) - min(raw[100:]))
+  assert all(-0.74 <= x <= 0.0 for x in out)
+
+
+@pytest.mark.parametrize('urgent', [(84.2, 25.7, -1.5), (84.2, 6.0, 0.0), (30.0, 25.0, 0.0)])
+def test_far_lead_let_off_ends_at_once_when_it_counts(urgent):
+  rule = lc.FarLead(0.05)
+  for _ in range(100):
+    eased = rule.update((lead(84.2, 25.7, -0.1),), -0.74, 30.5, 1.1)
+  assert eased > -0.6
+  assert rule.update((lead(*urgent),), -0.74, 30.5, 1.1) == -0.74
+  assert rule.update((lead(84.2, 25.7, -0.1),), -0.74, 30.5, 1.1, active=False) == -0.74

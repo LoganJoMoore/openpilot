@@ -1,11 +1,10 @@
-"""Gas cap behind a lead (lead_reaction.py): eases the gas in time, never brakes, never changes a braking request."""
+"""Rules for a lead that is being left, has turned off or is leaving (lead_reaction.py): never harder braking, real braking stays."""
 from types import SimpleNamespace
 
 import pytest
 
 from openpilot.starpilot.longitudinal import lead_reaction as lr
-from openpilot.starpilot.longitudinal.lead_reaction import (GAS_FLOOR, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness, TurnedOff, brake_need,
-                                                               close_s, closing_speed, expected_gain, gas_cap, gentle_brake)
+from openpilot.starpilot.longitudinal.lead_reaction import LaneChangeBrake, LeavingLead, TurnedOff, brake_need
 
 T_FOLLOW = 1.25
 V = 20.0
@@ -19,169 +18,12 @@ def lead(d, v, present=True, a=0.0):
 NONE = lead(0.0, 0.0, present=False)
 
 
-def cap(target, leads, v_ego=V, signal=False):
-  return gas_cap(leads, target, v_ego, T_FOLLOW, signal)
-
-
-def test_no_gas_at_the_leads_speed_and_distance():
-  assert cap(0.6, (lead(ON_TIME, V), NONE)) == pytest.approx(0.0)
-
-
-def test_faster_than_the_lead_only_coasts():
-  assert cap(0.6, (lead(ON_TIME, V - 3.0), NONE)) == pytest.approx(GAS_FLOOR)
-
-
-def test_lead_pulling_away_or_far_keeps_gas():
-  assert cap(0.6, (lead(ON_TIME, V + 5.0), NONE)) == pytest.approx(0.6)
-  assert cap(0.6, (lead(ON_TIME + 110.0, V), NONE)) == pytest.approx(0.6)
-
-
-@pytest.mark.parametrize("target", [-3.5, -1.0, -0.3, GAS_FLOOR])
-@pytest.mark.parametrize("v_lead", [0.0, 15.0, 30.0])
-def test_braking_requests_are_untouched(target, v_lead):
-  assert cap(target, (lead(15.0, v_lead), NONE)) == target
-
-
-def test_never_raises_the_target():
-  for d in (5.0, 30.0, 90.0):
-    for v_lead in (0.0, 10.0, 20.0, 35.0):
-      for target in (-1.0, 0.0, 0.3, 1.5):
-        assert cap(target, (lead(d, v_lead), NONE)) <= target
-
-
-def test_most_limiting_lead_wins():
-  assert cap(0.6, (lead(ON_TIME, V + 5.0), lead(ON_TIME, V))) == pytest.approx(0.0)
-
-
-def test_off_without_a_lead_in_stop_and_go_and_while_signaling():
-  slow = (lead(ON_TIME, V - 3.0), NONE)
-  assert cap(0.6, (NONE, NONE)) == 0.6
-  assert cap(0.6, slow, signal=True) == 0.6
-  assert gas_cap((lead(10.0, 5.0), NONE), 0.6, 8.0, T_FOLLOW) == 0.6
-
-
-def test_fades_in_with_speed():
-  got = [gas_cap((lead(5.0, v), NONE), 0.6, v, T_FOLLOW) for v in (8.0, 9.0, 10.0, 11.0, 12.0)]
-  assert got == sorted(got, reverse=True) and got[0] == 0.6 and got[-1] <= 0.0
-
-
-def test_bad_readings_are_ignored():
-  assert cap(0.6, (lead(float("nan"), V), lead(30.0, float("inf")))) == 0.6
-
-
-def settled(leads, v_ego=V, **kw):
-  p = PlanSmoothness()
-  for _ in range(400):
-    p.update(leads, v_ego, **kw)
-  return p
-
-
-def test_smooth_only_while_little_braking_is_needed():
-  calm = (lead(ON_TIME, V), NONE)
-  assert settled(calm).factor == pytest.approx(lr.SMOOTH_FACTOR)
-  for braking in (lead(ON_TIME, V, a=-3.0), lead(ON_TIME, V - 8.0), lead(12.0, V)):
-    p = settled(calm)
-    assert p.update((braking, NONE), V) == 0.0  # within one cycle
-    p = settled(calm)
-    assert p.update((lead(ON_TIME, V), braking), V) == 0.0  # the second lead counts too
-  assert settled(calm).update(calm[:1], V, camera_v=V - 8.0) == 0.0  # so does a slower speed from the camera
-
-
-def test_smoothness_comes_back_slowly_and_is_off_without_a_lead_at_low_speed_and_on_reset():
-  calm, p = (lead(ON_TIME, V), NONE), PlanSmoothness()
-  assert p.update(calm, V) == pytest.approx(lr.SMOOTH_RISE * p.dt)
-  assert settled((NONE, NONE)).factor == 0.0
-  assert settled((lead(20.0, 7.0), NONE), v_ego=7.0).factor == 0.0
-  assert settled(calm).update(calm, V, reset=True) == 0.0
-  assert settled(calm).update((lead(float("nan"), V), NONE), V) == 0.0
-
-
 def test_need_grows_with_closing_lead_braking_and_a_short_gap():
   base = brake_need(lead(40.0, V - 3.0), V)
   assert brake_need(lead(40.0, V + 3.0), V) == 0.0
   assert brake_need(lead(40.0, V - 5.0), V) > base
   assert brake_need(lead(40.0, V - 3.0, a=-1.0), V) > base
   assert brake_need(lead(25.0, V - 3.0), V) > base
-
-
-def ease(target, leads, v_ego=V, camera_v=None):
-  return gentle_brake(leads, target, v_ego, T_FOLLOW, camera_v)
-
-
-def test_a_slightly_short_gap_opens_gently():
-  out = ease(-0.6, (lead(ON_TIME - 3.0, V), NONE))
-  assert out == pytest.approx(-3.0 / lr.EASE_CLOSE_S / lr.EASE_TAU_S)
-  assert ease(-0.01, (lead(ON_TIME - 3.0, V), NONE)) == -0.01  # never more braking than asked
-
-
-@pytest.mark.parametrize("leads", [
-  (lead(ON_TIME, V, a=-2.0), NONE), (lead(ON_TIME, V - 6.0), NONE), (lead(14.0, V), NONE), (lead(ON_TIME, V), lead(ON_TIME, V - 6.0)),
-  (lead(float("nan"), V), NONE), (lead(ON_TIME, 0.0), NONE)])
-def test_real_braking_is_untouched(leads):
-  for target in (-0.3, -1.0, -3.5):
-    assert ease(target, leads) == target
-
-
-def test_gentle_brake_never_brakes_harder_and_never_adds_gas():
-  for d in range(5, 120, 5):
-    for v_lead in range(0, 36, 3):
-      for a in (-3.0, -1.0, 0.0, 1.0):
-        for target in (-3.5, -1.0, -0.2, 0.4):
-          out = ease(target, (lead(float(d), float(v_lead), a=a), NONE))
-          assert target <= out <= max(target, 0.0)
-
-
-def test_a_slower_camera_speed_and_stop_and_go_keep_the_planners_braking():
-  calm = (lead(ON_TIME - 3.0, V), NONE)
-  assert ease(-0.6, calm, camera_v=V - 6.0) == -0.6
-  assert ease(-0.6, (lead(16.0, 8.0), NONE), v_ego=8.0) == -0.6
-  assert ease(-0.6, (NONE, NONE)) == -0.6
-
-
-def test_not_smoother_behind_a_lead_that_pulls_away():
-  assert settled((lead(ON_TIME, V + 4.0), NONE)).factor == 0.0
-  assert settled((lead(ON_TIME, V + 1.0, a=2.0), NONE)).factor == 0.0
-  assert settled((lead(ON_TIME, V + 1.0), NONE)).factor == pytest.approx(lr.SMOOTH_FACTOR)
-
-
-def camera(d, v_from, v_to, prob=0.9):
-  """A model lead that goes from v_from to v_to in 2 s and keeps that speed; relative to its own first speed only."""
-  return SimpleNamespace(prob=prob, x=[d + 1.52, d + 40.0, d + 90.0], v=[v_from, v_to, v_to], t=[0.0, 2.0, 4.0])
-
-
-def test_gas_starts_earlier_when_the_camera_expects_the_lead_to_pull_away():
-  now = lead(ON_TIME, V)
-  plain = gas_cap((now, NONE), 1.0, V, T_FOLLOW)
-  ahead = gas_cap((now, NONE), 1.0, V, T_FOLLOW, False, [camera(ON_TIME, V, V + 3.0)])
-  assert ahead == pytest.approx(plain + lr.GAS_LOOK_SHARE * 3.0 / lr.GAS_TAU_S)
-  # a drop is left to the planner's own forecast, and the gain is limited
-  assert expected_gain(now, [camera(ON_TIME, V, V - 3.0)], 0) == 0.0
-  assert expected_gain(now, [camera(ON_TIME, V, V + 30.0)], 0) == lr.GAS_LOOK_MAX
-
-
-@pytest.mark.parametrize("models", [
-  [], [camera(ON_TIME, V, V + 3.0, prob=0.3)], [camera(ON_TIME + 30.0, V, V + 3.0)], [camera(float("nan"), V, V + 3.0)],
-  [camera(ON_TIME, V, float("nan"))], [SimpleNamespace(prob=0.9, x=[], v=[], t=[])], [SimpleNamespace(prob=float("nan"), x=[ON_TIME], v=[V, V], t=[0., 2.])]])
-def test_an_unusable_forecast_adds_nothing(models):
-  assert expected_gain(lead(ON_TIME, V), models, 0) == 0.0
-  assert expected_gain(NONE, [camera(ON_TIME, V, V + 3.0)], 0) == 0.0
-
-
-def test_launch_lasts_from_a_stop_until_the_car_has_caught_up():
-  launch = Launch()
-  far, caught = (lead(ON_TIME + 30.0, V), NONE), (lead(ON_TIME, V), NONE)
-  assert not launch.update(far, V, T_FOLLOW)              # only a stop starts it
-  assert launch.update((lead(4.0, 1.0), NONE), 0.0, T_FOLLOW)
-  assert launch.update((lead(8.0, 9.0), NONE), 6.0, T_FOLLOW)  # close, but still speeding up
-  assert launch.update(far, V, T_FOLLOW)
-  assert launch.update((lead(ON_TIME, V + 2.0), NONE), V, T_FOLLOW)  # the lead still pulls away
-  assert not launch.update(caught, V, T_FOLLOW)
-  assert not launch.update(far, V, T_FOLLOW)
-  assert launch.update(caught, 1.0, T_FOLLOW)
-  assert all(launch.update((NONE, NONE), 8.0, T_FOLLOW) for _ in range(20)) and launch.update(far, 8.0, T_FOLLOW)  # a short dropout
-  assert not [launch.update((NONE, NONE), 8.0, T_FOLLOW) for _ in range(50)][-1]
-  assert not launch.update(far, 8.0, T_FOLLOW)
-  assert launch.update(caught, 1.0, T_FOLLOW) and not launch.update(caught, 1.0, T_FOLLOW, reset=True)
 
 
 FAST = 27.7  # m/s, 62 mph
@@ -262,36 +104,6 @@ def test_camera_past_the_old_car_allows_more_but_not_everything():
 def test_bad_readings_keep_the_planners_braking():
   assert change(radar(35.0, float("nan"))) == -0.7
   assert change(radar(float("nan"), 25.2)) == -0.7
-
-
-def test_a_slightly_long_gap_is_closed_more_gently_than_a_long_one():
-  assert close_s(-5.0) == close_s(0.0) == close_s(10.0) == 40.0 and close_s(25.0) == close_s(80.0) == 25.0
-  speeds = [s / close_s(s) for s in range(0, 81)]
-  assert all(b > a for a, b in zip(speeds, speeds[1:], strict=False))  # a longer gap is never closed more slowly
-
-
-def test_a_far_too_long_gap_closes_faster_and_a_small_one_as_before():
-  assert all(closing_speed(float(s)) == pytest.approx(s / close_s(s)) for s in range(-20, 11))
-  assert closing_speed(25.0) > 1.4 > 25.0 / close_s(25.0)
-  assert closing_speed(28.0) <= lr.GAS_GLIDE[2]
-  speeds = [closing_speed(float(s)) for s in range(-20, 81)]
-  assert all(b > a or b == lr.GAS_GLIDE[2] for a, b in zip(speeds, speeds[1:], strict=False))
-
-
-def test_closing_can_be_taken_back_without_the_brake():
-  spare, faster, dt = 28.0, closing_speed(28.0), 0.05
-  while spare > lr.GAS_GLIDE[1] + 2.0:  # follow the rule down as the gap closes
-    spare -= faster * dt
-    step = closing_speed(spare) - faster
-    assert step / dt > -1.2 * lr.GAS_GLIDE[0]
-    faster += step
-
-
-def test_a_far_too_long_gap_allows_more_gas_behind_a_steady_lead():
-  room = lr.STOP_M + T_FOLLOW * V
-  small, large = (cap(1.0, (lead(room + s, V), NONE)) for s in (8.0, 25.0))
-  assert small == pytest.approx(8.0 / close_s(8.0) / lr.GAS_TAU_S)
-  assert large > 1.3 * 25.0 / close_s(25.0) / lr.GAS_TAU_S
 
 
 SLOW = 5.0  # m/s, 11 mph

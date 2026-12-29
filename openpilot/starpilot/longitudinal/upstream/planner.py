@@ -24,10 +24,9 @@ from openpilot.starpilot.longitudinal.downhill_coast import DownhillCoast, RollD
 from openpilot.starpilot.longitudinal.dash_speed import DashSpeedRatio
 from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follow_time
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
-from openpilot.starpilot.longitudinal.lead_comfort import CameraCheck, NewFarLead, far_lead_floor, near_lead_cap
+from openpilot.starpilot.longitudinal.lead_comfort import CameraCheck, FarLead, NewFarLead, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake, plan_lat
-from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, CloseUp, LaneChangeBrake, Launch, LeavingLead, PlanSmoothness,
-                                                               TurnedOff, gas_cap, gentle_brake)
+from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, CloseUp, LaneChangeBrake, LeavingLead, TurnedOff)
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -109,8 +108,7 @@ class LongitudinalPlanner:
     # Less gas / brake back-and-forth (always on for Bosch-A Hondas, radar on or vision-only; pedal_smoothing.py).
     from openpilot.starpilot.longitudinal.pedal_smoothing import PedalSmoothing
     self.pedal_smoothing = PedalSmoothing(CP, dt)
-    self.plan_smoothness = PlanSmoothness(dt)  # smoother lead plan while little braking is needed (lead_reaction.py)
-    self.launch = Launch(dt)
+    self.far_lead = FarLead(dt)
     self.lane_change_brake = LaneChangeBrake(dt)
     self.turned_off = TurnedOff(dt)
     self.leaving_lead = LeavingLead(dt)
@@ -209,22 +207,20 @@ class LongitudinalPlanner:
     model_leads, model_v = sm['modelV2'].leadsV3, sm['modelV2'].velocity.x
     camera_v = (v_ego + float(model_leads[0].v[0]) - float(model_v[0])
                 if len(model_leads) and model_leads[0].prob > .5 and len(model_leads[0].v) and len(model_v) else None)
-    smooth = self.plan_smoothness.update(leads, v_ego, camera_v, reset=not prev_accel_constraint) if self.pedal_smoothing.enabled else 0.0
-    self.mpc.set_weights(prev_accel_constraint, personality=sm['selfdriveState'].personality, min_jerk_factor=smooth)
+    self.mpc.set_weights(prev_accel_constraint, personality=sm['selfdriveState'].personality)
     self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
     # ---- BOSCH-A HOOK 2/3: HumanFollowing lead paths and the HumanAcceleration MPC cap (StarPilot planner: the
     # mpc.update call). Empty (stock call) unless the car passes human_following.enabled_for. ----
     bosch_a_mpc = {}
-    mpc_radar_state = self.pedal_smoothing.radar_state(radar_state, v_ego)
     if self.bosch_a_model_leads is not None:
       human_following, human_acceleration, qualified_model_leads, clock_ns = self.bosch_a_human
       human_accel_base = ACCEL_MAX if sm['selfdriveState'].experimentalMode else get_max_accel(v_ego)
       model = qualified_model_leads(sm, clock_ns(), self.bosch_a_model_leads)
-      bosch_a_mpc = {'lead_paths': human_following.upstream_lead_paths(model, radar_state, self.mpc.x0[1], mpc_radar_state)}
+      bosch_a_mpc = {'lead_paths': human_following.upstream_lead_paths(model, radar_state, self.mpc.x0[1])}
       if human_acceleration.applies(sm['selfdriveState'].personality):
         bosch_a_mpc['acceleration_max'] = human_acceleration.cap(human_accel_base, v_cruise, v_ego)
     # ---- end BOSCH-A HOOK ----
-    self.mpc.update(mpc_radar_state, personality=sm['selfdriveState'].personality, **bosch_a_mpc, **self.highway_follow.mpc_args())
+    self.mpc.update(radar_state, personality=sm['selfdriveState'].personality, **bosch_a_mpc, **self.highway_follow.mpc_args())
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
@@ -296,9 +292,9 @@ class LongitudinalPlanner:
         lead_one=radar_state.leadOne, lead_two=radar_state.leadTwo, target=float(output_a_target_mpc),
         v_ego=v_ego, stopping=bool(output_should_stop_mpc), standstill=bool(sm['carState'].standstill),
         reset_state=bool(reset_state), fcw=bool(self.fcw), floor=False)
-      if self.bosch_a_long.stock_feel and not (reset_state or self.fcw or output_should_stop_mpc or self.bosch_a_long.emergency):
-        lead_a = far_lead_floor(leads, float(lead_a), v_ego, t_follow, camera_v)
-        lead_a = gentle_brake(leads, float(lead_a), v_ego, t_follow, camera_v)
+      calm = self.bosch_a_long.stock_feel and not (reset_state or self.fcw or output_should_stop_mpc or self.bosch_a_long.emergency)
+      lead_a = self.far_lead.update(leads, float(lead_a), v_ego, t_follow, camera_v, active=bool(calm))
+      if calm:
         lead_a = self.lane_change_brake.update(leads, float(lead_a), v_ego, str(sm['modelV2'].meta.laneChangeState) in CHANGING, camera_v,
                                                None if camera_v is None or not len(model_leads[0].x) else float(model_leads[0].x[0]) - RADAR_TO_CAMERA)
     if self.pedal_smoothing.enabled:
@@ -355,11 +351,6 @@ class LongitudinalPlanner:
       sure = len(model_leads) > 0 and len(model_leads[0].x) > 0 and model_leads[0].prob > 0.9
       output_a_target = near_lead_cap((radar_state.leadOne, radar_state.leadTwo), float(output_a_target), v_ego,
                                       float(model_leads[0].x[0]) - RADAR_TO_CAMERA if sure else None)
-    launching = self.launch.update(leads, v_ego, t_follow, reset=bool(reset_state))
-    # ease off the gas before the car is faster than the lead (lead_reaction.py)
-    if self.pedal_smoothing.enabled and not (reset_state or launching or self.leaving_lead.free):
-      output_a_target = gas_cap(leads, float(output_a_target), v_ego, t_follow,
-                                bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker), model_leads)
     if self.bosch_a_long is not None:
       output_a_target = self.bosch_a_long.step(
         lead_one=radar_state.leadOne, lead_two=radar_state.leadTwo, prev=float(a_prev),
@@ -380,7 +371,6 @@ class LongitudinalPlanner:
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, self.accel_ceiling)
     self.a_command = self.pedal_smoothing.output(
       float(self.output_a_target), v_ego, (sm['radarState'].leadOne, sm['radarState'].leadTwo),
-      lead_in_charge=self.mpc.source not in (LongitudinalPlanSource.cruise, LongitudinalPlanSource.e2e),
       reset=bool(reset_state or self.fcw or self.output_should_stop or sm['carState'].standstill))
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0

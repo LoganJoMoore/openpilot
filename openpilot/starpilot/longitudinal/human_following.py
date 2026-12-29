@@ -69,10 +69,8 @@ def _horizon_matches(model_lead, lead, v_ego, model_v_ego) -> bool:
     return False
 
 
-def build_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None, anchor=None):
-  """Radar (or vision) dRel/vLead anchor plus the model's future deltas; None selects the raw extrapolation.
-
-  `anchor` is the lead to start the path from (pedal_smoothing's averaged lead); every check stays on radar_lead."""
+def build_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None):
+  """Radar (or vision) dRel/vLead anchor plus the model's future deltas; None selects the raw extrapolation."""
   if model_lead is None or radar_lead is None or not bool(getattr(radar_lead, "present", False)):
     return None
   try:
@@ -101,11 +99,6 @@ def build_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None, anchor=Non
   if closing > MIN_CLOSING_SPEED and raw_d_rel / closing < MAX_CLOSING_TTC:
     return None
 
-  if anchor is not None:
-    raw_d_rel, raw_v_lead = float(anchor.dRel), float(anchor.vLead)
-    if not np.isfinite(raw_d_rel) or not np.isfinite(raw_v_lead):
-      return None
-
   # The model contributes future deltas only; the current lead distance and speed stay the anchor.
   x_lead_traj = raw_d_rel + (model_x - model_x[0])
   v_lead_traj = raw_v_lead + (model_v - model_v[0])
@@ -125,21 +118,20 @@ def build_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None, anchor=Non
   return np.column_stack((x_lead_mpc, v_lead_mpc))
 
 
-def upstream_lead_paths(model, radar_state, v_ego, anchor_state=None):
+def upstream_lead_paths(model, radar_state, v_ego):
   """(path for leadOne, path for leadTwo) for the upstream MPC; None for a lead keeps its raw aLeadK extrapolation.
 
   `model` must come from long_mpc.qualified_model_leads (the StarPilot planner's freshness check); None gives
   (None, None). Mirrors StarPilot's long_mpc.update pairing: model leadsV3[0] with leadOne, [1] with leadTwo, and
-  model_v_ego = model.velocity.x[0]. The paths start from anchor_state's leads (default: radar_state's)."""
+  model_v_ego = model.velocity.x[0]."""
   if model is None:
     return None, None
   try:
     model_leads = getattr(model, 'leadsV3', ())
     velocity = getattr(getattr(model, 'velocity', None), 'x', ())
     model_v_ego = velocity[0] if len(velocity) else None
-    anchor_state = radar_state if anchor_state is None else anchor_state
-    return tuple(build_trajectory(model_leads[i] if len(model_leads) > i else None, lead, v_ego, model_v_ego, anchor)
-                 for i, (lead, anchor) in enumerate(((radar_state.leadOne, anchor_state.leadOne), (radar_state.leadTwo, anchor_state.leadTwo))))
+    return tuple(build_trajectory(model_leads[i] if len(model_leads) > i else None, lead, v_ego, model_v_ego)
+                 for i, lead in enumerate((radar_state.leadOne, radar_state.leadTwo)))
   except (AttributeError, IndexError, TypeError, ValueError):
     return None, None
 

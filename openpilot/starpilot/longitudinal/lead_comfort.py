@@ -42,6 +42,7 @@ FAR_LOOKAHEAD = 1.5     # s the lead's present braking is assumed to go on
 FAR_FADE_S = 0.4        # s of gap beyond the following gap over which it eases in
 FAR_MIN_ROOM = 5.0      # m
 NEED_MULT = 1.15
+FAR_EASE_S = (1.5, 0.5)  # s over which the let-off comes in and goes; it follows every wiggle of the radar speed otherwise
 NEAR_V = (2.0, 13.0)    # m/s; below it the stop gap's crawl cap owns the gas, above it the MPC does
 NEW_S = 4.0             # s since the radar lead was first seen
 NEW_MAX_DECEL = 0.5     # m/s^2
@@ -109,6 +110,32 @@ def far_lead_floor(leads, target: float, v_ego: float, t_follow: float, camera_v
       closing += decel * FAR_LOOKAHEAD
     floor = min(floor, -NEED_MULT * closing ** 2 / (2.0 * max(room, FAR_MIN_ROOM)))
   return float(target + weight * max(0.0, floor - target))
+
+
+class FarLead:
+  """far_lead_floor with the let-off eased in and out (route 42: 26 instead of 17 small gas / brake corrections a minute behind a lead).
+  A lead that brakes hard, is slow or is near in time ends the let-off at once. Call `update` once per frame."""
+
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.let_off = 0.0
+
+  def update(self, leads, target: float, v_ego: float, t_follow: float, camera_v: float | None = None, active: bool = True) -> float:
+    present = _leads(leads)
+    if not active or target >= 0.0 or not present or v_ego < FAR_MIN_V or any(self._urgent(lead, v_ego, camera_v) for lead in present):
+      self.let_off = 0.0
+      return float(target)
+    wanted = far_lead_floor(leads, target, v_ego, t_follow, camera_v) - target
+    self.let_off += (wanted - self.let_off) * min(1.0, self.dt / FAR_EASE_S[0 if wanted > self.let_off else 1])
+    return float(target + min(self.let_off, -target))
+
+  @staticmethod
+  def _urgent(lead, v_ego: float, camera_v: float | None) -> bool:
+    v_lead = float(lead.vLead)
+    if camera_v is not None and math.isfinite(camera_v):
+      v_lead = min(v_lead, camera_v)
+    return bool(-float(lead.aLeadK) > FAR_MAX_LEAD_DECEL or v_lead < FAR_MIN_V_LEAD or not getattr(lead, 'radar', False) or
+                float(lead.dRel) < FAR_MIN_TTC * max(0.0, v_ego - v_lead))
 
 
 def near_lead_cap(leads, target: float, v_ego: float, camera_d: float | None = None) -> float:

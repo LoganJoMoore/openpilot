@@ -248,3 +248,11 @@ def test_upstream_process_refreshes_the_setting(available, monkeypatch, tmp_path
   with pytest.raises(InterruptedError):
     plannerd.main()
   assert owner.roll_down.enabled is available
+
+
+def test_the_floor_is_steady_while_the_measured_acceleration_wiggles():
+  owner = roll()
+  kwargs = dict(allowed=True, target=25 * MPH, speed=25 * MPH + .3, pitch=0.)
+  out = [owner.update(accel=-.25 if i % 6 < 3 else 0., **kwargs) for i in range(120)]
+  raw = [roll().update(accel=a, **kwargs) for a in (-.25, 0.)]
+  assert max(out[60:]) - min(out[60:]) < .25 * abs(raw[0] - raw[1])

@@ -1,6 +1,7 @@
 import math
 
 from openpilot.common.constants import CV
+from openpilot.common.realtime import DT_MDL
 from openpilot.starpilot.saved_source import read_saved
 
 KEY = 'CoastDownhills'
@@ -17,6 +18,7 @@ GRAVITY = 9.81
 SURPLUS_SPEED = (25. * CV.MPH_TO_MS, 70. * CV.MPH_TO_MS)
 SURPLUS_SHARE = .35
 OVERSPEED_MIN = 2. * CV.MPH_TO_MS   # RollDown brakes past at least this much over, also with Coast Downhills off
+FLOOR_EASE_S = 1.0          # s, see RollDown.eased
 # Easing onto a lower target: near it the car slows at most SETTLE_GAIN * (speed SETTLE_AHEAD_S from now - target), so it does not dip under
 SETTLE_GAIN = .35           # 1/s
 SETTLE_AHEAD_S = 1.0        # s
@@ -174,6 +176,7 @@ class RollDown:
     self.active = False
     self.target = 0.
     self.low = math.inf  # lowest speed since the target last changed
+    self.eased: float | None = None  # the floor, eased over FLOOR_EASE_S: it follows every wiggle of the measured acceleration otherwise
 
   def refresh(self, params):
     try:
@@ -189,19 +192,23 @@ class RollDown:
     if not math.isfinite(accel):
       accel = 0.
     if abs(target - self.target) > SET_SPEED_CHANGE:
-      self.low = math.inf
+      self.low, self.eased = math.inf, None
     self.target = target
     if math.isfinite(speed):
       self.low = min(self.low, speed)
     self.active = bool(allowed and self.enabled and all(map(math.isfinite, (target, speed, pitch))) and
                        MIN_SET_SPEED <= target < speed and abs(pitch) <= MAX_PITCH)
     if not self.active:
+      self.eased = None
       return None
     settle = -SETTLE_GAIN * max(0., speed + min(0., accel) * SETTLE_AHEAD_S - target)
     limit = max(target, self.low) + max(scaled_surplus(surplus, target), OVERSPEED_MIN)
     over = speed + max(0., accel) * max(0., delay) - limit
     floor = max(self.coast_floor(speed, pitch), settle)
-    return min(floor, -over) if over > 0. else floor
+    floor = min(floor, -over) if over > 0. else floor
+    # braking past the allowance is never eased
+    self.eased = floor if self.eased is None or over > 0. else self.eased + (floor - self.eased) * min(1., DT_MDL / FLOOR_EASE_S)
+    return self.eased
 
   def coast_floor(self, speed: float, pitch: float) -> float:
     """The gentlest slowing allowed: the car's own coast, never gentler than ROLL_MIN_DECEL (a descent still slows)."""

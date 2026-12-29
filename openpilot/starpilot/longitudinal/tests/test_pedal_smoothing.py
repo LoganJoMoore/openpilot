@@ -17,7 +17,7 @@ def lead(d=60., v=28., a=0., v_ego=28., present=True, **kw):
 
 
 def command(f, target, v=28., **kw):
-  return f.update(target, v, **{'lead_in_charge': False, 'closing': False, 'reset': False, **kw})
+  return f.update(target, v, **{'lead': False, 'reset': False, **kw})
 
 
 def test_gas_rise_limits_only_a_rise():
@@ -39,14 +39,31 @@ def test_gas_rise_limits_only_a_rise():
 
 def test_a_brake_request_is_never_delayed_or_reduced():
   rng = random.Random(2)
-  for in_charge in (False, True):
-    f, target = ps.CommandFilter(), 0.
-    for _ in range(20000):
-      target = min(max(target + rng.gauss(0., .15), -3.5), 1.5)
-      out = command(f, target, rng.uniform(4., 35.), lead_in_charge=in_charge, closing=rng.random() < .2)
-      assert out <= target + ps.EASE_MAX_ABOVE + 1e-9
-      if target <= ps.EASE_FLOOR or in_charge:
-        assert out <= target + 1e-9
+  f, target = ps.CommandFilter(), 0.
+  for _ in range(40000):
+    target, lead_ahead = min(max(target + rng.gauss(0., .15), -3.5), 1.5), rng.random() < .3
+    out = command(f, target, rng.uniform(4., 35.), lead=lead_ahead)
+    assert out <= target + ps.EASE_MAX_ABOVE + 1e-9
+    if target <= ps.EASE_FLOOR or lead_ahead:
+      assert out <= target + 1e-9
+
+
+def test_behind_a_car_the_command_is_the_planners_own():
+  f = ps.CommandFilter()
+  for k in range(400):
+    target = .1 + .1 * math.sin(k * DT_MDL * 2 * math.pi / 3.)
+    assert command(f, target, lead=True) == target
+
+
+def test_no_jump_when_a_car_appears_or_goes():
+  f = ps.CommandFilter()
+  command(f, 0.)
+  before = command(f, .3)
+  assert before < .2
+  out = [command(f, .3, lead=True) for _ in range(20)]
+  assert out[0] == pytest.approx(before + ps.HANDOVER_JERK * DT_MDL)
+  assert max(y - x for x, y in zip(out, out[1:], strict=False)) <= ps.HANDOVER_JERK * DT_MDL + 1e-9
+  assert out[-1] == .3 and command(f, .3) == pytest.approx(.3)
 
 
 def test_small_wiggles_shrink_and_big_moves_pass():
@@ -73,44 +90,6 @@ def test_filter_passes_through_at_low_speed_and_reset():
   assert command(f, .3) == .3  # starts again
 
 
-def noisy(avg, l, v_ego=28., n=200):
-  for k in range(n):
-    s = lead(l.dRel, l.vLead + (.6 if k % 40 < 20 else -.6), l.aLeadK, v_ego)
-    yield s, avg.update(s, v_ego)
-
-
-def test_average_steadies_a_far_lead_within_its_bound():
-  avg, seen = ps.LeadAverage(), []
-  for raw, out in noisy(avg, lead(70.)):
-    assert abs(out.vLead - raw.vLead) <= ps.AVG_MAX + 1e-9
-    assert out.vRel - raw.vRel == pytest.approx(out.vLead - raw.vLead)
-    assert out.dRel == raw.dRel and out.modelProb == raw.modelProb
-    seen.append(out.vLead)
-  assert max(seen[100:]) - min(seen[100:]) < .5  # 1.2 in
-
-
-@pytest.mark.parametrize('l,v_ego', [
-  (lead(33.), 28.),               # 1.2 s gap
-  (lead(70., 20.), 28.),          # contact in under 9 s
-  (lead(70., 28., -1.2), 28.),    # the lead brakes
-  (lead(present=False), 28.),
-  (lead(float('nan')), 28.),
-])
-def test_average_leaves_the_raw_lead_when_there_is_no_room(l, v_ego):
-  avg = ps.LeadAverage()
-  for raw, out in noisy(avg, lead(70.)):
-    pass
-  assert avg.update(l, v_ego) is l
-
-
-def test_average_starts_again_on_another_car():
-  avg = ps.LeadAverage()
-  for _ in range(100):
-    avg.update(lead(90., 30.), 28.)
-  assert avg.update(lead(60., 28.), 28.).vLead == pytest.approx(28.)  # nearer car
-  assert avg.update(lead(60., 23.), 24.).vLead == pytest.approx(23.)  # much slower car
-
-
 def test_no_boost_while_the_model_brakes_at_low_speed():
   owner = ps.PedalSmoothing(CP)
   assert owner.boost(-.3, -.05, 0.) == pytest.approx(-.3)
@@ -122,13 +101,10 @@ def test_no_boost_while_the_model_brakes_at_low_speed():
 
 def test_only_on_verified_bosch_a():
   on, off = ps.PedalSmoothing(CP), ps.PedalSmoothing(NS(**{**vars(CP), 'brand': 'toyota'}))
-  state = NS(leadOne=lead(70., 28.4), leadTwo=lead(90.))
   assert on.enabled and not off.enabled
-  assert off.radar_state(state, 28.) is state
   assert off.limit_rise(0., 1., 28., False, False) == 1.
-  assert off.output(.7, 28., (state.leadOne,), lead_in_charge=False, reset=False) == .7
+  assert off.output(.7, 28., (lead(70.),), reset=False) == .7
   assert on.limit_rise(0., 1., 28., False, False) < 1.
-  assert on.radar_state(state, 28.).leadTwo is state.leadTwo
 
 
 def test_planner_publishes_the_filtered_command_and_keeps_its_own_target():
@@ -163,44 +139,6 @@ def test_camera_path_survives_a_filtered_range():
   assert human_following.build_trajectory(model, l, 28., 28.) is None
 
 
-def test_path_starts_from_the_averaged_lead():
-  model, l = camera_lead(60.)
-  path = human_following.build_trajectory(model, l, 28., 28., NS(dRel=60., vLead=25.8))
-  assert path[0, 1] == pytest.approx(25.8)
-
-
-def band(requests, l=None, v_ego=28., b=None):
-  b = b or ps.HoldBand()
-  return [b.update(r, v_ego, (l or lead(50.), lead(present=False)), False) for r in requests]
-
-
-def test_band_holds_small_moves_and_follows_large_ones():
-  assert band([0., .05, -.05, .08, -.08]) == [0.] * 5
-  assert band([0., .3])[-1] == pytest.approx(.3 - ps.BAND)
-  assert band([0., -.3])[-1] == pytest.approx(-.3 + ps.BAND)
-
-
-@pytest.mark.parametrize('l,v_ego', [
-  (lead(29.), 28.),               # 1.04 s gap: never above the request
-  (lead(42., 26.5), 28.),         # 1.5 s now, but closing in on a short gap
-  (lead(50., 20.), 28.),          # real braking needed
-  (lead(50., 28., -3.), 28.),     # the lead brakes hard
-  (lead(50.), 7.),                # stop and go
-])
-def test_band_never_holds_a_brake_back_when_it_counts(l, v_ego):
-  for request in (-.05, -.3, -1.):
-    assert band([.1, request], l, v_ego)[-1] <= request
-
-
-def test_band_is_off_without_a_near_lead_for_hard_braking_and_on_reset():
-  for l in (lead(present=False), lead(120.), lead(float('nan'))):
-    assert band([0., .05], l)[-1] == .05
-  assert band([0., -1.5])[-1] == -1.5
-  b = ps.HoldBand()
-  band([0.], b=b)
-  assert b.update(-.05, 28., (lead(50.),), True) == -.05
-
-
 def test_soft_launch_builds_gas_and_never_delays_a_brake():
   a, out = -.25, []
   for _ in range(30):
@@ -208,19 +146,3 @@ def test_soft_launch_builds_gas_and_never_delays_a_brake():
     out.append(a)
   assert out[0] < .4 and out[-1] == 1.4 and max(y - x for x, y in zip(out, out[1:], strict=False)) < .08
   assert ps.soft_launch(1., .1, 1.) == .1 and ps.soft_launch(0., -2., 1.) == -2. and ps.soft_launch(0., 1.4, 10.) == 1.4
-
-
-def test_band_lets_go_on_the_side_that_leaves_the_leads_speed():
-  slower, faster = lead(80., 26.5), lead(60., 29.5)
-  assert band([.1, 0.], slower) == [.1, 0.]    # the car is faster: no gas held above the request ...
-  assert band([-.1, 0.], slower) == [-.1, -.1]  # ... but a brake may stay
-  assert band([-.1, 0.], faster) == [-.1, 0.]
-  assert band([.1, 0.], faster) == [.1, .1]
-
-
-def test_band_follows_a_request_back_to_the_leads_speed():
-  slower, faster = lead(80., 27.4), lead(80., 28.6)  # 0.6 m/s off: well inside BAND_LEAVE
-  assert band([.05, 0.], slower)[-1] == pytest.approx(0.)
-  assert band([-.05, 0.], faster)[-1] == pytest.approx(0.)
-  assert band([0., .05], slower)[-1] == 0. and band([0., -.05], faster)[-1] == 0.  # away from it: still held
-  assert band([.05, 0.], lead(80., 27.95))[-1] == .05  # at its speed: held as before

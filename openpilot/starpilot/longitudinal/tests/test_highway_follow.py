@@ -116,7 +116,7 @@ def test_setting_row_works_while_driving(tmp_path, starpilot_planner):
 
   current = row()
   assert current.available is not starpilot_planner
-  assert (float(current.value), current.minimum, current.maximum, current.step, current.unit) == (.15, 0., .5, .05, 's')
+  assert (float(current.value), current.minimum, current.maximum, current.step, current.unit) == (DEFAULT, 0., .5, .05, 's')
   if starpilot_planner:
     return
   assert owner.apply(FeatureSettingsRequest(KEY, current.source, '0.5', vehicle_fingerprint='TEST_CAR'))

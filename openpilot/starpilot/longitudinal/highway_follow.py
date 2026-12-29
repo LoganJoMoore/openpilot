@@ -13,7 +13,7 @@ from openpilot.common.constants import CV
 from openpilot.starpilot.saved_source import read_saved
 
 KEY = 'HighwayFollowReduction'
-DEFAULT = 0.15               # s, also the registry default (params_keys.h)
+DEFAULT = 0.0                # s (off), also the registry default (params_keys.h)
 MAX_REDUCTION = 0.5          # s; the full cut applies to every personality
 STANDSTILL_M = 6.0           # m, the MPC's STOP_DISTANCE
 WHOLE_CUT = 0.3              # s; from this setting on all of STANDSTILL_M counts as part of the gap
