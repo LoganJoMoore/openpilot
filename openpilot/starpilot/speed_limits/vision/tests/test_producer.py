@@ -70,7 +70,7 @@ class TestVisionProducer(unittest.TestCase):
     return next_pair
 
   def run_frame(self, streams, *, completion_age_ns=10_000_000, model_states=None, metric=False, number=55, speed_enabled=True, stops=()):
-    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=stops)
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=stops, school_zone=False)
     core.observe.return_value = (number, 0.9, 2, 1) if speed_enabled else None
     client = Mock()
     client.is_connected.return_value = True
@@ -211,7 +211,7 @@ class TestVisionProducer(unittest.TestCase):
       return Buffer(frame_id)
 
     client.recv.side_effect = receive
-    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=())
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=(), school_zone=False)
 
     def observe(_frame, *, now):
       self.assertEqual(released, [12] if core.observe.call_count == 1 else [12, 13, 14, 15, 16, 17])
@@ -253,7 +253,7 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual(messages[2].producerSessionId, messages[3].producerSessionId)
 
   def test_throttled_and_already_stale_frames_do_not_convert(self):
-    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=())
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=(), school_zone=False)
     core.observe.return_value = None
     client = Mock()
     client.is_connected.return_value = True
@@ -288,7 +288,7 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual([message.frameId for message in messages], [12, 14])
 
   def test_expired_inference_cools_down_without_accepting_old_result(self):
-    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=())
+    core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=(), school_zone=False)
     core.observe.return_value = None
     client = Mock()
     client.is_connected.return_value = True

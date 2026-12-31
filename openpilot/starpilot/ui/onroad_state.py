@@ -256,6 +256,7 @@ class OnroadState:
   stop_sign_observed_ns: int = 0
   sign_read_ns: int = 0  # when the camera last read a speed limit sign
   sign_read_mps: float = 0.0
+  school_limit_mps: float = 0.0  # the known limit when it is from a school sign
   weather_location: tuple[float, float] | None = None
   weather: WeatherReading | None = None
   ford_rear_fog_on: bool = False

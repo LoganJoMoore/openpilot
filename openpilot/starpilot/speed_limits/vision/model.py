@@ -295,6 +295,7 @@ class VisionModelCore:
 
   confirming = False  # a reader that wants its next look without a rest sets this
   dark = False
+  school_zone = False  # this reader cannot tell
 
   ASSET_DIR = Path(__file__).resolve().parent / "assets"
   DETECTOR_SHA256 = "82408b68c79c269296f0af942130c5383cace4ee06c78e2a4690e8488720116a"

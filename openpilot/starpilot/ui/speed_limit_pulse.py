@@ -30,6 +30,15 @@ def last_sign_read(sm, after_frame: int) -> tuple[int, float]:
     return 0, 0.
 
 
+def school_limit(sm, after_frame: int) -> float:
+  """The speed in m/s of the school limit the camera knows, or 0."""
+  speed = last_sign_read(sm, after_frame)[1]
+  try:
+    return speed if sm[SIGN_SERVICE].vision.schoolZone is True else 0.
+  except (AttributeError, KeyError, TypeError):
+    return 0.
+
+
 class SpeedLimitPulse:
   def __init__(self):
     self.last_limit = 0.0

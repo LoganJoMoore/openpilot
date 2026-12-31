@@ -472,8 +472,15 @@ class PlateReaderCore(TrafficSignModelCore):
     self._confirm_looks = self._confirm_looks + 1 if self.votes.waiting else 0
     self.confirming = 0 < self._confirm_looks <= MAX_CONFIRM_LOOKS
     if confirmed is not None:
+      if confirmed[0] != self.published_speed_limit_mph:
+        self._school_speed = self._speed_before_school = 0
       self._publish(*confirmed, now)
     return self._published()
+
+  @property
+  def school_zone(self) -> bool:
+    """The published limit is a school limit."""
+    return bool(self._school_speed) and self._school_speed == self.published_speed_limit_mph
 
   def _publish(self, speed: int, confidence: float, support: int, now: float) -> None:
     if speed != self.published_speed_limit_mph:

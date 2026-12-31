@@ -15,7 +15,7 @@ from openpilot.starpilot.ui.onroad_state import (SIGN_PADDING, OnroadState, larg
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 from openpilot.starpilot.ui.speed_limit_pulse import SpeedLimitPulse
 from openpilot.starpilot.ui.speed_limit_shapes import SpeedLimitShapes
-from openpilot.starpilot.ui.unified_speed_presentation import displayed_adjusted_limit_mps, positive, resolve_unified_speed
+from openpilot.starpilot.ui.unified_speed_presentation import displayed_adjusted_limit_mps, displayed_limit_mps, positive, resolve_unified_speed
 
 
 INK = rl.Color(241, 246, 243, 255)
@@ -109,6 +109,14 @@ def speed_status(shown):
     return None
   # SET shows the held speed right above; only a different one, such as a pedal override's, needs repeating.
   return 'OVERRIDE' if shown.override_text == shown.max_text else f'OVERRIDE {shown.override_text}'
+
+
+def under_number(state, offset_text):
+  """The line under the limit: SCH for a school limit, and the offset."""
+  limit = displayed_limit_mps(state.speed_limit)
+  if state.school_limit_mps <= 0 or limit is None or abs(limit - state.school_limit_mps) > .1:
+    return offset_text
+  return f'SCH {offset_text}' if offset_text else 'SCH'
 
 
 def slc_prompt_active(state, profile):
@@ -552,7 +560,7 @@ class SpeedLimitWidget:
     vienna = state.appearance.use_vienna_sign
     color = white
     # Clamping the controller target does not configure an offset for this sign.
-    offset_text = shown.offset_text if vienna or shown.offset_configured else None
+    offset_text = under_number(state, shown.offset_text if vienna or shown.offset_configured else None)
     # Lift the Vienna stack to keep the offset clear of the bottom rim.
     lift = (7 if offset_text else 2) if vienna else 0
     header_y = 47 - lift if vienna else 21 if offset_text else 26
@@ -708,7 +716,7 @@ class SpeedLimitWidget:
     white = self.pulse.color(rl.Color(244, 247, 245, 255), now)
     secondary = self.pulse.color(rl.Color(223, 232, 227, 255), now)
     vienna = state.appearance.use_vienna_sign
-    offset_text = shown.offset_text if vienna or shown.offset_configured else None
+    offset_text = under_number(state, shown.offset_text if vienna or shown.offset_configured else None)
     if vienna:
       self._draw_vienna_sign(shown, cx, cy, HORIZON_VIENNA_RING_SCALE * s, heading, arrow_direction,
                              offset_text, white, now, heading_role=FontRole.BOLD, halo=False)

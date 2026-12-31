@@ -704,6 +704,7 @@ struct StarPilotModelDataV2 @0x80ae746ee2596b11 {
     frameId @10 :UInt32;
     stream @11 :Stream;
     stopSigns @12 :StopObservation;
+    schoolZone @13 :Bool; # the limit is from a school sign whose lamps flash, meaningful only for valid
 
     struct StopObservation {
       status @0 :Status;

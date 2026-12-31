@@ -194,7 +194,7 @@ def _camera_frame(client) -> tuple[np.ndarray, int, int] | None:
 def _send(pm, *, session: str, status: str, stream: str, observed_ns: int = 0,
           eof_boot_ns: int = 0, frame_id: int = 0, result: tuple[int, float, int, int] | None = None,
           valid_until_ns: int | None = None, is_metric: bool = False,
-          stop_sample: StopEvidence | None = None) -> None:
+          stop_sample: StopEvidence | None = None, school_zone: bool = False) -> None:
   from openpilot.cereal import messaging
 
   msg = messaging.new_message('slcVisionObservation', valid=True)
@@ -212,6 +212,7 @@ def _send(pm, *, session: str, status: str, stream: str, observed_ns: int = 0,
     event.confidence = confidence
     event.supportCount = support
     event.episode = episode
+    event.schoolZone = school_zone
     event.validUntilMonoTime = observed_ns + MAX_RESULT_AGE_NS if valid_until_ns is None else valid_until_ns
   stops = event.stopSigns
   stops.status = status if status in ('stale', 'unavailable') else 'unknown'
@@ -232,7 +233,8 @@ def _send(pm, *, session: str, status: str, stream: str, observed_ns: int = 0,
 
 def _publish_ready_stop(pm, sm, params, stops, *, session, stream, is_metric, offset_ns,
                         source_observed_ns, eof_boot_ns, frame_id, width, height,
-                        last_result, last_result_session, last_result_observed_ns, last_result_valid_until_ns):
+                        last_result, last_result_session, last_result_observed_ns, last_result_valid_until_ns,
+                        last_result_school=False):
   sm.update(0)
   pair = clock_pair_ns()
   if (params.get_bool('IsMetric') != is_metric or pair is None or
@@ -249,7 +251,7 @@ def _publish_ready_stop(pm, sm, params, stops, *, session, stream, is_metric, of
         observed_ns=last_result_observed_ns if speed_fresh else 0, eof_boot_ns=eof_boot_ns,
         frame_id=frame_id, result=last_result if speed_fresh else None,
         valid_until_ns=last_result_valid_until_ns if speed_fresh else None,
-        is_metric=is_metric, stop_sample=sample)
+        is_metric=is_metric, stop_sample=sample, school_zone=last_result_school)
 
 
 def main() -> None:
@@ -286,6 +288,7 @@ def main() -> None:
   last_inference_ns = 0
   last_publish_ns = 0
   last_result = None
+  last_result_school = False
   last_stop_sample = None
   last_result_session = ''
   last_result_observed_ns = 0
@@ -464,7 +467,7 @@ def main() -> None:
                 observed_ns=last_result_observed_ns if speed_fresh else 0, eof_boot_ns=eof_boot_ns,
                 frame_id=frame_id, result=last_result if speed_fresh else None,
                 valid_until_ns=last_result_valid_until_ns if speed_fresh else None, is_metric=is_metric,
-                stop_sample=last_stop_sample if stop_fresh else None)
+                stop_sample=last_stop_sample if stop_fresh else None, school_zone=speed_fresh and last_result_school)
           last_publish_ns = heartbeat_pair[0]
         continue
       try:
@@ -503,7 +506,7 @@ def main() -> None:
           source_observed_ns=source_observed_ns, eof_boot_ns=eof_boot_ns, frame_id=frame_id,
           width=frame.shape[1], height=frame.shape[0], last_result=last_result,
           last_result_session=last_result_session, last_result_observed_ns=last_result_observed_ns,
-          last_result_valid_until_ns=last_result_valid_until_ns) if tasks[1] else None
+          last_result_valid_until_ns=last_result_valid_until_ns, last_result_school=last_result_school) if tasks[1] else None
         if gpu is not None and not on_dsp:
           gpu.gate.begin_look()
         look_began, cpu_began = time.monotonic(), time.process_time()
@@ -560,9 +563,11 @@ def main() -> None:
       sign_observed_ns = int(core.last_published_support_at * 1e9) if result is not None else source_observed_ns
       _send(pm, session=session, status='valid' if result is not None else 'unknown', stream=stream,
             observed_ns=sign_observed_ns, eof_boot_ns=eof_boot_ns, frame_id=frame_id, result=result,
-            valid_until_ns=source_observed_ns + MAX_RESULT_AGE_NS, is_metric=is_metric, stop_sample=last_stop_sample)
+            valid_until_ns=source_observed_ns + MAX_RESULT_AGE_NS, is_metric=is_metric, stop_sample=last_stop_sample,
+            school_zone=core.school_zone)
       last_publish_ns = observed_pair[0]
       last_result = result
+      last_result_school = core.school_zone
       last_result_session = session
       last_result_observed_ns = sign_observed_ns
       last_result_valid_until_ns = source_observed_ns + MAX_RESULT_AGE_NS if result is not None else 0

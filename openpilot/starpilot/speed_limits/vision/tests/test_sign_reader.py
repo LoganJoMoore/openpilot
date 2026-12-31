@@ -152,8 +152,11 @@ class CoreTest(unittest.TestCase):
     self.assertEqual(self.see(core, R.SCHOOL, 20, lamp=True), 20)
     self.assertEqual(self.see(core, R.SCHOOL, 20, lamp=True), 20)
     self.assertEqual(self.see(core, R.END, 20), 40)
+    self.assertFalse(core.school_zone)
     self.see(core, R.SCHOOL, 20, lamp=True)
+    self.assertTrue(core.school_zone)
     self.assertEqual(self.see(core, R.END_AND_LIMIT, 45), 45)
+    self.assertFalse(core.school_zone)
     self.assertEqual(self.see(core, R.END, 20), 45)
 
   def test_zone_end_without_a_known_limit_before_it(self):
@@ -172,6 +175,19 @@ class CoreTest(unittest.TestCase):
       with patch.object(core, 'infer') as usual:
         core.observe(np.zeros((760, 1344, 3), np.uint8), now=self.now + .3)
       usual.assert_called_once()
+
+  def test_a_limit_from_the_usual_reader_ends_the_school_limit(self):
+    core = self.core()
+    core._reads, core._in_view, core.night = [], False, False
+    self.see(core, R.LIMIT, 40)
+    self.see(core, R.SCHOOL, 20, lamp=True)
+    core.dsp.ready.return_value = False
+    for speed, school in ((20, True), (45, False)):
+      with patch.object(core, 'infer'), patch.object(core.votes, 'add', return_value=(speed, .9, 2)):
+        self.assertEqual(core.observe(np.zeros((760, 1344, 3), np.uint8), now=self.now + 1.)[0], speed)
+      self.assertEqual(core.school_zone, school)
+    core.dsp.ready.return_value = True
+    self.assertEqual(self.see(core, R.END, 20), 45)
 
   def test_kilometers_and_stop_signs_alone_stay_with_the_usual_reader(self):
     core = self.core()

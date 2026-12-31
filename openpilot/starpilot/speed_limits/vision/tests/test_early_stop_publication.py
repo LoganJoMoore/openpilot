@@ -65,6 +65,7 @@ class Tests(unittest.TestCase):
       'last_result_session': 's',
       'last_result_observed_ns': 80,
       'last_result_valid_until_ns': 800,
+      'last_result_school': True,
     }
     self.sm = SimpleNamespace(update=lambda timeout: None)
     self.params = SimpleNamespace(get_bool=lambda key: False)

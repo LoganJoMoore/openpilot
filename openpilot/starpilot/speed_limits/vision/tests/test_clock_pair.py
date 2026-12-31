@@ -80,7 +80,7 @@ class TestClockPair(unittest.TestCase):
                 'source_observed_ns': pair[0] - 1_000_000, 'eof_boot_ns': pair[1] - 1_000_000,
                 'frame_id': 7, 'width': 100, 'height': 50, 'stops': (Box(.8, (1, 2, 3, 4)),),
                 'last_result': None, 'last_result_session': '', 'last_result_observed_ns': 0,
-                'last_result_valid_until_ns': 0}
+                'last_result_valid_until_ns': 0, 'last_result_school': False}
         if reason == 'old_EOF':
           args['eof_boot_ns'] = pair[1] - observation.MAX_RESULT_AGE_NS - 1
         if reason == 'offset_skew':
