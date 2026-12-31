@@ -2,8 +2,8 @@
 
 The comma has a third processor, the compute DSP, that nothing else uses while driving. When its library is installed, the
 sign process finds and reads signs there, about six times a second in five parts of the picture, with or without a Jetson.
-There is no setting. Without the library, or when anything about it fails, signs are read as before: on the graphics chip
-while a Jetson drives, else on the processor.
+There is no setting. Without the library, or when anything about it fails, signs are read on the processor by the
+older reader.
 
 ## What has to be in `/data/starpilot-sign-dsp`
 

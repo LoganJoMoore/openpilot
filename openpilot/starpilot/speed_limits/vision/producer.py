@@ -27,8 +27,6 @@ FOLLOWUP_INFERENCE_INTERVAL_NS = 100_000_000
 FOLLOWUP_WINDOW_NS = 2_000_000_000
 FOLLOWUP_COOLDOWN_DIVISOR = 2
 FOLLOWUP_MAX_COOLDOWN_NS = 1_000_000_000  # a look that took 0.4 s
-GPU_INTERVAL_NS = 300_000_000  # a sign can be readable for less than a second; more often reads more wrong signs
-GPU_DARK_FOLLOWUP_INTERVAL_NS = 150_000_000
 DSP_INTERVAL_NS = 140_000_000  # every third picture; the new reader was tested at this rate
 COEXISTENCE_INTERVAL_NS = 800_000_000
 COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
@@ -63,27 +61,16 @@ def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, 
   return interval
 
 
-def _shares_processor(coexistence: bool, gpu) -> bool:
-  """Looks are spaced out to leave the processor to others, but on the chip a look hardly needs it."""
-  return coexistence and not (gpu is not None and gpu.gate.open())
-
-
-def _look_interval_ns(core, processing_interval_ns: int, now_ns: int, *, coexistence: bool, gpu, on_dsp: bool) -> int:
+def _look_interval_ns(core, processing_interval_ns: int, now_ns: int, *, coexistence: bool, on_dsp: bool) -> int:
   if on_dsp:
     return max(processing_interval_ns, DSP_INTERVAL_NS)
-  interval = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), now_ns,
-                                    coexistence=_shares_processor(coexistence, gpu), confirming=core.confirming, dark=core.dark)
-  return max(interval, _gpu_interval_ns(core, now_ns)) if gpu is not None and gpu.gate.open() else interval
+  return _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), now_ns,
+                                coexistence=coexistence, confirming=core.confirming, dark=core.dark)
 
 
-def _gpu_interval_ns(core, now_ns: int) -> int:
-  sign_near = 0 <= now_ns - int(core.last_detection_at * 1e9) < FOLLOWUP_WINDOW_NS
-  return GPU_DARK_FOLLOWUP_INTERVAL_NS if core.dark and sign_near else GPU_INTERVAL_NS
-
-
-def _processing_cost_ns(look_ns: int, cpu_ns: int, gpu, on_dsp: bool = False) -> int:
-  """The rest after a look is there for the processor, which has nothing to do while the look waits for the chip."""
-  return min(look_ns, cpu_ns) if on_dsp or (gpu is not None and gpu.gate.open()) else look_ns
+def _processing_cost_ns(look_ns: int, cpu_ns: int, on_dsp: bool) -> int:
+  """The rest after a look is there for the processor, which has nothing to do while the look waits for the DSP."""
+  return min(look_ns, cpu_ns) if on_dsp else look_ns
 
 
 def _configure_process() -> None:
@@ -119,20 +106,6 @@ def _place_inference(params) -> bool:
   except OSError:
     pass
   return coexistence
-
-
-def _load_gpu(sm):
-  """The sign models on the graphics chip, or None: then everything runs on the processor."""
-  from openpilot.common.hardware import PC
-  if PC:
-    return None
-  from openpilot.common.swaglog import cloudlog
-  try:
-    from openpilot.starpilot.speed_limits.vision.gpu_signs import load
-    return load(sm, cloudlog.event)
-  except Exception as error:
-    cloudlog.error('vision SLC graphics chip unavailable: %s', error)
-    return None
 
 
 def _load_dsp():
@@ -265,7 +238,7 @@ def main() -> None:
   _configure_process()
   params = Params()
   pm = messaging.PubMaster(['slcVisionObservation'])
-  sm = messaging.SubMaster(['drivingModelData', 'carState', 'driverStateV2'])
+  sm = messaging.SubMaster(['drivingModelData', 'carState'])
   session = uuid.uuid4().hex
   stream = 'unknown'
   client = None
@@ -273,7 +246,6 @@ def main() -> None:
   last_unavailable = 0.0
   tasks = _requested_tasks(params)
   coexistence = _place_inference(params)
-  gpu = _load_gpu(sm)
   dsp = _load_dsp()
   try:
     if cv2 is not None:
@@ -281,8 +253,6 @@ def main() -> None:
     is_metric = params.get_bool('IsMetric')
     core = VisionModelCore(is_metric=is_metric, speed_enabled=tasks[0])
     core.set_coexistence(coexistence)
-    if gpu is not None:
-      gpu.attach(core)
     hexagon_signs.attach(core, dsp)
   except Exception as error:
     cloudlog.error('vision SLC model unavailable: %s', error)
@@ -312,8 +282,6 @@ def main() -> None:
         if core is not None:
           try:
             core.set_speed_enabled(tasks[0])
-            if gpu is not None:
-              gpu.attach(core)
             hexagon_signs.attach(core, dsp)
           except Exception as error:
             cloudlog.error('vision SLC model unavailable: %s', error)
@@ -345,8 +313,6 @@ def main() -> None:
     try:
       sm.update(0)
       on_dsp = dsp is not None and core.on_dsp()
-      if gpu is not None and not on_dsp:
-        gpu.gate.update()
       current_metric = params.get_bool('IsMetric')
       if current_metric != is_metric:
         # A retained numeral and its supporting reads belong to the old units.
@@ -425,7 +391,7 @@ def main() -> None:
       offset_stable = (last_clock_offset_ns is None or
                        abs(admission_offset_ns - last_clock_offset_ns) <= MAX_PAIR_SKEW_NS)
       inference_interval_ns = _look_interval_ns(core, processing_interval_ns, admission_pair[0],
-                                                coexistence=coexistence, gpu=gpu, on_dsp=on_dsp)
+                                                coexistence=coexistence, on_dsp=on_dsp)
       if offset_stable and admission_pair[0] - last_inference_ns < inference_interval_ns:
         del buffer_info
         # Camera/model liveness is separate from costly sign inference. Keep
@@ -492,13 +458,12 @@ def main() -> None:
         last_inference_ns = 0
         processing_interval_ns = 0
       last_clock_offset_ns = offset_ns
-      inference_interval_ns = _look_interval_ns(core, processing_interval_ns, pair[0], coexistence=coexistence, gpu=gpu, on_dsp=on_dsp)
+      inference_interval_ns = _look_interval_ns(core, processing_interval_ns, pair[0], coexistence=coexistence, on_dsp=on_dsp)
       if pair[0] - last_inference_ns < inference_interval_ns:
         continue
       # Budget camera conversion together with inference, as in the original Dom loop.
       last_inference_ns = admission_pair[0]
       core.v_ego = float(sm['carState'].vEgo) if sm.seen.get('carState') else None
-      core.look_left = gpu is not None and gpu.gate.open()  # too slow on the processor
       try:
         # The observation belongs to the original camera frame, not the end of
         # CPU inference. Completion never restamps an older camera observation.
@@ -509,8 +474,6 @@ def main() -> None:
           width=frame.shape[1], height=frame.shape[0], last_result=last_result,
           last_result_session=last_result_session, last_result_observed_ns=last_result_observed_ns,
           last_result_valid_until_ns=last_result_valid_until_ns, last_result_school=last_result_school) if tasks[1] else None
-        if gpu is not None and not on_dsp:
-          gpu.gate.begin_look()
         look_began, cpu_began = time.monotonic(), time.process_time()
         try:
           result = core.observe(frame, now=source_observed_ns / 1e9)
@@ -518,8 +481,6 @@ def main() -> None:
           core._stop_ready_callback = None
         if on_dsp:
           dsp.helper.report(time.monotonic() - look_began)
-        elif gpu is not None:
-          gpu.end_look(time.monotonic() - look_began)
         look_cpu_ns = int((time.process_time() - cpu_began) * 1e9)
       except Exception as error:
         cloudlog.error('vision SLC inference unavailable: %s', error)
@@ -531,7 +492,7 @@ def main() -> None:
       observed_pair = clock_pair_ns()
       if observed_pair is not None:
         processing_ns = observed_pair[0] - last_inference_ns
-        processing_ns = _processing_cost_ns(processing_ns, look_cpu_ns, gpu, on_dsp)
+        processing_ns = _processing_cost_ns(processing_ns, look_cpu_ns, on_dsp)
         if processing_ns >= 0:
           # Original Dom processing-cost cooldown: keep slow CPU inference from
           # immediately starting another pass, including after stale rejection.

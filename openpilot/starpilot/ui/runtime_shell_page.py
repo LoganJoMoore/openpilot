@@ -20,12 +20,11 @@ GREET_IGNITION_OFF_TIME = 2 * 60
 
 class StarShellPage(Widget):
   def __init__(self, session: StarShellSession, mode: ShellMode, *, on_background_tap: Any = None,
-               alerts_pill: Widget | None = None, sign_check: Any = None):
+               alerts_pill: Widget | None = None):
     super().__init__()
     self.session, self.mode = session, mode
     self.on_background_tap = on_background_tap
     self.alerts_pill = alerts_pill
-    self.sign_check = sign_check
     self._press_pos: tuple[float, float] | None = None
     self._dragged = False
     self._touch_time: float | None = None
@@ -65,8 +64,6 @@ class StarShellPage(Widget):
 
   def _render(self, rect: rl.Rectangle) -> None:
     self.session.render(self.mode, rect, self._parent_rect)
-    if self.sign_check is not None:
-      self.sign_check.render(rect, onroad=self.mode == ShellMode.ONROAD)
     if self.mode == ShellMode.HOME and self.session.profile == Profile.COMPACT:
       self._render_home_wake(rect)
     if self.alerts_pill is not None:  # bottom right, where upstream's compact home draws it

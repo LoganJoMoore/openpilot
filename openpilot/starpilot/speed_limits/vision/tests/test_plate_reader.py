@@ -331,42 +331,5 @@ class TestCore(unittest.TestCase):
     observe.assert_called_once()
 
 
-class TestLeftSide(unittest.TestCase):
-  """A sign on the left shoulder is outside the detector's usual region."""
-
-  def look(self, x, look_left):
-    scene = np.full((1208, 1928, 3), (150, 140, 125), np.uint8)
-    scene[300:350, x:x + 40] = 235
-    scene[312:340, x + 8:x + 32:3] = 25
-
-    def finder(core, region, origin_x, origin_y, width, height, minimum, min_x_ratio=P.model.MODEL_PROPOSAL_MIN_X_RATIO):
-      rows, columns = np.nonzero(region[:, :, 0] == 235)
-      if not len(rows):
-        return []
-      box = (origin_x + columns.min(), origin_y + rows.min(), origin_x + columns.max() + 1, origin_y + rows.max() + 1)
-      return [(.8, 0, tuple(map(int, box)))] if (box[0] + box[2]) / 2 >= min_x_ratio * width else []
-
-    core = P.PlateReaderCore(is_metric=False)
-    core.look_left, core.v_ego = look_left, 20.
-    with patch.object(P.model.VisionModelCore, '_collect_detector_classifier_proposals_from_region', finder), \
-         patch.object(P.TrafficSignModelCore, '_collect_detector_classifier_proposals_from_region', finder), \
-         patch.object(core, '_read_plate', side_effect=lambda frame, box, night: look(35, box=box)):
-      core._detect_sign_from_detector_classifier(scene)
-    return [read.box for read in core._reads]
-
-  def test_finds_a_left_sign_only_when_looking_left(self):
-    self.assertEqual(self.look(300, False), [])
-    self.assertEqual(self.look(300, True), [(300, 300, 340, 350)])
-
-  def test_a_sign_is_read_once_and_whole_wherever_it_is(self):
-    # the usual region starts at 867, the left one ends at 925
-    for x in (0, 300, 700, 826, 866, 867, 868, 880, 884, 886, 910, 1300, 1880):
-      with self.subTest(x=x):
-        boxes = self.look(x, True)
-        self.assertEqual(len(boxes), 1)
-        if not 826 < x < 867:
-          self.assertEqual(boxes[0], (x, 300, x + 40, 350))
-
-
 if __name__ == '__main__':
   unittest.main()

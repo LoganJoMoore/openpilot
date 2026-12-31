@@ -271,10 +271,10 @@ class IntervalTest(unittest.TestCase):
   def test_looks_come_at_the_tested_rate_on_the_dsp(self):
     from openpilot.starpilot.speed_limits.vision import producer
     core = SimpleNamespace(last_detection_at=0., confirming=False, dark=False)
-    self.assertEqual(producer._look_interval_ns(core, 0, 10**12, coexistence=True, gpu=None, on_dsp=True), producer.DSP_INTERVAL_NS)
-    self.assertEqual(producer._look_interval_ns(core, 0, 10**12, coexistence=True, gpu=None, on_dsp=False), producer.COEXISTENCE_INTERVAL_NS)
-    self.assertEqual(producer._processing_cost_ns(80, 30, None, True), 30)
-    self.assertEqual(producer._processing_cost_ns(80, 30, None), 80)
+    self.assertEqual(producer._look_interval_ns(core, 0, 10**12, coexistence=True, on_dsp=True), producer.DSP_INTERVAL_NS)
+    self.assertEqual(producer._look_interval_ns(core, 0, 10**12, coexistence=True, on_dsp=False), producer.COEXISTENCE_INTERVAL_NS)
+    self.assertEqual(producer._processing_cost_ns(80, 30, True), 30)
+    self.assertEqual(producer._processing_cost_ns(80, 30, False), 80)
 
 
 if __name__ == '__main__':

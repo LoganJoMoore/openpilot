@@ -106,20 +106,6 @@ class TestVisionProducer(unittest.TestCase):
           _, _, messages = self.run_frame({VisionStreamType.VISION_STREAM_NARROW_ROAD}, metric=metric, number=number)
           self.assertAlmostEqual(messages[0].speedMps, number * (CV.KPH_TO_MS if metric else CV.MPH_TO_MS), places=4)
 
-  def test_graphics_chip_follows_every_look_and_is_optional(self):
-    gpu = MagicMock()
-    gpu.gate.open.return_value = True
-    with patch.object(producer, '_load_gpu', return_value=gpu):
-      _, core, messages = self.run_frame({VisionStreamType.VISION_STREAM_NARROW_ROAD})
-    gpu.attach.assert_called_once_with(core)
-    gpu.gate.update.assert_called()
-    gpu.gate.begin_look.assert_called_once()
-    gpu.end_look.assert_called_once()
-    self.assertEqual(str(messages[0].status), 'valid')
-    with patch('openpilot.common.hardware.PC', False), \
-         patch('openpilot.starpilot.speed_limits.vision.gpu_signs.load', side_effect=OSError('no store')):
-      self.assertIsNone(producer._load_gpu(self.sm))
-
   def test_actual_narrow_camera_api_and_compatible_road_wire_tag(self):
     for streams in ({VisionStreamType.VISION_STREAM_NARROW_ROAD},
                     {VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD}):
@@ -416,20 +402,6 @@ class TestVisionProducer(unittest.TestCase):
                        producer.FOLLOWUP_INFERENCE_INTERVAL_NS)
       self.assertEqual(interval(slow, 0, 1_800_000_000, coexistence=coexistence, dark=True), slow)  # nothing in view
       self.assertEqual(interval(slow, 1_000_000_000, 3_100_000_000, coexistence=coexistence, dark=True), slow)
-    core = Mock(last_detection_at=1., dark=True)
-    self.assertEqual(producer._gpu_interval_ns(core, 1_800_000_000), producer.GPU_DARK_FOLLOWUP_INTERVAL_NS)
-    self.assertEqual(producer._gpu_interval_ns(core, 3_100_000_000), producer.GPU_INTERVAL_NS)
-    core.dark = False
-    self.assertEqual(producer._gpu_interval_ns(core, 1_800_000_000), producer.GPU_INTERVAL_NS)
-
-  def test_looks_are_spaced_out_for_others_only_on_the_processor(self):
-    gpu = Mock()
-    self.assertTrue(producer._shares_processor(True, None))
-    self.assertFalse(producer._shares_processor(False, None))
-    gpu.gate.open.return_value = False
-    self.assertTrue(producer._shares_processor(True, gpu))
-    gpu.gate.open.return_value = True
-    self.assertFalse(producer._shares_processor(True, gpu))
 
   def test_coexistence_bounds_followup_and_respects_slow_processing(self):
     interval = producer._inference_interval_ns

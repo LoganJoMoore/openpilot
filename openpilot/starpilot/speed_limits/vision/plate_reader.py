@@ -22,7 +22,6 @@ from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignMod
 
 CROPS = ((0., 0., 0., 0.), (.10, .06, .10, .12), (0., 0., .18, .18), (.05, .05, .05, .05))
 MIN_CONFIDENCE = .06
-LEFT_REGION = (0., 0., .48, .82)  # a little over the usual region, so a sign on the border is whole in one of them
 MAX_PLATES = 3
 MIN_SIZE = (14, 18)
 READ_WIDTH = 15              # smaller plates are not read yet, but worth looking again soon
@@ -238,7 +237,6 @@ class PlateReaderCore(TrafficSignModelCore):
   night_net = None
   dark = False  # night or dusk at the last look: signs are readable for a second or two only
   night = False
-  look_left = False  # also search the left part of the picture, when a look is quick enough
   dsp: hexagon_signs.SignDsp | None = None  # the new finder and reader on the DSP, where it is installed
   use_school = True
   _school_speed = 0  # the published limit came from a school sign
@@ -412,7 +410,7 @@ class PlateReaderCore(TrafficSignModelCore):
                                     if proposals is None else proposals)
     if not self._reads and proposals is None and self.net is not None:
       feedback = feedback_panel_region(frame_bgr)
-      region = feedback[0] if feedback is not None else None if self.look_left else left_panel_region(frame_bgr)
+      region = feedback[0] if feedback is not None else left_panel_region(frame_bgr)
       if region is not None:
         assert self._speed_face_filter is not None
         self._speed_face_filter.begin_frame()
@@ -425,24 +423,8 @@ class PlateReaderCore(TrafficSignModelCore):
           extra = [p for p in extra if p[2][3] <= y and p[2][1] >= y - 6 * max(w, h) and
                    abs((p[2][0] + p[2][2]) / 2 - (x + w / 2)) <= max(w, h)]
         self._reads = self._read_plates(frame_bgr, sorted(extra, reverse=True)[:model.MODEL_PROPOSAL_MAX_COUNT])
-    if self.look_left and proposals is None and self.net is not None:
-      self._reads += self._read_left(frame_bgr)
     read = max((r for r in self._reads if r.speed), key=lambda r: r.confidence, default=None)
     return None if read is None else model.Detection(read.speed, read.confidence, read.worst >= SURE_READ)
-
-  def _read_left(self, frame) -> list[PlateRead]:
-    """The detector's usual region starts at 45% of the width. Signs on the left shoulder and on medians are left of that."""
-    height, width = frame.shape[:2]
-    left, top, _, bottom = LEFT_REGION
-    y1, x2 = int(height * top), int(width * LEFT_REGION[2])
-    assert self._speed_face_filter is not None
-    self._speed_face_filter.begin_frame()
-    found = model.VisionModelCore._collect_detector_classifier_proposals_from_region(
-      self, frame[y1:int(height * bottom), int(width * left):x2], int(width * left), y1, width, height, MIN_CONFIDENCE, min_x_ratio=0.)
-    seen = [read.box for read in self._reads]
-    return self._read_plates(frame, [p for p in sorted(found, reverse=True)[:model.MODEL_PROPOSAL_MAX_COUNT]
-                                     if p[2][2] < x2 - 2 and  # cut off by the edge: the usual region has all of it
-                                     not any(overlap(p[2], box) > 0 for box in seen)])
 
   def observe(self, frame_bgr: np.ndarray, *, now: float) -> tuple[int, float, int, int] | None:
     if self.is_metric:
