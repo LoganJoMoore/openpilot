@@ -1,3 +1,21 @@
+## Sign reader for limits, school zones and MINIMUM plates (December 31, 2026) - not used for driving yet
+
+`speed_limit_us_sign_reader.onnx`, SHA-256
+`23523515c048aaf27a13ad63db35372e1be3e1e9010ac2722d0cbb1f4c457266`.
+Plain convolutions only (1.2 million parameters, opset 11), RGB 0..1 in,
+1 x 3 x 192 x 112: the plate with about half a plate above and below it.
+21 raw scores out: the first six are the kind (not a limit, limit, school
+limit, END SCHOOL ZONE, both END SCHOOL ZONE and a limit, MINIMUM), the other
+fifteen the number (10 to 80 in steps of 5). Take a softmax of each part.
+
+Trained from random weights on 30,015 pictures, each confirmed by the driver:
+own drives, drives shared by other drivers and public photos. Every weight and
+layer output was rounded to 256 steps in the last part of the training, for
+the DSP and the GPU. No weights of another project were used.
+
+Replayed at places it never saw, about 6 looks per second: 1,537 of 1,554
+limits, 141 of 142 school limits, 23 of 23 ends of a school zone.
+
 ## Number reader for day and night (December 27, 2026)
 
 `speed_limit_us_night_numbers.onnx`, SHA-256
