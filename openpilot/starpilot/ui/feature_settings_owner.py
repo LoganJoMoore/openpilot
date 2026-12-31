@@ -63,6 +63,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import (
   ADVANCE_BYTES, ADVANCE_KEYS, CONFIRMATION_CHOICES,
   PEDAL_OVERRIDE_BYTES, PEDAL_OVERRIDE_CHOICES, PEDAL_OVERRIDE_KEY, SOURCE_PRIORITY_KEYS, WHEEL_OVERRIDE_KEY, PedalOverride,
 )
+from openpilot.starpilot.speed_limits.school import KEY as SCHOOL_KEY
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
@@ -1329,6 +1330,8 @@ class FeatureSettingsOwner:
       control_row = self._bool_row("SpeedLimitController", "Speed Limit Controller",
                                    allowed and (offsets_ready or control == "1"), reason=control_reason)
       rows.append(replace(control_row, reason=control_reason) if control_row.choices else control_row)
+      rows.append(self._bool_row(SCHOOL_KEY, "Use School Speed Limits", allowed,
+                                 reason="Follows a school zone's limit while its lights flash. Off keeps the normal limit"))
       if cp is not None and (not cp.pcmCruise or button_cruise):
         rows.append(self._bool_row("SLCOnEngage", "Match Speed Limit on Engage", allowed and control == "1",
                                    reason="Start SET at the speed limit plus offset on a new Redneck Cruise SET"

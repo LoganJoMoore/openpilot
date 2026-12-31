@@ -159,6 +159,19 @@ class CoreTest(unittest.TestCase):
     self.assertFalse(core.school_zone)
     self.assertEqual(self.see(core, R.END, 20), 45)
 
+  def test_school_limits_can_be_switched_off(self):
+    core = self.core()
+    self.see(core, R.LIMIT, 40)
+    core.set_use_school(False)
+    self.assertEqual(self.see(core, R.SCHOOL, 20, lamp=True), 40)
+    self.assertFalse(core.school_zone)
+    self.assertEqual(self.see(core, R.END, 20), 40)
+    self.assertEqual(self.see(core, R.END_AND_LIMIT, 45), 45)
+    core.set_use_school(True)
+    self.assertEqual(self.see(core, R.SCHOOL, 20, lamp=True), 20)
+    core.set_use_school(False)  # inside the zone
+    self.assertEqual((core.published_speed_limit_mph, core.school_zone), (45, False))
+
   def test_zone_end_without_a_known_limit_before_it(self):
     core = self.core()
     self.assertEqual(self.see(core, R.SCHOOL, 25, lamp=True), 25)

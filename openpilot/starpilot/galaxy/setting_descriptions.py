@@ -124,6 +124,8 @@ DESCRIPTIONS = {
   'curve_reset': 'Deletes saved cornering learning so Curve Speed Controller can learn your preferences again.',
   'SpeedLimitController': ('On the CR-V, each new limit moves SET to the limit plus your offset, and a SET you choose stays until the next new limit. ' +
                            'Other cars follow the limit plus offset up to SET. If no new limit is read, the last one stays in use.'),
+  'UseSchoolSpeedLimits': ("Follows a school zone's speed limit while its lights flash, until the end of the zone or the next limit. " +
+                           'Off ignores school speed limit signs and keeps the normal limit. Needs the sign reader on the DSP.'),
   'SLCOnEngage': ('Starts software cruise SET at the SLC limit plus offset. ' +
                   'A limit accepted this session remains available during data gaps. Previous-drive history does not initialize SET. ' +
                   'RES restores the previous SET. Redneck Cruise lowers the new SET only when a current limit is available.'),

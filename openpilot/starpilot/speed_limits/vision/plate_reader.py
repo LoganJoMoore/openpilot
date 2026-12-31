@@ -240,6 +240,7 @@ class PlateReaderCore(TrafficSignModelCore):
   night = False
   look_left = False  # also search the left part of the picture, when a look is quick enough
   dsp: hexagon_signs.SignDsp | None = None  # the new finder and reader on the DSP, where it is installed
+  use_school = True
   _school_speed = 0  # the published limit came from a school sign
   _speed_before_school = 0
 
@@ -562,14 +563,23 @@ class PlateReaderCore(TrafficSignModelCore):
         return
       self._school_speed = self._speed_before_school = 0
       self._publish(sign.speed, sign.confidence, sign.looks, now)
-    elif sign.kind == 'school' and sign.lamp:  # it only applies while its lamps flash
+    elif sign.kind == 'school' and sign.lamp and self.use_school:  # it only applies while its lamps flash
       if not self._school_speed:
         self._speed_before_school = published
       self._school_speed = sign.speed
       self._publish(sign.speed, sign.confidence, sign.looks, now)
     elif sign.kind == 'end' and self._school_speed:
-      speed, self._school_speed, self._speed_before_school = self._speed_before_school, 0, 0
-      if speed:
-        self._publish(speed, sign.confidence, sign.looks, now)
-      else:  # nothing is known about the road from here on
-        self.published_speed_limit_mph = 0
+      self._end_school(sign.confidence, sign.looks, now)
+
+  def _end_school(self, confidence: float, support: int, now: float) -> None:
+    speed, self._school_speed, self._speed_before_school = self._speed_before_school, 0, 0
+    if speed:
+      self._publish(speed, confidence, support, now)
+    else:  # nothing is known about the road from here on
+      self.published_speed_limit_mph = 0
+
+  def set_use_school(self, use: bool) -> None:
+    """Switched off inside a school zone, the limit from before it is back at once."""
+    self.use_school = use
+    if not use and self.school_zone:
+      self._end_school(self.published_confidence, self.published_support_count, self.last_published_support_at)

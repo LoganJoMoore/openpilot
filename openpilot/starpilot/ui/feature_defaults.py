@@ -13,6 +13,7 @@ from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEA
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY
 from openpilot.starpilot.longitudinal.set_speed_assist.controller import PARAM as SET_SPEED_ASSIST_KEY
 from openpilot.starpilot.speed_limits.runtime_settings import WHEEL_OVERRIDE_KEY
+from openpilot.starpilot.speed_limits.school import KEY as SCHOOL_KEY
 
 AGGRESSIVE_COOLING_KEY = "AggressiveCoolingEnabled"
 AGGRESSIVE_COOLING_DESCRIPTION = ("Runs the fan sooner and harder to keep the comma 10-16 °C (18-29 °F) cooler on hot days, " +
@@ -32,6 +33,7 @@ BOOL_DEFAULTS = {
   "RemapCancelToDistance": False, "LongPitch": True, "DisableOpenpilotLongitudinal": False,
   "SpeedLimitController": False, "ShowSpeedLimits": True,
   "SLCOnEngage": False,
+  SCHOOL_KEY: True,
   WHEEL_OVERRIDE_KEY: False,
   "PauseLateralOnSignal": False,
   "LaneCentering": False, "LaneCenteringPauseOnSignal": True,

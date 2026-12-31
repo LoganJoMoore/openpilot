@@ -667,6 +667,23 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
     self.assertIn('Each new limit moves SET', rows['SpeedLimitController'].reason)
     self.assertIn('each new limit moves SET', description(rows['SpeedLimitController']))
 
+  def test_school_limits_are_on_and_can_be_switched_off_when_parked(self):
+    from opendbc.car.structs import car
+    cp = car.CarParams(brand='honda', carFingerprint='HONDA_CRV_5G', openpilotLongitudinalControl=True, pcmCruise=False)
+    self.owner.vehicle_params = lambda: cp
+
+    def row(parked=True):
+      state = self.owner.snapshot('slc', parked=parked, system_long=True, lateral_context=True, metric=False)
+      return next(row for row in state.rows if row.key == 'UseSchoolSpeedLimits')
+
+    self.assertEqual((row().label, row().value, row().default_value, row().available), ('Use School Speed Limits', 'On', 'On', True))
+    self.assertFalse(row(parked=False).available)
+    self.assertTrue(self.owner.apply(required_change(row())))
+    self.assertEqual(row().value, 'Off')
+    self.assertFalse(self.params.get_bool('UseSchoolSpeedLimits'))
+    self.assertTrue(self.owner.apply(required_change(row())))
+    self.assertEqual(row().value, 'On')
+
   def test_limit_sign_preference_needs_parked_authority_not_long_control_or_vehicle(self):
     self.fingerprint = None
     self.owner = FeatureSettingsOwner(self.params, lambda group: self.allowed and group == "preferences",

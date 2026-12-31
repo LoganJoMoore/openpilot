@@ -335,6 +335,9 @@ class VisionModelCore:
     self.episode = 0
     self.published_support_count = 0
 
+  def set_use_school(self, use: bool) -> None:
+    pass
+
   def set_coexistence(self, enabled: bool) -> None:
     """Bound classifier crop retries while sharing little cores with V-ASM."""
     self.detector_classifier_expansions = COEXISTENCE_CLASSIFIER_EXPANSIONS if enabled else DETECTOR_CLASSIFIER_EXPANSIONS

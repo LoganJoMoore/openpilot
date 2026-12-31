@@ -423,6 +423,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SLCPriority2", {PERSISTENT, STRING, "Map Data"}},
     {"SLCPriority3", {PERSISTENT, STRING, "Off"}},
     {"SpeedLimitController", {PERSISTENT, BOOL, "0"}},
+    {"UseSchoolSpeedLimits", {PERSISTENT, BOOL, "1"}},
     {"RouteCount", {PERSISTENT, INT, "0"}},
     {"SnoozeUpdate", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"SshEnabled", {PERSISTENT, BOOL}},

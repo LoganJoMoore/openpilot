@@ -12,6 +12,7 @@ import uuid
 import numpy as np
 
 from openpilot.common.constants import CV
+from openpilot.starpilot.speed_limits import school
 from openpilot.starpilot.speed_limits.vision import hexagon_signs
 from openpilot.starpilot.speed_limits.vision.model import cv2
 from openpilot.starpilot.speed_limits.vision.plate_reader import PlateReaderCore as VisionModelCore
@@ -303,6 +304,7 @@ def main() -> None:
       coexistence = _place_inference(params)
       if core is not None:
         core.set_coexistence(coexistence)
+        core.set_use_school(school.enabled(params))
       last_placement_check = now
       current_tasks = _requested_tasks(params)
       if current_tasks != tasks:

@@ -86,7 +86,7 @@ class TestVisionProducer(unittest.TestCase):
               (1_000_000_000 + completion_age_ns, 5_000_000_000 + completion_age_ns)]
     with patch.object(producer, '_requested_tasks', return_value=(speed_enabled, True)), \
          patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: metric)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: metric)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, '_camera_buffer', return_value=(object(), 5_000_000_000, 12)), \
@@ -237,7 +237,7 @@ class TestVisionProducer(unittest.TestCase):
     opencv = Mock()
     opencv.cvtColorTwoPlane.side_effect = lambda y, uv, _format: y.copy()
     with patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: False)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, 'cv2', opencv), \
@@ -272,7 +272,7 @@ class TestVisionProducer(unittest.TestCase):
       messages.append(messaging.log_from_bytes(event.to_bytes()).slcVisionObservation.vision)
 
     with patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: False)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, '_camera_buffer', side_effect=buffers), \
@@ -309,7 +309,7 @@ class TestVisionProducer(unittest.TestCase):
       messages.append(messaging.log_from_bytes(event.to_bytes()).slcVisionObservation.vision)
 
     with patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: False)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, '_camera_buffer', side_effect=buffers), \
@@ -363,7 +363,7 @@ class TestVisionProducer(unittest.TestCase):
           messages.append(messaging.log_from_bytes(event.to_bytes()).slcVisionObservation.vision)
 
         with patch('msgq.visionipc.VisionIpcClient', camera), \
-             patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+             patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda _: '/none', get_bool=lambda _: False)), \
              patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
              patch.object(producer, 'VisionModelCore', return_value=core), \
              patch.object(producer, '_camera_buffer', side_effect=receive), \
@@ -535,7 +535,7 @@ class TestVisionProducer(unittest.TestCase):
 
     with patch.object(producer, '_place_inference', return_value=coexistence), \
          patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: metric)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: metric)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, '_camera_buffer', side_effect=receive), \
@@ -733,7 +733,7 @@ class TestVisionProducer(unittest.TestCase):
       messages.append(messaging.log_from_bytes(event.to_bytes()).slcVisionObservation.vision)
 
     with patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: False)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, '_camera_buffer', side_effect=[(object(), item[1], item[2]) for item in frames]), \
@@ -797,7 +797,7 @@ class TestVisionProducer(unittest.TestCase):
          patch.object(core, '_verified_model_path'), \
          patch.object(producer, '_requested_tasks', side_effect=[(True, True), (False, True)]), \
          patch('msgq.visionipc.VisionIpcClient', camera), \
-         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+         patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: False)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
          patch.object(producer, 'VisionModelCore', return_value=core), \
          patch.object(producer, '_camera_buffer', return_value=(object(), 5_000_000_000, 12)), \
