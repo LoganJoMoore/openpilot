@@ -12,6 +12,7 @@ import uuid
 import numpy as np
 
 from openpilot.common.constants import CV
+from openpilot.starpilot.speed_limits.vision import hexagon_signs
 from openpilot.starpilot.speed_limits.vision.model import cv2
 from openpilot.starpilot.speed_limits.vision.plate_reader import PlateReaderCore as VisionModelCore
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopEvidence, StopBox, STOP_MAX_AGE_NS
@@ -27,6 +28,7 @@ FOLLOWUP_COOLDOWN_DIVISOR = 2
 FOLLOWUP_MAX_COOLDOWN_NS = 1_000_000_000  # a look that took 0.4 s
 GPU_INTERVAL_NS = 300_000_000  # a sign can be readable for less than a second; more often reads more wrong signs
 GPU_DARK_FOLLOWUP_INTERVAL_NS = 150_000_000
+DSP_INTERVAL_NS = 140_000_000  # every third picture; the new reader was tested at this rate
 COEXISTENCE_INTERVAL_NS = 800_000_000
 COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 # Retain a cooldown even when processing reaches the result-age budget.
@@ -65,14 +67,22 @@ def _shares_processor(coexistence: bool, gpu) -> bool:
   return coexistence and not (gpu is not None and gpu.gate.open())
 
 
+def _look_interval_ns(core, processing_interval_ns: int, now_ns: int, *, coexistence: bool, gpu, on_dsp: bool) -> int:
+  if on_dsp:
+    return max(processing_interval_ns, DSP_INTERVAL_NS)
+  interval = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), now_ns,
+                                    coexistence=_shares_processor(coexistence, gpu), confirming=core.confirming, dark=core.dark)
+  return max(interval, _gpu_interval_ns(core, now_ns)) if gpu is not None and gpu.gate.open() else interval
+
+
 def _gpu_interval_ns(core, now_ns: int) -> int:
   sign_near = 0 <= now_ns - int(core.last_detection_at * 1e9) < FOLLOWUP_WINDOW_NS
   return GPU_DARK_FOLLOWUP_INTERVAL_NS if core.dark and sign_near else GPU_INTERVAL_NS
 
 
-def _processing_cost_ns(look_ns: int, cpu_ns: int, gpu) -> int:
+def _processing_cost_ns(look_ns: int, cpu_ns: int, gpu, on_dsp: bool = False) -> int:
   """The rest after a look is there for the processor, which has nothing to do while the look waits for the chip."""
-  return min(look_ns, cpu_ns) if gpu is not None and gpu.gate.open() else look_ns
+  return min(look_ns, cpu_ns) if on_dsp or (gpu is not None and gpu.gate.open()) else look_ns
 
 
 def _configure_process() -> None:
@@ -121,6 +131,19 @@ def _load_gpu(sm):
     return load(sm, cloudlog.event)
   except Exception as error:
     cloudlog.error('vision SLC graphics chip unavailable: %s', error)
+    return None
+
+
+def _load_dsp():
+  """The new finder and reader on the DSP, or None: then signs are read as before."""
+  from openpilot.common.hardware import PC
+  if PC:
+    return None
+  from openpilot.common.swaglog import cloudlog
+  try:
+    return hexagon_signs.load(cloudlog.event)
+  except Exception as error:
+    cloudlog.error('vision SLC DSP unavailable: %s', error)
     return None
 
 
@@ -248,6 +271,7 @@ def main() -> None:
   tasks = _requested_tasks(params)
   coexistence = _place_inference(params)
   gpu = _load_gpu(sm)
+  dsp = _load_dsp()
   try:
     if cv2 is not None:
       cv2.setNumThreads(1)
@@ -256,6 +280,7 @@ def main() -> None:
     core.set_coexistence(coexistence)
     if gpu is not None:
       gpu.attach(core)
+    hexagon_signs.attach(core, dsp)
   except Exception as error:
     cloudlog.error('vision SLC model unavailable: %s', error)
   last_inference_ns = 0
@@ -284,6 +309,7 @@ def main() -> None:
             core.set_speed_enabled(tasks[0])
             if gpu is not None:
               gpu.attach(core)
+            hexagon_signs.attach(core, dsp)
           except Exception as error:
             cloudlog.error('vision SLC model unavailable: %s', error)
             core = None
@@ -313,7 +339,8 @@ def main() -> None:
       continue
     try:
       sm.update(0)
-      if gpu is not None:
+      on_dsp = dsp is not None and core.on_dsp()
+      if gpu is not None and not on_dsp:
         gpu.gate.update()
       current_metric = params.get_bool('IsMetric')
       if current_metric != is_metric:
@@ -392,11 +419,8 @@ def main() -> None:
       admission_offset_ns = admission_pair[1] - admission_pair[0]
       offset_stable = (last_clock_offset_ns is None or
                        abs(admission_offset_ns - last_clock_offset_ns) <= MAX_PAIR_SKEW_NS)
-      inference_interval_ns = _inference_interval_ns(
-        processing_interval_ns, int(core.last_detection_at * 1e9), admission_pair[0],
-        coexistence=_shares_processor(coexistence, gpu), confirming=core.confirming, dark=core.dark)
-      if gpu is not None and gpu.gate.open():
-        inference_interval_ns = max(inference_interval_ns, _gpu_interval_ns(core, admission_pair[0]))
+      inference_interval_ns = _look_interval_ns(core, processing_interval_ns, admission_pair[0],
+                                                coexistence=coexistence, gpu=gpu, on_dsp=on_dsp)
       if offset_stable and admission_pair[0] - last_inference_ns < inference_interval_ns:
         del buffer_info
         # Camera/model liveness is separate from costly sign inference. Keep
@@ -463,10 +487,7 @@ def main() -> None:
         last_inference_ns = 0
         processing_interval_ns = 0
       last_clock_offset_ns = offset_ns
-      inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0],
-                                                   coexistence=_shares_processor(coexistence, gpu), confirming=core.confirming, dark=core.dark)
-      if gpu is not None and gpu.gate.open():
-        inference_interval_ns = max(inference_interval_ns, _gpu_interval_ns(core, pair[0]))
+      inference_interval_ns = _look_interval_ns(core, processing_interval_ns, pair[0], coexistence=coexistence, gpu=gpu, on_dsp=on_dsp)
       if pair[0] - last_inference_ns < inference_interval_ns:
         continue
       # Budget camera conversion together with inference, as in the original Dom loop.
@@ -483,14 +504,16 @@ def main() -> None:
           width=frame.shape[1], height=frame.shape[0], last_result=last_result,
           last_result_session=last_result_session, last_result_observed_ns=last_result_observed_ns,
           last_result_valid_until_ns=last_result_valid_until_ns) if tasks[1] else None
-        if gpu is not None:
+        if gpu is not None and not on_dsp:
           gpu.gate.begin_look()
         look_began, cpu_began = time.monotonic(), time.process_time()
         try:
           result = core.observe(frame, now=source_observed_ns / 1e9)
         finally:
           core._stop_ready_callback = None
-        if gpu is not None:
+        if on_dsp:
+          dsp.helper.report(time.monotonic() - look_began)
+        elif gpu is not None:
           gpu.end_look(time.monotonic() - look_began)
         look_cpu_ns = int((time.process_time() - cpu_began) * 1e9)
       except Exception as error:
@@ -503,7 +526,7 @@ def main() -> None:
       observed_pair = clock_pair_ns()
       if observed_pair is not None:
         processing_ns = observed_pair[0] - last_inference_ns
-        processing_ns = _processing_cost_ns(processing_ns, look_cpu_ns, gpu)
+        processing_ns = _processing_cost_ns(processing_ns, look_cpu_ns, gpu, on_dsp)
         if processing_ns >= 0:
           # Original Dom processing-cost cooldown: keep slow CPU inference from
           # immediately starting another pass, including after stale rejection.

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import model
+from openpilot.starpilot.speed_limits.vision import hexagon_signs, model, sign_reader
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore, feedback_panel_region, left_panel_region
 
 CROPS = ((0., 0., 0., 0.), (.10, .06, .10, .12), (0., 0., .18, .18), (.05, .05, .05, .05))
@@ -239,6 +239,9 @@ class PlateReaderCore(TrafficSignModelCore):
   dark = False  # night or dusk at the last look: signs are readable for a second or two only
   night = False
   look_left = False  # also search the left part of the picture, when a look is quick enough
+  dsp: hexagon_signs.SignDsp | None = None  # the new finder and reader on the DSP, where it is installed
+  _school_speed = 0  # the published limit came from a school sign
+  _speed_before_school = 0
 
   def __init__(self, *, is_metric: bool, speed_enabled: bool = True):
     self.v_ego: float | None = None
@@ -248,6 +251,7 @@ class PlateReaderCore(TrafficSignModelCore):
     self._view_since = self._viewed_at = 0.
     self._confirm_looks = 0
     self.confirming = False  # a new number was read and waits for a second look
+    self.sign_votes = sign_reader.Votes()
     super().__init__(is_metric=is_metric, speed_enabled=speed_enabled)
     self.night_net = self._load_night_net() if speed_enabled else None
 
@@ -259,6 +263,8 @@ class PlateReaderCore(TrafficSignModelCore):
     self._view_since = self._viewed_at = 0.
     self._confirm_looks = 0
     self.confirming = False
+    self.sign_votes = sign_reader.Votes()
+    self._school_speed = self._speed_before_school = 0
 
   def _load_night_net(self):
     return None if self.is_metric else self._load_net(NIGHT_MODEL, NIGHT_MODEL_SHA256)
@@ -442,6 +448,16 @@ class PlateReaderCore(TrafficSignModelCore):
       return super().observe(frame_bgr, now=now)
     if not math.isfinite(now) or now <= 0:
       raise ValueError("Invalid observation time")
+    if self.on_dsp():
+      try:
+        return self._observe_on_dsp(frame_bgr, now)
+      except Exception as error:
+        # This look is lost, the next one is read the usual way.
+        assert self.dsp is not None
+        if not isinstance(error, hexagon_signs.DspStopped):
+          self.dsp.helper.stop(f'{type(error).__name__}: {error}')
+        self.sign_votes.clear()
+        return self._published()
     self._reads, self._in_view = [], False
     self.infer(frame_bgr)
     if self._in_view:
@@ -456,15 +472,97 @@ class PlateReaderCore(TrafficSignModelCore):
     self._confirm_looks = self._confirm_looks + 1 if self.votes.waiting else 0
     self.confirming = 0 < self._confirm_looks <= MAX_CONFIRM_LOOKS
     if confirmed is not None:
-      speed, confidence, support = confirmed
-      if speed != self.published_speed_limit_mph:
-        self.previous_published_speed_limit_mph = self.published_speed_limit_mph
-        self.published_speed_limit_mph = speed
-        self.last_publish_change_at = now
-        self.episode += 1
-      self.published_confidence = confidence
-      self.published_support_count = support
-      self.last_published_support_at = now
+      self._publish(*confirmed, now)
+    return self._published()
+
+  def _publish(self, speed: int, confidence: float, support: int, now: float) -> None:
+    if speed != self.published_speed_limit_mph:
+      self.previous_published_speed_limit_mph = self.published_speed_limit_mph
+      self.published_speed_limit_mph = speed
+      self.last_publish_change_at = now
+      self.episode += 1
+    self.published_confidence = confidence
+    self.published_support_count = support
+    self.last_published_support_at = now
+
+  def _published(self) -> tuple[int, float, int, int] | None:
     if self.published_speed_limit_mph:
       return self.published_speed_limit_mph, self.published_confidence, self.published_support_count, self.episode
     return None
+
+  def on_dsp(self) -> bool:
+    return self.dsp is not None and self.speed_enabled and not self.is_metric and self.dsp.ready()
+
+  def _observe_on_dsp(self, frame: np.ndarray, now: float) -> tuple[int, float, int, int] | None:
+    assert self.dsp is not None
+    if frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0:
+      raise ValueError('Expected a nonempty BGR frame')
+    assert self._stop_face_filter is not None
+    self.stop_detections = ()
+    self._stop_face_filter.begin_frame()
+    boxes = sorted((box for _, box in sign_reader.distinct(self._find_on_dsp(frame))), key=lambda box: box[0] - box[2])
+    boxes = [box for box in boxes[:sign_reader.READ_SIGNS] if box[2] - box[0] >= sign_reader.MIN_WIDTH]
+    looks = []
+    if boxes:
+      kinds, numbers = self.dsp.read(np.concatenate([sign_reader.sign_views(frame, box) for box in boxes]))
+      for box, kind, number in zip(boxes, kinds.reshape(len(boxes), 2, -1).mean(1), numbers.reshape(len(boxes), 2, -1).mean(1), strict=True):
+        what, doubt = sign_reader.meaning(kind, number)
+        if what:
+          looks.append(sign_reader.Look(now, what, doubt, box, any(name == 'school' for name, _ in what) and lamp_lit(frame, box)))
+    for sign in self.sign_votes.add(looks, now):
+      self._sign_confirmed(sign, now)
+    return self._published()
+
+  def _find_on_dsp(self, frame: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]:
+    height, width = frame.shape[:2]
+    # the usual region also gives the STOP signs, through the code that has always done it
+    try:
+      self._collect_detector_classifier_proposals(frame)
+    finally:
+      self._tiny_candidate = None
+      self.net.rgb256 = None
+      if self._speed_face_filter is not None:
+        self._speed_face_filter.end_frame()
+    if not self.on_dsp():
+      raise hexagon_signs.DspStopped('stopped in this look')
+    assert self.dsp is not None and self.net.speed is not None
+    bounds = model.ROI_WINDOWS[-1]['bounds']
+    assert isinstance(bounds, tuple)
+    areas = [tuple(int(size * part) for size, part in zip((width, height, width, height), area, strict=True))
+             for area in (bounds, *sign_reader.AREAS)]
+    assert model.cv2 is not None
+    rgba = model.cv2.cvtColor(frame, model.cv2.COLOR_BGR2RGBA)  # four channels shrink more than twice as fast as three
+    pictures = np.empty((len(areas), hexagon_signs.FINDER_SIZE, hexagon_signs.FINDER_SIZE, 3), np.uint8)
+    letterboxes = []
+    for i, (left, top, right, bottom) in enumerate(areas):
+      size = hexagon_signs.FINDER_SIZE
+      if i:
+        picture, *letterbox = self._letterbox(rgba[top:bottom, left:right], (size, size), (114, 114, 114, 255))
+        model.cv2.cvtColor(picture, model.cv2.COLOR_RGBA2RGB, dst=pictures[i])
+      else:  # seen already
+        ratio = min(size / (bottom - top), size / (right - left))
+        letterbox = [ratio, (size - round((right - left) * ratio)) / 2, (size - round((bottom - top) * ratio)) / 2]
+      letterboxes.append(letterbox)
+    answers = [self.net.speed, *self.dsp.find_speed(pictures[1:], sign_reader.FIND_CONFIDENCE)]
+    return [sign for answer, area, letterbox in zip(answers, areas, letterboxes, strict=True)
+            for sign in sign_reader.signs_in(answer, area, letterbox, frame.shape)]
+
+  def _sign_confirmed(self, sign: sign_reader.Confirmed, now: float) -> None:
+    published = self.published_speed_limit_mph
+    if sign.kind == 'limit':
+      if (sign.speed == MINIMUM_PLATE and self.v_ego is not None and self.v_ego >= MINIMUM_PLATE_V and
+          (not published or published >= MINIMUM_PLATE_LIMIT)):
+        return
+      self._school_speed = self._speed_before_school = 0
+      self._publish(sign.speed, sign.confidence, sign.looks, now)
+    elif sign.kind == 'school' and sign.lamp:  # it only applies while its lamps flash
+      if not self._school_speed:
+        self._speed_before_school = published
+      self._school_speed = sign.speed
+      self._publish(sign.speed, sign.confidence, sign.looks, now)
+    elif sign.kind == 'end' and self._school_speed:
+      speed, self._school_speed, self._speed_before_school = self._speed_before_school, 0, 0
+      if speed:
+        self._publish(speed, sign.confidence, sign.looks, now)
+      else:  # nothing is known about the road from here on
+        self.published_speed_limit_mph = 0
