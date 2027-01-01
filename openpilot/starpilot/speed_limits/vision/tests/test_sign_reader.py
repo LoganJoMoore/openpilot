@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import hexagon_signs, lamps, plate_reader as P, sign_reader as R
+from openpilot.starpilot.speed_limits.vision import hexagon_signs, lamps, other_road, plate_reader as P, sign_reader as R
 
 BOX = (900, 300, 936, 346)
 
@@ -20,11 +20,11 @@ def wide(width, x=900):
 
 
 class VotesTest(unittest.TestCase):
-  def confirmed(self, looks, gap=.15):
+  def confirmed(self, looks, gap=.15, v_ego=None):
     votes, result = R.Votes(), []
     for i, signs in enumerate(looks):
       now = 100 + i * gap
-      result.append([(c.kind, c.speed) for c in votes.add([look(now, *sign) for sign in signs], now)])
+      result.append([(c.kind, c.speed) for c in votes.add([look(now, *sign) for sign in signs], now, v_ego)])
     return result
 
   def test_one_sure_near_look_is_enough_but_not_from_afar(self):
@@ -33,7 +33,21 @@ class VotesTest(unittest.TestCase):
     self.assertEqual(self.confirmed([[({('limit', 65): .9}, wide(20))]] * 2), [[], [('limit', 65)]])
 
   def test_tiny_signs_need_more(self):
-    self.assertEqual(self.confirmed([[({('limit', 65): .9}, wide(12))]] * 3), [[], [], [('limit', 65)]])
+    self.assertEqual(self.confirmed([[({('limit', 65): .9}, wide(12))]] * 4), [[], [], [], [('limit', 65)]])
+
+  def test_a_far_sign_read_wrong_three_times(self):  # drive 4d 16:06: a 40, 11 pixels wide
+    wrong = [[({('limit', 45): .93}, wide(11))]] * 3
+    self.assertEqual(self.confirmed(wrong)[-1], [])
+    self.assertEqual(self.confirmed(wrong + wrong[:1])[-1], [('limit', 45)])
+
+  def test_small_signs_need_three_looks_when_driving_slowly(self):  # drive 4d 13:46: a panel at a gas station, 12 mph
+    panel = [[({('limit', 55): .9}, wide(17))]] * 2
+    self.assertEqual(self.confirmed(panel, v_ego=5.4)[-1], [])
+    self.assertEqual(self.confirmed(panel + panel[:1], v_ego=5.4)[-1], [('limit', 55)])
+    for v_ego in (None, 20.):
+      self.assertEqual(self.confirmed(panel, v_ego=v_ego)[-1], [('limit', 55)])
+    self.assertEqual(self.confirmed([[({('limit', 55): .9}, wide(20))]] * 2, v_ego=5.4)[-1], [('limit', 55)])
+    self.assertEqual(self.confirmed([[({('school', 25): .9}, wide(17))]] * 2, v_ego=5.4)[-1], [('school', 25)])
 
   def test_doubtful_looks_never_become_a_limit(self):
     self.assertEqual(self.confirmed([[({('limit', 65): .8},)]] * 8), [[]] * 8)
@@ -109,6 +123,7 @@ class CoreTest(unittest.TestCase):
     core._speed_face_filter, core._stop_face_filter, core.net = None, Mock(), None
     core.votes = P.PlateVotes()
     core.sign_votes, core.lamps, core.earlier_pictures, core.lamps_cpu_ns = R.Votes(), lamps.Watch(), [], 0
+    core.other_road = other_road.OtherRoad()
     core.stop_detections = ()
     core.published_speed_limit_mph = core.previous_published_speed_limit_mph = core.published_support_count = core.episode = 0
     core.published_confidence = core.last_publish_change_at = core.last_published_support_at = 0.
@@ -143,6 +158,31 @@ class CoreTest(unittest.TestCase):
     self.assertEqual(self.see(core, R.NOT, 30), 70)
     core.v_ego = 30.
     self.assertEqual(self.see(core, R.LIMIT, 40), 70)
+
+  def test_sign_of_another_road_waits_until_the_car_drives_like_it(self):
+    core = self.core()
+    self.see(core, R.LIMIT, 40)
+    with patch.object(core.other_road, 'doubted', return_value=True):
+      self.assertEqual(self.see(core, R.LIMIT, 60), 40)
+      self.assertEqual(self.see(core, R.LIMIT, 40), 40)  # the own sign again
+      self.assertEqual(self.see(core, R.LIMIT, 60), 40)
+      core.v_ego = 22.
+      self.assertEqual(self.see(core, R.NOT, 30), 60)
+      self.assertAlmostEqual(core.last_published_support_at, self.now - .3)
+
+  def test_sign_at_an_unknown_place_counts_a_moment_later(self):
+    core = self.core()
+    self.see(core, R.LIMIT, 40)
+    with patch.object(core.other_road, 'doubted', return_value=None):
+      self.assertEqual(self.see(core, R.LIMIT, 60), 40)
+      self.assertEqual(self.see(core, R.NOT, 30), 60)
+
+  def test_trouble_with_the_other_road_rule_keeps_the_sign(self):
+    core = self.core()
+    self.see(core, R.LIMIT, 40)
+    with patch.object(core.other_road, 'doubted', side_effect=ValueError('odd')):
+      self.assertEqual(self.see(core, R.LIMIT, 60), 60)
+    core.dsp.helper.stop.assert_not_called()
 
   def test_school_limit_only_while_its_lamps_flash_and_until_the_zone_ends(self):
     core = self.core()

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from openpilot.common.constants import CV
 from openpilot.starpilot.speed_limits.vision import model
 from openpilot.starpilot.speed_limits.vision.hexagon_signs import READER_HEIGHT, READER_WIDTH
 
@@ -35,6 +36,8 @@ WINDOW_S = 3.
 ENOUGH = 1.5       # certainties added up
 ENOUGH_FAR = 1.    # more than that while the sign is narrower than FAR_WIDTH
 FAR_WIDTH = 15
+TINY_WIDTH, ENOUGH_TINY = 13, 3.3  # a 40 this small was read as 45 three times
+SLOW, SLOW_WIDTH, SLOW_LOOKS = 20 * CV.MPH_TO_MS, 20, 3  # a small limit sign stays in view when driving slowly
 OUTWEIGH = 3.      # times everything that speaks against it
 BEST_READ = .85    # at least one look this sure
 SURE_READ, SURE_WIDTH = .93, 30  # one look is enough
@@ -92,7 +95,7 @@ class Votes:
   def clear(self) -> None:
     self.recent.clear()
 
-  def add(self, looks: list[Look], now: float) -> list[Confirmed]:
+  def add(self, looks: list[Look], now: float, v_ego: float | None = None) -> list[Confirmed]:
     """The signs of one look, widest first -> what is certain now, at most one of each kind."""
     while self.recent and now - self.recent[0].time > WINDOW_S:
       self.recent.popleft()
@@ -106,7 +109,7 @@ class Votes:
     for kind in ('limit', 'school', 'end'):
       candidates = [what for what in latest if what[0] == kind]
       if candidates:
-        confirmed = self._confirm(max(candidates, key=lambda what: latest[what][0]), latest, now)
+        confirmed = self._confirm(max(candidates, key=lambda what: latest[what][0]), latest, now, v_ego)
         if confirmed is not None:
           result.append(confirmed)
     return result
@@ -114,7 +117,7 @@ class Votes:
   def _total(self, what) -> float:
     return sum(look.what.get(what, 0.) for look in self.recent)
 
-  def _confirm(self, what, latest, now: float) -> Confirmed | None:
+  def _confirm(self, what, latest, now: float, v_ego: float | None) -> Confirmed | None:
     kind, speed = what
     sure, width = latest[what]
     total = self._total(what)
@@ -140,7 +143,11 @@ class Votes:
     best = max(look.what.get(what, 0.) + (look.what.get(twin, 0.) if twin else 0.) for look in self.recent)
     looks = sum(look.what.get(what, 0.) >= SEEN for look in self.recent)
     agree = kind in AGREE and looks >= AGREE_LOOKS and total >= AGREE[kind] and total >= AGREE_OUTWEIGH * against
-    near = max(look.width for look in self.recent if what in look.what) >= FAR_WIDTH
+    widest = max(look.width for look in self.recent if what in look.what)
+    if kind == 'limit' and ((widest < TINY_WIDTH and total < ENOUGH_TINY) or
+                            (widest < SLOW_WIDTH and looks < SLOW_LOOKS and v_ego is not None and v_ego < SLOW)):
+      return None
+    near = widest >= FAR_WIDTH
     enough = total + .5 * share >= ENOUGH + (0. if near else ENOUGH_FAR)
     if total < OUTWEIGH * against or not (best >= BEST_READ or agree) or not (enough or (sure >= SURE_READ and width >= SURE_WIDTH)):
       return None

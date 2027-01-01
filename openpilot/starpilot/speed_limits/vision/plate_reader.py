@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import hexagon_signs, lamps, model, sign_reader
+from openpilot.starpilot.speed_limits.vision import hexagon_signs, lamps, model, other_road, sign_reader
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore, feedback_panel_region, left_panel_region
 
 CROPS = ((0., 0., 0., 0.), (.10, .06, .10, .12), (0., 0., .18, .18), (.05, .05, .05, .05))
@@ -239,6 +239,7 @@ class PlateReaderCore(TrafficSignModelCore):
     self.lamps = lamps.Watch()
     self.earlier_pictures: list = []  # (time, function that gives the picture), the camera's since the last look
     self.lamps_cpu_ns = 0
+    self.other_road = other_road.OtherRoad()  # fed by the producer
     super().__init__(is_metric=is_metric, speed_enabled=speed_enabled)
     self.night_net = self._load_night_net() if speed_enabled else None
 
@@ -254,6 +255,7 @@ class PlateReaderCore(TrafficSignModelCore):
     self.lamps = lamps.Watch()
     self.earlier_pictures = []
     self.lamps_cpu_ns = 0
+    self.other_road = other_road.OtherRoad()
     self._school_speed = self._speed_before_school = 0
 
   def _load_night_net(self):
@@ -491,9 +493,24 @@ class PlateReaderCore(TrafficSignModelCore):
         what, doubt = sign_reader.meaning(kind, number)
         if what:
           looks.append(sign_reader.Look(now, what, doubt, box, any(name == 'school' for name, _ in what) and self._flashing(frame, box, now)))
-    for sign in self.sign_votes.add(looks, now):
-      self._sign_confirmed(sign, now)
+    for sign in self.sign_votes.add(looks, now, self.v_ego):
+      other = sign.kind == 'limit' and sign.speed != self.published_speed_limit_mph and self._of_another_road(sign.speed, frame)
+      if other is None:
+        self.other_road.wait(sign.speed, sign.confidence, sign.looks, now)
+      elif other:
+        self.other_road.hold(sign.speed, sign.confidence, sign.looks, now)
+      else:
+        self._sign_confirmed(sign, now)
+    held = self.other_road.waited(now) or self.other_road.take_after_all(self.v_ego, now)
+    if held is not None:
+      self._sign_confirmed(sign_reader.Confirmed('limit', held.speed, held.confidence, held.looks, False), now)
     return self._published()
+
+  def _of_another_road(self, speed: int, frame: np.ndarray) -> bool | None:
+    try:
+      return self.other_road.doubted(speed, self.sign_votes.recent, frame.shape[1], frame.shape[0], self.v_ego)
+    except Exception:  # the sign counts, and reading goes on
+      return False
 
   def _flashing(self, frame: np.ndarray, box, now: float) -> bool:
     if not self.use_school:
@@ -545,6 +562,7 @@ class PlateReaderCore(TrafficSignModelCore):
           (not published or published >= MINIMUM_PLATE_LIMIT)):
         return
       self._school_speed = self._speed_before_school = 0
+      self.other_road.held = self.other_road.waiting = None  # the car has passed a sign of its own road since
       self._publish(sign.speed, sign.confidence, sign.looks, now)
     elif sign.kind == 'school' and sign.lamp and self.use_school:  # it only applies while its lamps flash
       if not self._school_speed:

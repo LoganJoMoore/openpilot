@@ -14,7 +14,7 @@ import numpy as np
 
 from openpilot.common.constants import CV
 from openpilot.starpilot.speed_limits import school
-from openpilot.starpilot.speed_limits.vision import hexagon_signs
+from openpilot.starpilot.speed_limits.vision import hexagon_signs, other_road
 from openpilot.starpilot.speed_limits.vision.model import cv2
 from openpilot.starpilot.speed_limits.vision.plate_reader import PlateReaderCore as VisionModelCore
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopEvidence, StopBox, STOP_MAX_AGE_NS
@@ -213,6 +213,31 @@ class RecentPictures:
     return frame[0] if frame is not None and pair is not None and pair[1] - info[1] <= KEPT_NS else None
 
 
+class RoadData:
+  """What the car knows about its own road, for telling apart the signs of other roads."""
+
+  def __init__(self, messaging) -> None:
+    self.messaging = messaging
+    self.odometry = messaging.sub_sock('cameraOdometry', conflate=False)
+    self.model = messaging.sub_sock('modelV2', conflate=True)
+    self.calibration = messaging.sub_sock('extrinsicsCalibration', conflate=True)
+
+  def feed(self, road: other_road.OtherRoad, v_ego: float | None, offset_ns: int) -> None:
+    for message in self.messaging.drain_sock(self.odometry):
+      odometry = message.cameraOdometry
+      if message.valid and v_ego is not None and len(odometry.rot) == 3:
+        road.add_motion((odometry.timestampEof - offset_ns) / 1e9, v_ego, float(odometry.rot[2]))
+    message = self.messaging.recv_one_or_none(self.calibration)
+    if message is not None:
+      calibration = message.extrinsicsCalibration
+      known = str(calibration.calStatus) == 'calibrated' and len(calibration.rpyCalib) == 3
+      road.camera_yaw = -float(calibration.rpyCalib[2]) if known else None
+    message = self.messaging.recv_one_or_none(self.model)
+    if message is not None and len(message.modelV2.roadEdges) == 2:
+      left, right = ((np.array(edge.x), np.array(edge.y)) for edge in message.modelV2.roadEdges)
+      road.add_edges(other_road.Edges((message.modelV2.timestampEof - offset_ns) / 1e9, left, right))
+
+
 def _camera_frame(client) -> tuple[np.ndarray, int, int] | None:
   info = _camera_buffer(client)
   return _convert_camera_buffer(info) if info is not None else None
@@ -296,6 +321,11 @@ def main() -> None:
   stream = 'unknown'
   client = None
   recent = RecentPictures()
+  try:
+    road_data = RoadData(messaging)
+  except Exception as error:  # every sign then counts as the car's own
+    cloudlog.error('vision road data unavailable: %s', error)
+    road_data = None
   core = None
   last_unavailable = 0.0
   tasks = _requested_tasks(params)
@@ -529,6 +559,13 @@ def main() -> None:
           width=frame.shape[1], height=frame.shape[0], last_result=last_result,
           last_result_session=last_result_session, last_result_observed_ns=last_result_observed_ns,
           last_result_valid_until_ns=last_result_valid_until_ns, last_result_school=last_result_school) if tasks[1] else None
+        if on_dsp and road_data is not None:
+          try:
+            road_data.feed(core.other_road, core.v_ego, offset_ns)
+          except Exception as error:
+            cloudlog.error('vision road data unavailable: %s', error)
+            core.other_road.clear()
+            road_data = None
         if on_dsp and core.use_school:
           try:
             recent.collect(client, partial(VisionIpcClient, 'camerad', wanted, False))
@@ -537,6 +574,7 @@ def main() -> None:
             cloudlog.error('vision recent pictures unavailable: %s', error)
             recent.close()
         core.lamps_cpu_ns = 0
+        held_before = core.other_road.held if on_dsp else None
         look_began, cpu_began = time.monotonic(), time.process_time()
         try:
           result = core.observe(frame, now=source_observed_ns / 1e9)
@@ -544,6 +582,10 @@ def main() -> None:
           core._stop_ready_callback = None
           core.earlier_pictures = []
         if on_dsp:
+          held = core.other_road.held
+          if (held.speed if held else 0) != (held_before.speed if held_before else 0):
+            cloudlog.event('vision.other_road', held=held.speed if held else 0, before=held_before.speed if held_before else 0,
+                           published=core.published_speed_limit_mph, v_ego=core.v_ego)
           dsp.helper.report(time.monotonic() - look_began)
         look_cpu_ns = int((time.process_time() - cpu_began) * 1e9)
         if on_dsp:  # lamps are only looked at while a school sign is in view, and resting longer would miss its next flash
