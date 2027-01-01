@@ -49,6 +49,16 @@ class VotesTest(unittest.TestCase):
     self.assertEqual(self.confirmed([[({('limit', 55): .9}, wide(20))]] * 2, v_ego=5.4)[-1], [('limit', 55)])
     self.assertEqual(self.confirmed([[({('school', 25): .9}, wide(17))]] * 2, v_ego=5.4)[-1], [('school', 25)])
 
+  def test_small_signs_need_steady_certainty_when_driving_slowly(self):  # drive 4e 39:50: a crosswalk button sign, 5 mph
+    button = [[({('limit', 45): sure}, wide(13))] for sure in (.9, .44, .72, .42, .45, .57, .77, .89)]
+    self.assertEqual(self.confirmed(button, v_ego=2.2), [[]] * 8)
+    for v_ego in (None, 20.):
+      self.assertEqual(self.confirmed(button, v_ego=v_ego)[-1], [('limit', 45)])
+    near = [[(what, wide(20)) for what, _ in look] for look in button]
+    self.assertEqual(self.confirmed(near, v_ego=2.2)[-1], [('limit', 45)])
+    real = [[({('limit', 45): sure}, wide(13))] for sure in (.55, .97, .95, .95)]  # the same drive, 22:43
+    self.assertEqual(self.confirmed(real, v_ego=8.5)[-1], [('limit', 45)])
+
   def test_doubtful_looks_never_become_a_limit(self):
     self.assertEqual(self.confirmed([[({('limit', 65): .8},)]] * 8), [[]] * 8)
     self.assertEqual(self.confirmed([[({('school', 20): .7},)]] * 3), [[], [], [('school', 20)]])

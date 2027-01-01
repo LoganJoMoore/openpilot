@@ -38,6 +38,7 @@ ENOUGH_FAR = 1.    # more than that while the sign is narrower than FAR_WIDTH
 FAR_WIDTH = 15
 TINY_WIDTH, ENOUGH_TINY = 13, 3.3  # a 40 this small was read as 45 three times
 SLOW, SLOW_WIDTH, SLOW_LOOKS = 20 * CV.MPH_TO_MS, 20, 3  # a small limit sign stays in view when driving slowly
+SLOW_SURE = .75   # of all its looks together: a crosswalk button sign was read as 45, but rarely with certainty
 OUTWEIGH = 3.      # times everything that speaks against it
 BEST_READ = .85    # at least one look this sure
 SURE_READ, SURE_WIDTH = .93, 30  # one look is enough
@@ -144,9 +145,11 @@ class Votes:
     looks = sum(look.what.get(what, 0.) >= SEEN for look in self.recent)
     agree = kind in AGREE and looks >= AGREE_LOOKS and total >= AGREE[kind] and total >= AGREE_OUTWEIGH * against
     widest = max(look.width for look in self.recent if what in look.what)
-    if kind == 'limit' and ((widest < TINY_WIDTH and total < ENOUGH_TINY) or
-                            (widest < SLOW_WIDTH and looks < SLOW_LOOKS and v_ego is not None and v_ego < SLOW)):
-      return None
+    if kind == 'limit':
+      slow = widest < SLOW_WIDTH and v_ego is not None and v_ego < SLOW
+      average = total / sum(what in look.what for look in self.recent)
+      if (widest < TINY_WIDTH and total < ENOUGH_TINY) or (slow and (looks < SLOW_LOOKS or average < SLOW_SURE)):
+        return None
     near = widest >= FAR_WIDTH
     enough = total + .5 * share >= ENOUGH + (0. if near else ENOUGH_FAR)
     if total < OUTWEIGH * against or not (best >= BEST_READ or agree) or not (enough or (sure >= SURE_READ and width >= SURE_WIDTH)):
