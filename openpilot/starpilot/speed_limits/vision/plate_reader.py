@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import hexagon_signs, model, sign_reader
+from openpilot.starpilot.speed_limits.vision import hexagon_signs, lamps, model, sign_reader
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore, feedback_panel_region, left_panel_region
 
 CROPS = ((0., 0., 0., 0.), (.10, .06, .10, .12), (0., 0., .18, .18), (.05, .05, .05, .05))
@@ -109,24 +109,9 @@ def green_and_contrast(image, box) -> tuple[float, float]:
 
 
 def lamp_lit(image, box) -> bool:
-  """An amber lamp directly above or below the plate that outshines the plate."""
-  cv2 = model.cv2
-  assert cv2 is not None
-  x1, y1, x2, y2 = box
-  w = x2 - x1
-  plate = image[max(0, y1):y2, max(0, x1):x2]
-  if not plate.size:
-    return False
-  bright = min(235., float(np.percentile(plate.max(2), 75)) + 40)
-  for top, bottom in ((y1 - w, y1), (y2, y2 + w)):
-    area = image[max(0, int(top)):max(0, int(bottom)), max(0, int(x1 - .2 * w)):int(x2 + .2 * w)]
-    if not area.size:
-      continue
-    hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
-    lit = (hsv[:, :, 0] >= 5) & (hsv[:, :, 0] <= 32) & (hsv[:, :, 1] >= 110) & (hsv[:, :, 2] >= max(190., bright))
-    if np.count_nonzero(lit) >= max(6, .03 * w * w):
-      return True
-  return False
+  """A glowing lens above or below the plate, in this one picture."""
+  view = lamps.see(image, box)
+  return view is not None and bool(view.lit)
 
 
 def yellow_header(image, box) -> bool:
@@ -251,6 +236,9 @@ class PlateReaderCore(TrafficSignModelCore):
     self._confirm_looks = 0
     self.confirming = False  # a new number was read and waits for a second look
     self.sign_votes = sign_reader.Votes()
+    self.lamps = lamps.Watch()
+    self.earlier_pictures: list = []  # (time, function that gives the picture), the camera's since the last look
+    self.lamps_cpu_ns = 0
     super().__init__(is_metric=is_metric, speed_enabled=speed_enabled)
     self.night_net = self._load_night_net() if speed_enabled else None
 
@@ -263,6 +251,9 @@ class PlateReaderCore(TrafficSignModelCore):
     self._confirm_looks = 0
     self.confirming = False
     self.sign_votes = sign_reader.Votes()
+    self.lamps = lamps.Watch()
+    self.earlier_pictures = []
+    self.lamps_cpu_ns = 0
     self._school_speed = self._speed_before_school = 0
 
   def _load_night_net(self):
@@ -440,6 +431,7 @@ class PlateReaderCore(TrafficSignModelCore):
         if not isinstance(error, hexagon_signs.DspStopped):
           self.dsp.helper.stop(f'{type(error).__name__}: {error}')
         self.sign_votes.clear()
+        self.lamps.clear()
         return self._published()
     self._reads, self._in_view = [], False
     self.infer(frame_bgr)
@@ -498,10 +490,19 @@ class PlateReaderCore(TrafficSignModelCore):
       for box, kind, number in zip(boxes, kinds.reshape(len(boxes), 2, -1).mean(1), numbers.reshape(len(boxes), 2, -1).mean(1), strict=True):
         what, doubt = sign_reader.meaning(kind, number)
         if what:
-          looks.append(sign_reader.Look(now, what, doubt, box, any(name == 'school' for name, _ in what) and lamp_lit(frame, box)))
+          looks.append(sign_reader.Look(now, what, doubt, box, any(name == 'school' for name, _ in what) and self._flashing(frame, box, now)))
     for sign in self.sign_votes.add(looks, now):
       self._sign_confirmed(sign, now)
     return self._published()
+
+  def _flashing(self, frame: np.ndarray, box, now: float) -> bool:
+    if not self.use_school:
+      return False
+    began = time.process_time_ns()
+    try:
+      return self.lamps.look(frame, box, now, self.earlier_pictures)
+    finally:
+      self.lamps_cpu_ns += time.process_time_ns() - began
 
   def _find_on_dsp(self, frame: np.ndarray) -> list[tuple[float, tuple[int, int, int, int]]]:
     height, width = frame.shape[:2]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from functools import partial
 
 import math
@@ -28,6 +29,8 @@ FOLLOWUP_WINDOW_NS = 2_000_000_000
 FOLLOWUP_COOLDOWN_DIVISOR = 2
 FOLLOWUP_MAX_COOLDOWN_NS = 1_000_000_000  # a look that took 0.4 s
 DSP_INTERVAL_NS = 140_000_000  # every third picture; the new reader was tested at this rate
+RECENT_PICTURES, MAX_WAITING_PICTURES = 8, 40
+KEPT_NS = 650_000_000  # the camera reuses the memory of a picture after 0.9 s
 COEXISTENCE_INTERVAL_NS = 800_000_000
 COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 # Retain a cooldown even when processing reaches the result-age budget.
@@ -131,8 +134,8 @@ def _driving_model_ready(sm, now_ns: int) -> bool:
           math.isfinite(drop) and 0 <= drop <= 1)
 
 
-def _camera_buffer(client):
-  buffer = client.recv(100)
+def _camera_buffer(client, wait_ms: int = 100):
+  buffer = client.recv(wait_ms)
   if buffer is None:
     return None
   eof_boot_ns, frame_id = int(client.timestamp_eof), int(client.frame_id)
@@ -144,20 +147,70 @@ def _camera_buffer(client):
   return buffer, eof_boot_ns, frame_id, stride, width, height, uv_offset
 
 
-def _convert_camera_buffer(info) -> tuple[np.ndarray, int, int] | None:
+def _convert_camera_buffer(info, rows: tuple[int, int] | None = None) -> tuple[np.ndarray, int, int] | None:
+  """rows: only these, the rest of the picture stays black."""
   if cv2 is None:
     return None
   buffer, eof_boot_ns, frame_id, stride, width, height, uv_offset = info
   # VisionBuf borrows client-owned shared memory. Copy before another receive
   # or reconnect; only the owned array is used for conversion and inference.
-  raw = np.frombuffer(buffer.data, dtype=np.uint8).copy()
+  raw = np.frombuffer(buffer.data, dtype=np.uint8)
   required = uv_offset + stride * (height // 2)
   if raw.size < required:
     return None
+  if rows is not None:
+    first, last = max(0, rows[0]) // 2 * 2, min(height, (rows[1] + 1) // 2 * 2)
+    frame = np.zeros((height, width, 3), np.uint8)
+    if first < last:
+      y = raw[stride * first:stride * last].copy().reshape((last - first, stride))[:, :width]
+      uv = raw[uv_offset + stride * (first // 2):uv_offset + stride * (last // 2)].copy().reshape(((last - first) // 2, stride))[:, :width]
+      frame[first:last] = cv2.cvtColorTwoPlane(y, uv.reshape((last - first) // 2, width // 2, 2), cv2.COLOR_YUV2BGR_NV12)
+    return frame, eof_boot_ns, frame_id
+  raw = raw.copy()
   y = raw[:stride * height].reshape((height, stride))[:, :width]
   uv = raw[uv_offset:required].reshape((height // 2, stride))[:, :width]
   frame = cv2.cvtColorTwoPlane(y, uv.reshape(height // 2, width // 2, 2), cv2.COLOR_YUV2BGR_NV12)
   return frame, eof_boot_ns, frame_id
+
+
+class RecentPictures:
+  """The pictures the camera has made since the last look. It keeps the last 18 of them, and a flash is easily between two looks."""
+
+  def __init__(self) -> None:
+    self.of = None  # the client whose camera this follows
+    self.client = None
+    self.infos: deque = deque(maxlen=RECENT_PICTURES)
+
+  def close(self) -> None:
+    self.infos.clear()  # they borrow the client's memory
+    self.client = self.of = None
+
+  def collect(self, client, connect) -> None:
+    if client is not self.of:
+      self.close()
+      self.client, self.of = connect(), client
+      self.client.connect(False)
+    assert self.client is not None
+    if not self.client.is_connected():
+      self.close()
+      return
+    for _ in range(MAX_WAITING_PICTURES):
+      info = _camera_buffer(self.client, 0)
+      if info is None:
+        return
+      self.infos.append(info)
+    self.close()  # far behind: a new client starts at the newest picture
+
+  def before(self, eof_boot_ns: int, offset_ns: int) -> list:
+    return [((info[1] - offset_ns) / 1e9, partial(self._picture, info)) for info in self.infos
+            if 0 < eof_boot_ns - info[1] <= KEPT_NS]
+
+  @staticmethod
+  def _picture(info, first: int, last: int) -> np.ndarray | None:
+    frame = _convert_camera_buffer(info, (first, last))
+    pair = clock_pair_ns()
+    # by now the camera may be writing the next one there
+    return frame[0] if frame is not None and pair is not None and pair[1] - info[1] <= KEPT_NS else None
 
 
 def _camera_frame(client) -> tuple[np.ndarray, int, int] | None:
@@ -242,6 +295,7 @@ def main() -> None:
   session = uuid.uuid4().hex
   stream = 'unknown'
   client = None
+  recent = RecentPictures()
   core = None
   last_unavailable = 0.0
   tasks = _requested_tasks(params)
@@ -355,6 +409,7 @@ def main() -> None:
         last_inference_ns = 0
         processing_interval_ns = 0
         last_clock_offset_ns = None
+        recent.close()
         client.connect(False)
         if not client.is_connected():
           core.reset()
@@ -474,14 +529,25 @@ def main() -> None:
           width=frame.shape[1], height=frame.shape[0], last_result=last_result,
           last_result_session=last_result_session, last_result_observed_ns=last_result_observed_ns,
           last_result_valid_until_ns=last_result_valid_until_ns, last_result_school=last_result_school) if tasks[1] else None
+        if on_dsp and core.use_school:
+          try:
+            recent.collect(client, partial(VisionIpcClient, 'camerad', wanted, False))
+            core.earlier_pictures = recent.before(eof_boot_ns, offset_ns)
+          except Exception as error:  # looks alone also see most lamps
+            cloudlog.error('vision recent pictures unavailable: %s', error)
+            recent.close()
+        core.lamps_cpu_ns = 0
         look_began, cpu_began = time.monotonic(), time.process_time()
         try:
           result = core.observe(frame, now=source_observed_ns / 1e9)
         finally:
           core._stop_ready_callback = None
+          core.earlier_pictures = []
         if on_dsp:
           dsp.helper.report(time.monotonic() - look_began)
         look_cpu_ns = int((time.process_time() - cpu_began) * 1e9)
+        if on_dsp:  # lamps are only looked at while a school sign is in view, and resting longer would miss its next flash
+          look_cpu_ns = max(0, look_cpu_ns - core.lamps_cpu_ns)
       except Exception as error:
         cloudlog.error('vision SLC inference unavailable: %s', error)
         _send(pm, session=session, status='unavailable', stream=stream)

@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision import hexagon_signs, plate_reader as P, sign_reader as R
+from openpilot.starpilot.speed_limits.vision import hexagon_signs, lamps, plate_reader as P, sign_reader as R
 
 BOX = (900, 300, 936, 346)
 
@@ -56,10 +56,10 @@ class VotesTest(unittest.TestCase):
   def test_one_sign_can_end_the_school_zone_and_give_the_limit(self):
     self.assertEqual(self.confirmed([[({('limit', 40): .95, ('end', 0): .95},)]]), [[('limit', 40), ('end', 0)]])
 
-  def test_lamp_needs_two_looks(self):
+  def test_lamp_seen_flashing_in_any_look(self):
     votes = R.Votes()
     lit = [votes.add([look(1 + .15 * i, {('school', 20): .95}, lamp=i > 0)], 1 + .15 * i)[0].lamp for i in range(3)]
-    self.assertEqual(lit, [False, False, True])
+    self.assertEqual(lit, [False, True, True])
 
 
 class MeaningTest(unittest.TestCase):
@@ -108,7 +108,7 @@ class CoreTest(unittest.TestCase):
     core.is_metric, core.speed_enabled, core.v_ego, core.night_net = False, True, 20., None
     core._speed_face_filter, core._stop_face_filter, core.net = None, Mock(), None
     core.votes = P.PlateVotes()
-    core.sign_votes = R.Votes()
+    core.sign_votes, core.lamps, core.earlier_pictures, core.lamps_cpu_ns = R.Votes(), lamps.Watch(), [], 0
     core.stop_detections = ()
     core.published_speed_limit_mph = core.previous_published_speed_limit_mph = core.published_support_count = core.episode = 0
     core.published_confidence = core.last_publish_change_at = core.last_published_support_at = 0.
@@ -121,7 +121,7 @@ class CoreTest(unittest.TestCase):
     kinds, numbers = np.eye(6)[[kind] * 2] * .97 + .005, np.eye(15)[[R.NUMBERS.index(number)] * 2] * .97 + .002
     core.dsp.read.return_value = kinds, numbers
     core.sign_votes.clear()
-    with patch.object(core, '_find_on_dsp', return_value=[(.9, BOX)]), patch.object(P, 'lamp_lit', return_value=lamp):
+    with patch.object(core, '_find_on_dsp', return_value=[(.9, BOX)]), patch.object(core.lamps, 'look', return_value=lamp):
       for _ in range(times):
         self.now += .15
         result = core.observe(np.zeros((760, 1344, 3), np.uint8), now=self.now)

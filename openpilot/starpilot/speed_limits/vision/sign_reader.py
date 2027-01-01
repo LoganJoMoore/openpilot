@@ -54,7 +54,7 @@ class Look:
   what: dict[tuple[str, int], float]
   doubt: float  # that it is any of these
   box: tuple[int, int, int, int]
-  lamp: bool = False
+  lamp: bool = False  # the lamps of a school sign have been flashing, see lamps
 
   @property
   def width(self) -> int:
@@ -71,7 +71,7 @@ class Confirmed:
   speed: int
   confidence: float
   looks: int
-  lamp: bool  # lit in at least two of them
+  lamp: bool  # they are flashing
 
 
 def meaning(kinds: np.ndarray, numbers: np.ndarray) -> tuple[dict[tuple[str, int], float], float]:
@@ -144,8 +144,7 @@ class Votes:
     enough = total + .5 * share >= ENOUGH + (0. if near else ENOUGH_FAR)
     if total < OUTWEIGH * against or not (best >= BEST_READ or agree) or not (enough or (sure >= SURE_READ and width >= SURE_WIDTH)):
       return None
-    lamps = sum(look.lamp for look in self.recent if what in look.what)
-    return Confirmed(kind, speed, min(best, .95), looks, lamps >= 2)
+    return Confirmed(kind, speed, min(best, .95), looks, any(look.lamp for look in self.recent if what in look.what))
 
 
 def signs_in(outputs: np.ndarray, area, letterbox, frame_shape) -> list[tuple[float, tuple[int, int, int, int]]]:

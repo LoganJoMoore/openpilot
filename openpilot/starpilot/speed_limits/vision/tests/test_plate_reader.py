@@ -194,6 +194,22 @@ class TestCore(unittest.TestCase):
       image[125:140, 212:227] = (0, 170, 255)
       self.assertEqual([r.speed for r in core._read_plates(image, [(.8, 0, box)])], [25])
 
+  def test_only_a_glowing_lens_counts_as_a_lit_lamp(self):
+    box, disc = (180, 180, 240, 280), P.model.cv2.circle
+
+    def sign(housing, lens, sky=(200, 190, 170)):
+      image = np.full((400, 400, 3), sky, np.uint8)
+      image[180:280, 180:240] = 190
+      image[128:176, 186:234] = housing
+      disc(image, (210, 152), 10, lens, -1)
+      return P.lamp_lit(image, box)
+
+    self.assertTrue(sign((30, 30, 30), (25, 110, 175)))  # an overcast day, black housing
+    self.assertTrue(sign((40, 120, 170), (20, 170, 250)))  # yellow housing
+    self.assertFalse(sign((60, 155, 205), (40, 45, 50)))  # lamp off, sun on the housing: route 4c, 32:33
+    self.assertFalse(sign((60, 155, 205), (60, 155, 205)))
+    self.assertFalse(sign((30, 30, 30), (40, 45, 50)))
+
   def test_school_limit_in_a_box_that_cuts_through_its_yellow_header(self):
     image, box = np.full((400, 400, 3), 120, np.uint8), (200, 150, 240, 200)
     image[150:200, 200:240] = 170
