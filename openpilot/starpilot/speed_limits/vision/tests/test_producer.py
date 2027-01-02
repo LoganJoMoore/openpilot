@@ -725,6 +725,48 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual(messages[2].supportCount, 2)
 
 
+  def test_a_failed_question_for_the_streams_keeps_the_limit_while_pictures_come(self):
+    def run(seconds, kept):  # seconds since the last picture
+      core = Mock(last_published_support_at=1., last_detection_at=0., dark=False, stop_detections=(), school_zone=False)
+      core.observe.return_value = (55, .9, 2, 1)
+      client = Mock()
+      client.is_connected.return_value = True
+      camera = Mock(return_value=client)
+      clock = [100.]
+      answers = iter([{VisionStreamType.VISION_STREAM_NARROW_ROAD}, set(), EndProducer()])
+
+      def streams(*_, **__):
+        answer = next(answers)
+        if isinstance(answer, EndProducer):
+          raise answer
+        clock[0] += 0. if answer else seconds
+        return answer
+
+      camera.available_streams.side_effect = streams
+      pairs = [(1_000_000_000, 5_000_000_000)] * 2 + [(1_010_000_000, 5_010_000_000)] * 20
+      messages = []
+      with patch.object(producer, '_requested_tasks', return_value=(True, False)), \
+           patch('msgq.visionipc.VisionIpcClient', camera), \
+           patch('openpilot.common.params.Params', return_value=SimpleNamespace(
+             get_param_path=lambda key: f'/nonexistent/{key}', get_bool=lambda _: False)), \
+           patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(
+             send=lambda _, event: messages.append(messaging.log_from_bytes(event.to_bytes()).slcVisionObservation.vision))), \
+           patch.object(producer, 'VisionModelCore', return_value=core), \
+           patch.object(producer, '_camera_buffer', return_value=(object(), 5_000_000_000, 12)), \
+           patch.object(producer, '_convert_camera_buffer', return_value=(np.zeros((2, 2, 3)), 5_000_000_000, 12)), \
+           patch.object(producer, 'clock_pair_ns', side_effect=self.clock_pairs(pairs)), \
+           patch.object(producer.time, 'monotonic', side_effect=lambda: clock[0]), \
+           patch.object(producer.time, 'sleep'), \
+           self.assertRaises(EndProducer):
+        producer.main()
+      self.assertEqual('unavailable' not in [str(message.status) for message in messages], kept)
+      self.assertEqual(core.reset.call_count, 1 if kept else 2)
+      camera.assert_called_once()
+
+    for seconds, kept in ((.05, True), (1.2, False)):
+      with self.subTest(seconds=seconds):
+        run(seconds, kept)
+
   def test_stop_only_publishes_typed_stop_without_a_speed_result(self):
     from openpilot.starpilot.speed_limits.vision.stop_signs import StopDetection
     _, _, messages = self.run_frame({VisionStreamType.VISION_STREAM_NARROW_ROAD}, speed_enabled=False,

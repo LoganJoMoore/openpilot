@@ -23,6 +23,7 @@ from openpilot.starpilot.spot_monitor.preferences import enabled as vasm_enabled
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VISION_WITH_VASM
 
 UNAVAILABLE_RETRY_SECONDS = 1.0
+CAMERA_GONE_SECONDS = 1.0  # without a picture. Asking for the streams fails now and then while the pictures keep coming
 INFERENCE_INTERVAL_NS = 166_666_667
 FOLLOWUP_INFERENCE_INTERVAL_NS = 100_000_000
 FOLLOWUP_WINDOW_NS = 2_000_000_000
@@ -352,6 +353,7 @@ def main() -> None:
   last_placement_check = -2.0
   last_clock_offset_ns = None
   model_paused = False
+  last_picture = -CAMERA_GONE_SECONDS
   while True:
     now = time.monotonic()
     if now - last_placement_check >= 2.0:
@@ -410,6 +412,8 @@ def main() -> None:
       available = VisionIpcClient.available_streams('camerad', block=False)
       wanted = (VisionStreamType.VISION_STREAM_NARROW_ROAD if VisionStreamType.VISION_STREAM_NARROW_ROAD in available else
                 VisionStreamType.VISION_STREAM_WIDE_ROAD if VisionStreamType.VISION_STREAM_WIDE_ROAD in available else None)
+      if not available and client is not None and client.is_connected() and time.monotonic() - last_picture < CAMERA_GONE_SECONDS:
+        wanted = VisionStreamType.VISION_STREAM_NARROW_ROAD if stream == 'road' else VisionStreamType.VISION_STREAM_WIDE_ROAD
       if wanted is None:
         if client is not None:
           core.reset()
@@ -449,6 +453,7 @@ def main() -> None:
       buffer_info = _camera_buffer(client)
       if buffer_info is None:
         continue
+      last_picture = time.monotonic()
       eof_boot_ns, frame_id = buffer_info[1:3]
       admission_pair = clock_pair_ns()
       if (admission_pair is None or eof_boot_ns <= 0 or
