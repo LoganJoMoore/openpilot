@@ -481,6 +481,7 @@
   "MatchDashSpeed",
   "HighwayFollowReduction",
   "SmootherStops",
+  "LeadReactionReduction",
   "SpeedSignChime",
   "UseSchoolSpeedLimits"
 ]

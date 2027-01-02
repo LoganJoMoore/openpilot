@@ -26,6 +26,7 @@ from openpilot.starpilot.longitudinal.highway_follow import HighwayFollow, follo
 from openpilot.starpilot.longitudinal.cruise_trim import CruiseTrim
 from openpilot.starpilot.longitudinal.lead_comfort import CameraCheck, FarLead, NewFarLead, near_lead_cap
 from openpilot.starpilot.longitudinal.curve_brake import CurveBrake, plan_lat
+from openpilot.starpilot.longitudinal.lead_response import LeadResponse
 from openpilot.starpilot.longitudinal.smooth_stop import SmoothStop
 from openpilot.starpilot.longitudinal.lead_reaction import (CHANGING, LEAVE_JERK, CloseUp, LaneChangeBrake, LeavingLead, TurnedOff)
 
@@ -132,6 +133,7 @@ class LongitudinalPlanner:
     self.roll_down = RollDown()  # Coast to Lower Speeds; plannerd refreshes it; off by default
     self.dash_speed = DashSpeedRatio(dt)  # Match Dashboard Speed; plannerd refreshes it
     self.highway_follow = HighwayFollow()  # Closer Highway Following; plannerd refreshes it; no change until then
+    self.lead_response = LeadResponse()  # Faster Lead Reaction; plannerd refreshes it; off by default
     self.smooth_stop = SmoothStop(dt)  # Smoother Stops; plannerd refreshes it; off by default
     self.close_up = CloseUp(dt)  # the model does not hold the car back from that gap (lead_reaction.py)
     self.cruise_trim = CruiseTrim(dt)
@@ -241,6 +243,9 @@ class LongitudinalPlanner:
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc, self.stop_speed)
+    output_a_target_mpc = self.lead_response.update(
+      leads, float(output_a_target_mpc), v_ego, t_follow, get_T_FOLLOW(sm['selfdriveState'].personality),
+      allowed=not (reset_state or sm['carState'].standstill), gas=not (self.fcw or output_should_stop_mpc))
     curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
     output_should_stop_e2e = sm['modelV2'].action.shouldStop

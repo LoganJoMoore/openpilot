@@ -6,6 +6,7 @@ from openpilot.starpilot.lateral.lane_centering import STRENGTH_MAX
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY, MAX_SURPLUS_MPH, ROLL_KEY
 from openpilot.starpilot.longitudinal.dash_speed import KEY as DASH_SPEED_KEY
 from openpilot.starpilot.longitudinal.highway_follow import KEY as HIGHWAY_FOLLOW_KEY, MAX_REDUCTION as HIGHWAY_FOLLOW_MAX
+from openpilot.starpilot.longitudinal.lead_response import KEY as LEAD_RESPONSE_KEY, MAX_REDUCTION as LEAD_RESPONSE_MAX
 from openpilot.starpilot.longitudinal.smooth_stop import KEY as SMOOTH_STOP_KEY, MAX_LEVEL as SMOOTH_STOP_MAX
 from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, BOOST_STRENGTH_KEYS, MAX_BOOST_PERCENT, KEY as NUDGE_KEY
 from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_APPROACH_KEY
@@ -58,6 +59,7 @@ FLOAT_SPECS = {
   **dict.fromkeys((*BOOST_STRENGTH_KEYS.values(), BOOST_KEYS["traffic"]), (0.0, MAX_BOOST_PERCENT, 5.0, "%")),
   SURPLUS_KEY: (0, MAX_SURPLUS_MPH, 1, "mph"),
   HIGHWAY_FOLLOW_KEY: (0.0, HIGHWAY_FOLLOW_MAX, 0.05, "s"),
+  LEAD_RESPONSE_KEY: (0.0, LEAD_RESPONSE_MAX, 0.01, "s"),
   SMOOTH_STOP_KEY: (0.0, SMOOTH_STOP_MAX, 1.0, ""),
   "ForceStopDistanceOffset": (-20, 20, 1, "ft"),
   "LaneCenterOffset": (-0.3, 0.3, 0.01, "m"),
