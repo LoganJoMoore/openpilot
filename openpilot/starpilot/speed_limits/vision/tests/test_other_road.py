@@ -53,7 +53,7 @@ class TestOtherRoad(unittest.TestCase):
 
   def test_sign_of_the_own_road(self):
     for mph, side in ((40, 9.), (40, -9.), (60, 8.)):
-      self.assertFalse(self.doubted([(25, side)], mph))
+      self.assertFalse(self.doubted([(25 if mph < 50 else 40, side)], mph))
       self.assertFalse(self.doubted([(80, side)], mph))
 
   def test_far_sign_near_the_own_speed_is_taken(self):
@@ -108,6 +108,19 @@ class TestOtherRoad(unittest.TestCase):
     self.assertIsNone(road.take_after_all(58 * MPH, 101.))
     self.assertEqual(road.take_after_all(54 * MPH, 110.).speed, 45)
 
+  def test_a_limit_far_below_the_speed_is_held_wherever_the_sign_stands(self):
+    for mph, number in ((77, 30), (60, 35), (73, 25)):  # an exit, a side road, a road next to the highway
+      self.assertTrue(self.doubted([(number, 5.)], mph))
+      road, looks, v = drive([(number, 5.)], mph)
+      road.camera_yaw = None
+      self.assertTrue(road.doubted(number, looks[-1:], *SIZE, v))
+    for mph, number in ((64, 45), (74, 45), (58, 35), (48, 25), (40, 20)):
+      self.assertFalse(self.doubted([(number, 5.)], mph))
+    road = OtherRoad()
+    road.hold(30, .9, 5, 100.)
+    self.assertIsNone(road.take_after_all(55 * MPH, 105.))
+    self.assertEqual(road.take_after_all(39 * MPH, 112.).speed, 30)
+
   def test_two_looks_are_not_enough_to_know(self):
     road, looks, v = drive([(60, -15.)], 40, start=50)
     self.assertIsNone(road.doubted(60, looks[-2:], *SIZE, v))
@@ -117,7 +130,7 @@ class TestOtherRoad(unittest.TestCase):
     road, looks, v = drive([(25, 20.)], 70, start=90)
     mixed = [look if i % 3 == 2 else Look(look.time, {('limit', 75): .6}, .02, look.box) for i, look in enumerate(looks)]
     self.assertTrue(road.doubted(25, mixed, *SIZE, v))
-    self.assertFalse(road.doubted(35, mixed, *SIZE, v))
+    self.assertFalse(road.doubted(45, mixed, *SIZE, v))
 
   def test_waiting_ends_with_the_limit(self):
     road = OtherRoad()

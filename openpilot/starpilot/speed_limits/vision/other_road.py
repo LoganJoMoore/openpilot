@@ -6,6 +6,10 @@ the model takes the edge of the lanes for the edge of the road. So a sign is onl
 AND its number is far from the car's speed. Even then it is not thrown away, only held back: on a ramp the highway's
 sign comes first and the speed follows, and then the limit is taken after all. Losing a good sign is worse than taking
 a wrong one, so whenever anything is missing or stays unclear the sign counts as the car's own.
+
+Signs at exits and side roads can stand close to the car's own road. So a number far below the car's speed is held back
+wherever its sign stands, and taken once the car slows down: in 600 recorded limit changes of the own road the limit was
+never more than 19 mph below the car's speed.
 """
 from __future__ import annotations
 
@@ -19,6 +23,8 @@ from openpilot.common.constants import CV
 FAR_HIGHER = 7.5     # m outside the road: a limit above the car's speed
 FAR_LOWER = 10.      # below it. Signs of the own road: up to 10.2 m, 13 mph off
 OFF = 14.            # mph between the number and the car's speed
+FAR_BELOW = .6       # of the car's speed: a lower limit is held wherever its sign stands
+FAR_BELOW_FROM = 50. # mph
 SLOWEST = 20.        # mph; slower the car may be turning into the sign's road
 HOLD_S = 20.
 WAIT_S = .7          # for another look when the place is not known yet; then the sign counts
@@ -103,9 +109,13 @@ class OtherRoad:
 
   def doubted(self, speed: int, looks, frame_width: int, frame_height: int, v_ego: float | None) -> bool | None:
     """looks: all of the last seconds. None: another look will tell. Every sign with this number has to be another road's, there is often one on each side."""
-    if v_ego is None or self.camera_yaw is None:
+    if v_ego is None:
       return False
     own = v_ego * CV.MS_TO_MPH
+    if own >= FAR_BELOW_FROM and speed < FAR_BELOW * own:
+      return True
+    if self.camera_yaw is None:
+      return False
     focal = FOCAL_LENGTHS.get((frame_width, frame_height))
     if own < SLOWEST or focal is None:
       return False
